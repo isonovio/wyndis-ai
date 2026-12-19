@@ -8,6 +8,7 @@ dependencies = [
     "chat-downloader>=0.2.8,<0.3",
     "httpx2>=2.18,<3",
     "msgspec>=0.19,<1",
+    "starlette>=1.11,<2",
     "streamlink>=8.6.1,<9",
     "typer>=0.15",
     "tzdata>=2025.2",

@@ -33,7 +33,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         folder = Path(temp.name)
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "alice.md").write_text("Sister streams at twitch.tv/bob.", "utf-8")
-        channel = Channel("alice", [str(folder / "alice.md")])
+        channel = Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")])
         config = Config(str(folder / "instructions.md"), [channel], str(folder / "data"))
         self.chat = Segments(folder / "data" / "alice").start_segment(datetime.now(UTC) - timedelta(hours=1)).chat
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))

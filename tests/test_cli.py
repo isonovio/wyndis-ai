@@ -16,6 +16,7 @@ data_dir = "data"
 
 [[channels]]
 name = "alice"
+url = "https://www.twitch.tv/alice_tv"
 knowledge_files = ["alice.md"]
 timezone = "Europe/Amsterdam"
 """

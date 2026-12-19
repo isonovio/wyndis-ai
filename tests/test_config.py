@@ -10,7 +10,14 @@ instructions_file = "prompts/instructions.md"
 
 [[channels]]
 name = "alice"
+url = "https://www.twitch.tv/Alice_TV"
 knowledge_files = ["prompts/shared.md", "prompts/alice.md"]
+"""
+_OTHER_CHANNEL = """
+[[channels]]
+name = "bob"
+url = "https://www.twitch.tv/bob_tv"
+knowledge_files = ["prompts/bob.md"]
 """
 
 
@@ -50,9 +57,29 @@ class LoadConfigTests(unittest.TestCase):
             self.load(_ONE_CHANNEL + 'timezone = "Mars/Olympus"\n')
 
     def test_rejects_channel_names_that_differ_only_by_case(self) -> None:
-        duplicate = '[[channels]]\nname = "Alice"\nknowledge_files = ["prompts/alice.md"]\n'
+        duplicate = _OTHER_CHANNEL.replace('"bob"', '"Alice"')
         with self.assertRaisesRegex(ValueError, "Channel names must be unique"):
             self.load(_ONE_CHANNEL + duplicate)
+
+    def test_rejects_channel_urls_that_differ_only_by_case(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Channel URLs must be unique"):
+            self.load(_ONE_CHANNEL + _OTHER_CHANNEL.replace("bob_tv", "alice_tv"))
+
+    def test_rejects_a_url_that_is_not_a_twitch_channel(self) -> None:
+        for url in (
+            "https://twitch.tv/alice_tv",
+            "https://www.twitch.tv/alice_tv/videos",
+            "https://www.youtube.com/@alice",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                self.load(_ONE_CHANNEL.replace("https://www.twitch.tv/Alice_TV", url))
+
+    def test_finds_a_channel_by_its_twitch_login_whatever_the_case(self) -> None:
+        config = self.load(_ONE_CHANNEL + _OTHER_CHANNEL)
+        self.assertEqual(config.channels[0].twitch_login, "alice_tv")
+        self.assertIs(config.channel_with_twitch_login("ALICE_tv"), config.channels[0])
+        self.assertIs(config.channel_with_twitch_login("bob_tv"), config.channels[1])
+        self.assertIsNone(config.channel_with_twitch_login("alice"))
 
     def test_rejects_a_channel_name_with_other_characters(self) -> None:
         with self.assertRaises(ValueError):

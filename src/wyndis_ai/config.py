@@ -9,12 +9,14 @@ import msgspec
 from wyndis_ai.client.claude import ClaudeConfig
 
 _Name = Annotated[str, msgspec.Meta(pattern=r"^[A-Za-z0-9_]+$")]
+_TwitchUrl = Annotated[str, msgspec.Meta(pattern=r"^https://www\.twitch\.tv/[A-Za-z0-9_]+$")]
 _Characters = Annotated[int, msgspec.Meta(gt=0)]
 
 
 @dataclass(frozen=True)
 class Channel:
     name: _Name
+    url: _TwitchUrl
     knowledge_files: Annotated[list[str], msgspec.Meta(min_length=1)]
     timezone: str = "UTC"
 
@@ -27,6 +29,10 @@ class Channel:
     @cached_property
     def zone_info(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
+
+    @property
+    def twitch_login(self) -> str:
+        return self.url.rsplit("/", 1)[-1].casefold()
 
 
 @dataclass(frozen=True)
@@ -41,12 +47,19 @@ class Config:
         names = [channel.name.casefold() for channel in self.channels]
         if len(set(names)) != len(names):
             raise ValueError("Channel names must be unique")
+        twitch_logins = [channel.twitch_login for channel in self.channels]
+        if len(set(twitch_logins)) != len(twitch_logins):
+            raise ValueError("Channel URLs must be unique")
 
     def channel(self, name: str) -> Channel:
         matches = [channel for channel in self.channels if channel.name == name]
         if not matches:
             raise ValueError(f"Unknown channel: {name}")
         return matches[0]
+
+    def channel_with_twitch_login(self, twitch_login: str) -> Channel | None:
+        matches = [channel for channel in self.channels if channel.twitch_login == twitch_login.casefold()]
+        return matches[0] if matches else None
 
 
 def _resolve_knowledge_files(channel: Channel, folder: Path) -> Channel:

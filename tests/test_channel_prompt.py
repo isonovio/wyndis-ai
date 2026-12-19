@@ -18,7 +18,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         (folder / "shared.md").write_text("SHARED NOTES\n", "utf-8")
         (folder / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
         knowledge_files = [str(folder / "shared.md"), str(folder / "alice.md")]
-        self.channel = Channel("alice", knowledge_files, "Europe/Amsterdam")
+        self.channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam")
         self.config = Config(str(folder / "instructions.md"), [self.channel], str(folder / "data"))
         self.segments = Segments(folder / "data" / "alice")
         self.composer = ChannelPromptComposer(self.config, self.channel)

@@ -7,11 +7,12 @@ private information; rewrite affected sections when the code changes.
 
 ## Status
 
-Chat capture, consolidation into digests, prompt composition, the model call and the answering
-service exist as modules, and `replay` is the only command; nothing runs as a service yet, so no
-command starts capture and consolidation together and nothing listens for questions.
-`replay --send` and a digest have been run against the live API; the Nightbot client and the
-answering service have only been run against fakes.
+Chat capture, consolidation into digests, prompt composition, the model call, the answering
+service and its HTTP endpoint exist as modules, and `replay` is the only command; nothing runs
+as a service yet, so no command starts capture, consolidation and the endpoint together.
+`replay --send` and a digest have been run against the live API; the Nightbot client, the
+answering service and the endpoint have only been run against fakes, the endpoint through an
+in-process ASGI transport, not a listening server.
 `TODO.md` lists the remaining steps in order. The Design section records what was agreed before
 any module existed; as each module lands, rewrite its part to describe the code.
 
@@ -57,10 +58,13 @@ any module existed; as each module lands, rewrite its part to describe the code.
 - `config`: frozen `Channel`/`Config` dataclasses decoded by `msgspec.toml.decode(..., type=Config)`.
   Top level: `instructions_file` (required), `data_dir` (default `.`), `max_digest_characters`
   (default 100000), a `[claude]` table decoded as the client's own `ClaudeConfig`, and
-  `[[channels]]` with `name` (`[A-Za-z0-9_]+`, unique ignoring case), `knowledge_files` (a list
-  of at least one path) and `timezone` (IANA name, default `UTC`). `load_config(path)` resolves
-  every path against the folder of the config file. `Channel.zone_info` is the `ZoneInfo`;
-  `Config.channel(name)` finds a channel or raises `ValueError`.
+  `[[channels]]` with `name` (`[A-Za-z0-9_]+`, unique ignoring case), `url`
+  (`https://www.twitch.tv/<login>`, unique ignoring case), `knowledge_files` (a list of at least
+  one path) and `timezone` (IANA name, default `UTC`). `load_config(path)` resolves every path
+  against the folder of the config file. `Channel.zone_info` is the `ZoneInfo` and
+  `Channel.twitch_login` the lower-case login from the URL. `Config.channel(name)` finds a
+  channel or raises `ValueError`; `Config.channel_with_twitch_login(login)` finds one or returns
+  `None`.
 - `channel_prompt`: `ChannelPromptComposer(config, channel).compose(question)` reads the
   instructions file, each knowledge file in listed order and the channel's live segments under
   `<data_dir>/<name>`, as of `question.asked_at`, and composes the prompt. It is the one place
@@ -74,6 +78,9 @@ any module existed; as each module lands, rewrite its part to describe the code.
   the prompt, asks Claude, sanitises the answer, posts it through Nightbot when anything is left
   and records the outcome. It never raises for a Claude or Nightbot failure; it logs and records
   it. Once the day's records reach `max_answers_per_day` it answers nothing more that day.
+- `server`: `create_app(config, answer_service)` returns a Starlette app with one route,
+  `POST /ask`. It decodes the body, finds the channel by Twitch login and replies 202 at once;
+  the answer is produced in a background task after the response has been sent.
 - `reply`: `sanitise_for_chat(model_text, texts_with_allowed_links)` is pure and returns the one
   line that may be posted, or an empty text when nothing is left.
 - `client`: external programs and services, knowing nothing of segments, channels or prompts.
@@ -144,9 +151,14 @@ any module existed; as each module lands, rewrite its part to describe the code.
 
 1. Nightbot's `$(urlfetch ...)` calls the public API (`wyndis-api`, a separate repo). It validates
    the Nightbot headers, applies its rate limits, answers with a single space at once, and forwards
-   the question, asker, channel and `Nightbot-Response-Url` to this service at `<app>.internal`.
-2. This service composes the prompt, calls the model, sanitises the answer and POSTs it to the
-   response URL.
+   the question to this service at `<app>.internal` as `POST /ask` with a JSON body:
+   `twitch_channel` (the login from `Nightbot-Channel`), `asker` (the display name from
+   `Nightbot-User`), `question` (at most 500 characters, the longest Twitch message) and
+   `response_url` (the `Nightbot-Response-Url`).
+2. This service replies 202 with an empty body, then composes the prompt, calls the model,
+   sanitises the answer and POSTs it to the response URL. It replies 400 with the reason when
+   the body is not such a question, and 404 when no configured channel has that Twitch login.
+3. The endpoint has no authentication: only apps in the same Fly organization can reach it.
 
 ### Chat capture and consolidation
 

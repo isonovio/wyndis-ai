@@ -28,6 +28,11 @@ class Segment:
         messages = (self._parse_one_message(line) for line in complete_lines)
         return [message for message in messages if message and message.at <= until]
 
+    def save_digest(self, text: str) -> None:
+        partial = self.digest_file.with_suffix(".md.partial")
+        partial.write_text(text, "utf-8")
+        partial.replace(self.digest_file)
+
     def _parse_one_message(self, line: bytes) -> ChatMessage | None:
         try:
             return ChatMessage.parse(line)
@@ -51,9 +56,12 @@ class Segments:
         segment.chat.touch(exist_ok=False)
         return segment
 
+    def closed_segments_without_digest(self, moment: datetime) -> list[Segment]:
+        closed = self.before(moment)[:-1]
+        return [segment for segment in closed if not segment.digest_file.exists()]
+
     def live_chat_messages(self, moment: datetime) -> list[ChatMessage]:
-        segments = self.before(moment)
-        undigested = [segment for segment in segments[:-1] if not segment.digest_file.exists()] + segments[-1:]
+        undigested = [*self.closed_segments_without_digest(moment), *self.before(moment)[-1:]]
         return [message for segment in undigested for message in segment.chat_messages(moment)]
 
     def chat_digests(self, moment: datetime) -> list[str]:

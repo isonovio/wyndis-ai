@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
-from wyndis_ai.client.process import run_child_process
+from wyndis_ai.client.process import read_child_process_output, run_child_process
 
 _APPEND_UNTIL_INTERRUPTED = """
 import sys, time
@@ -62,3 +62,9 @@ class RunChildProcessTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelling_kills_a_child_that_ignores_the_interrupt(self) -> None:
         with patch("wyndis_ai.client.process._SECONDS_TO_EXIT_AFTER_INTERRUPT", 0.1):
             await self.assert_cancelling_ends(_APPEND_AND_IGNORE_INTERRUPTS)
+
+
+class ReadChildProcessOutputTests(unittest.IsolatedAsyncioTestCase):
+    async def test_returns_what_the_child_printed_even_when_it_fails(self) -> None:
+        source = "import sys; print('printed'); sys.exit(1)"
+        self.assertEqual(await read_child_process_output(sys.executable, "-c", source), b"printed\n")

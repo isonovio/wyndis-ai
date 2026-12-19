@@ -7,8 +7,9 @@ private information; rewrite affected sections when the code changes.
 
 ## Status
 
-Chat capture, prompt composition and the model call exist as modules, and `replay` is the only
-command; nothing runs as a service yet. `replay --send` has been run against the live API.
+Chat capture, consolidation into digests, prompt composition and the model call exist as modules,
+and `replay` is the only command; nothing runs as a service yet, so no command starts capture
+and consolidation together. `replay --send` and a digest have been run against the live API.
 `TODO.md` lists the remaining steps in order. The Design section records what was agreed before
 any module existed; as each module lands, rewrite its part to describe the code.
 
@@ -35,16 +36,23 @@ any module existed; as each module lands, rewrite its part to describe the code.
 - `segments`: `Segments(root)` is one channel's directory and `Segment(chat)` one chat file, with
   `digest_file` as the path of its digest beside it. `Segments.before(moment)` lists the segments
   started at or before the moment, oldest first; `start_segment(moment)` creates the file named
-  after it. `live_chat_messages(moment)` returns the chat messages up to the moment from the listed segments
-  that have no digest file, always including the newest listed one; `chat_digests(moment)` returns
-  the non-empty digest texts of all listed segments except the newest.
-  `Segment.chat_messages(until)` reads complete lines only and skips an unreadable line with a
-  warning.
+  after it. The closed segments are all listed ones except the newest:
+  `closed_segments_without_digest(moment)` lists those with no digest file,
+  `live_chat_messages(moment)` returns the chat messages up to the moment from them and from the
+  newest listed segment, and `chat_digests(moment)` returns the non-empty digest texts of the
+  closed ones. `Segment.chat_messages(until)` reads complete lines only and skips an unreadable
+  line with a warning; `Segment.save_digest(text)` writes the digest file in one rename.
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
   channel's fixed parts, `knowledge` being a list of texts.
   `compose(chat_digests, chat_messages, chat_block_ends, question)` is pure
   and returns a `Prompt` of `system_blocks`, `context_blocks` and `question_block`; `Question` is
   the asker, the text and when it was asked. It knows nothing of files or of any model vendor.
+  `render_chat_block(chat_messages, timezone)` is the one rendering of chat, shared with `digest`.
+- `digest`: `DigestComposer(instructions, knowledge, timezone)` is pure. `compose_prompt` puts
+  the digest instructions and channel notes in the system blocks and the chat plus a one-line
+  request in the uncached block. `compose_digest(chat_messages, model_reply)` returns the local
+  period of the chat on the first line and the reply after it, or an empty text when the reply is
+  empty or `NOTHING`.
 - `config`: frozen `Channel`/`Config` dataclasses decoded by `msgspec.toml.decode(..., type=Config)`.
   Top level: `instructions_file` (required), `data_dir` (default `.`), `max_digest_characters`
   (default 100000), a `[claude]` table decoded as the client's own `ClaudeConfig`, and
@@ -58,10 +66,14 @@ any module existed; as each module lands, rewrite its part to describe the code.
   files meet composition.
 - `client`: external programs and services, knowing nothing of segments, channels or prompts.
   - `process`: `run_child_process(*command)` starts the child in its own session and returns its
-    exit code. When the awaiting task is cancelled it sends SIGINT, then kills the child if it has
-    not exited after 10 s.
+    exit code; `read_child_process_output(*command)` returns what it printed, whatever the exit
+    code. When the awaiting task is cancelled, either one sends SIGINT, then kills the child if it
+    has not exited after 10 s.
   - `chat_downloader`: `download_chat(channel_url, output_file)` runs chat-downloader's JSONL
     writer (`--overwrite=false --message_groups=all --quiet`) until it exits.
+  - `streamlink`: `is_streaming(channel_url)` runs `streamlink --no-config --json` once. A
+    result without an error means streaming and "No playable streams found" means not; any
+    other error, or unreadable output, is raised as `StreamlinkError`.
   - `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` holds `model`
     (default `claude-opus-5-5`) and `effort` (default `low`). `Claude.from_environment(config)`
     builds the client from the machine's credentials;
@@ -75,6 +87,11 @@ any module existed; as each module lands, rewrite its part to describe the code.
   `switch_to_new_segment()` starts a segment named after the current time and cancels the running
   download, returning once chat-downloader has exited; downloading then resumes into the new
   segment at once.
+- `consolidation`: `ChatConsolidator` holds one channel's URL, segments, capture, Claude client,
+  digest composer, `seconds_between_checks` and `quiet_period`. `keep_consolidating()` sleeps and
+  calls `consolidate_once()`, which switches to a new segment when the newest one can be closed
+  and then saves a digest for every closed segment that has none. It logs and carries on when
+  Streamlink or Claude fails.
 - `cli`: Typer app with typed options; `replay` is its only command so far. With `--send` it passes
   the prompt's system blocks, its context blocks as the cached user blocks and its question block
   as the uncached one to `Claude`. Errors are printed as `wyndis-ai: <message>` with exit code 1.
@@ -87,10 +104,14 @@ any module existed; as each module lands, rewrite its part to describe the code.
   `<question>`) and the 400-character limit, so change them together with the code. They also set
   the bot's voice: a little humour, aimed at situations and never at people. Whatever is in the
   notes can end up in chat.
+- `prompts/digest.md` instructs the model that writes digests. It names the `NOTHING` reply that
+  `digest` turns into an empty digest, so change them together. No config key points at it yet.
 - `tests/fixtures/chat.jsonl`: real ChatDownloader line shapes with names, IDs and text replaced.
 - Tests follow the layers: `test_process` uses real child processes, `test_chat_downloader` pins
   the command line, `test_capture` replaces `download_chat` with an in-process fake, and
-  `test_claude` hands `Claude` a fake SDK object, so no test reaches the network.
+  `test_claude` hands `Claude` a fake SDK object, and `test_streamlink` and `test_consolidation`
+  replace the process reader, the streaming check and the Claude client, so no test reaches the
+  network.
   `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share.
 
 ## Design
@@ -120,12 +141,18 @@ any module existed; as each module lands, rewrite its part to describe the code.
   digested since, so replay sees what the bot saw then. Digests are taken as they exist on disk now.
 - One chat-downloader child process per channel runs continuously, live or offline, appending JSONL
   to the channel's open segment. It is restarted when it exits.
-- Every `consolidate_minutes` (default 60), per channel: if the open segment is non-empty and the
-  channel is not streaming (one-shot Streamlink check), close the segment and open a new one.
-  chat-downloader holds its output file open, so closing means restarting it; the second or two of
-  chat lost falls only in offline time.
-- Every closed segment without a digest gets one, written once from that segment's records only and
-  never rewritten. A failed model call is retried on the next tick. A digest may be empty.
+- On every check, per channel, the open segment is closed when three things hold: it has chat
+  messages, the last one is older than the quiet period, and the channel is not streaming. The
+  two file checks come first, so Streamlink is asked only when they pass. An unknown streaming
+  status counts as streaming, so a failed check never cuts a stream in two.
+- chat-downloader holds its output file open, so closing means restarting it; the second or two
+  of chat lost falls only in quiet, offline time.
+- Every closed segment without a digest gets one, written from that segment's chat only and never
+  rewritten. A failed model call leaves the segment for the next check. A closed segment without
+  chat, or a reply of `NOTHING`, gets an empty digest file, which keeps it out of the prompt for
+  good. A reply that did not end normally is saved as it is, with a warning.
+- The digest request is a one-off, so its chat is sent uncached; only the digest instructions and
+  notes sit behind a cache breakpoint.
 
 ### Prompt
 
@@ -188,6 +215,9 @@ any module existed; as each module lands, rewrite its part to describe the code.
   Deleted messages, bans and replies have not been observed yet.
 - Streamlink 8.6.1 on Twitch: `--json` prints `{"error": ...}` for an offline channel, and `streams`
   plus `metadata` (`id`, `author`, `category`, `title`) for a live one. `audio_only` is offered.
+  The exit code is 0 when live and 1 otherwise. An offline channel and a channel that does not
+  exist both give "No playable streams found on this URL"; an unreachable network gives "Unable
+  to open URL".
 - Fly (`ams`, shared-cpu-1x, 512 MB): Streamlink and chat-downloader both work from Fly's addresses.
   Resident memory per channel: chat-downloader 35 MB, Streamlink 58 MB while recording.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the
@@ -202,6 +232,10 @@ any module existed; as each module lands, rewrite its part to describe the code.
   (1581). After two more chat lines, one grown chat block read only the system prefix and rewrote
   the whole block (378), while the same chat sealed at 13 messages read 1581 and wrote only the
   new block (61). Answers took 60 to 170 output tokens, thinking included.
+- Live digest on `claude-opus-5-5` at low effort: fifteen chat lines became five timed lines. It
+  kept the mode, a clutch, a score and a mod's schedule announcement, named no viewer, and left
+  out two lines that tried to instruct the bot. Three throwaway lines came back as `NOTHING`. A
+  question the next day was answered from the digest alone.
 - Claude prompt caching: at most 4 breakpoints; the prefix must be byte-identical up to a
   breakpoint; entries live 5 minutes (write costs 1.25x) or 1 hour (2x), refreshed on every read;
   the minimum cacheable prefix is 512 tokens on current models.

@@ -2,10 +2,9 @@
 
 Steps in order; each is one reviewable change with its own check.
 
-- [ ] `status` and `digest`: streaming check and consolidation tick; real run on a test channel with a short interval
 - [ ] `reply`: sanitiser and Nightbot poster
 - [ ] `server`: internal `POST /ask`, audit log, daily cap; keeps each channel's chat block ends and clears them when its digests change
-- [ ] `supervisor`: capture tasks, consolidation timer and server in one process
+- [ ] `supervisor`: a `run` command with capture tasks, consolidation and the server in one process; config gains each channel's URL and the consolidation settings (digest instructions file, check interval, quiet period); real run on a test channel with a short interval
 - [ ] Deploy: Dockerfile, `fly.toml`, CI that tests then deploys; remove `capture-test/`
 - [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards and returns a single space; end-to-end test on the test channel
 

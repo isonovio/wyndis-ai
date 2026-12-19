@@ -9,6 +9,12 @@ def _escape_tags(text: str) -> str:
     return text.replace("<", "&lt;")
 
 
+def render_chat_block(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
+    date = chat_messages[0].at.astimezone(timezone).date()
+    lines = (_escape_tags(message.render(timezone)) for message in chat_messages)
+    return "\n".join([f'<chat_messages date="{date}">', *lines, "</chat_messages>"])
+
+
 def _newest_within(texts: list[str], max_characters: int) -> list[str]:
     kept: list[str] = []
     for text in reversed(texts):
@@ -58,12 +64,7 @@ class PromptComposer:
     def _render_chat_blocks(self, chat_messages: list[ChatMessage], chat_block_ends: list[int]) -> list[str]:
         boundaries = [0, *chat_block_ends, len(chat_messages)]
         blocks = (chat_messages[start:end] for start, end in pairwise(boundaries))
-        return [self._render_chat_block(block) for block in blocks if block]
-
-    def _render_chat_block(self, chat_messages: list[ChatMessage]) -> str:
-        date = chat_messages[0].at.astimezone(self.timezone).date()
-        lines = (_escape_tags(message.render(self.timezone)) for message in chat_messages)
-        return "\n".join([f'<chat_messages date="{date}">', *lines, "</chat_messages>"])
+        return [render_chat_block(block, self.timezone) for block in blocks if block]
 
     def _render_question_block(self, question: Question) -> str:
         asked_at = question.asked_at.astimezone(self.timezone)

@@ -86,3 +86,20 @@ class SegmentsTests(unittest.TestCase):
         self.write(120, digest="third")
         self.write(180)
         self.assertEqual(self.segments.chat_digests(minute_after_start(240)), ["first", "third"])
+
+    def test_save_digest_writes_the_digest_file_and_leaves_nothing_else_behind(self) -> None:
+        segment = self.write(0)
+        segment.save_digest("first")
+        segment.save_digest("second")
+        self.assertEqual(segment.digest_file.read_text("utf-8"), "second")
+        self.assertEqual(
+            sorted(path.name for path in self.segments.root.iterdir()),
+            sorted([segment.chat.name, segment.digest_file.name]),
+        )
+
+    def test_closed_segments_without_digest_are_all_but_the_newest_that_have_no_digest_file(self) -> None:
+        self.write(0, digest="first")
+        waiting = self.write(60)
+        self.write(120)
+        self.assertEqual(self.segments.closed_segments_without_digest(minute_after_start(180)), [waiting])
+        self.assertEqual(self.segments.closed_segments_without_digest(minute_after_start(90)), [])

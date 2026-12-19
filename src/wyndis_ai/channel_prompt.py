@@ -8,7 +8,7 @@ from wyndis_ai.segments import Segments
 def compose_channel_prompt(config: Config, channel: Channel, chat_block_ends: list[int], question: Question) -> Prompt:
     composer = PromptComposer(
         instructions=Path(config.instructions_file).read_text("utf-8").strip(),
-        knowledge=Path(channel.knowledge_file).read_text("utf-8").strip(),
+        knowledge=[Path(file).read_text("utf-8").strip() for file in channel.knowledge_files],
         timezone=channel.zone_info,
         max_digest_characters=config.max_digest_characters,
     )

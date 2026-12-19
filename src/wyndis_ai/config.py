@@ -15,7 +15,7 @@ _Characters = Annotated[int, msgspec.Meta(gt=0)]
 @dataclass(frozen=True)
 class Channel:
     name: _Name
-    knowledge_file: str
+    knowledge_files: Annotated[list[str], msgspec.Meta(min_length=1)]
     timezone: str = "UTC"
 
     def __post_init__(self) -> None:
@@ -49,13 +49,16 @@ class Config:
         return matches[0]
 
 
+def _resolve_knowledge_files(channel: Channel, folder: Path) -> Channel:
+    return replace(channel, knowledge_files=[str(folder / file) for file in channel.knowledge_files])
+
+
 def load_config(path: Path) -> Config:
     config = msgspec.toml.decode(path.read_bytes(), type=Config)
     folder = path.resolve().parent
-    channels = [replace(channel, knowledge_file=str(folder / channel.knowledge_file)) for channel in config.channels]
     return replace(
         config,
         instructions_file=str(folder / config.instructions_file),
         data_dir=str(folder / config.data_dir),
-        channels=channels,
+        channels=[_resolve_knowledge_files(channel, folder) for channel in config.channels],
     )

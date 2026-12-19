@@ -18,12 +18,13 @@ class PromptComposerTests(unittest.TestCase):
         question: str = "what map is this?",
         max_digest_characters: int = 1000,
     ) -> Prompt:
-        composer = PromptComposer("INSTRUCTIONS", "KNOWLEDGE", _ONE_HOUR_AHEAD, max_digest_characters)
+        knowledge = ["SHARED NOTES", "CHANNEL NOTES"]
+        composer = PromptComposer("INSTRUCTIONS", knowledge, _ONE_HOUR_AHEAD, max_digest_characters)
         asked = Question("Viewer9", question, minute_after_start(30))
         return composer.compose(list(chat_digests), list(chat_messages), list(chat_block_ends), asked)
 
-    def test_system_blocks_are_instructions_then_knowledge(self) -> None:
-        self.assertEqual(self.compose().system_blocks, ["INSTRUCTIONS", "KNOWLEDGE"])
+    def test_system_blocks_are_instructions_then_each_knowledge_text_in_order(self) -> None:
+        self.assertEqual(self.compose().system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES"])
 
     def test_without_digests_or_chat_there_are_no_context_blocks(self) -> None:
         self.assertEqual(self.compose().context_blocks, [])

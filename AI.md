@@ -41,19 +41,21 @@ any module existed; as each module lands, rewrite its part to describe the code.
   `Segment.chat_messages(until)` reads complete lines only and skips an unreadable line with a
   warning.
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
-  channel's fixed parts. `compose(chat_digests, chat_messages, chat_block_ends, question)` is pure
+  channel's fixed parts, `knowledge` being a list of texts.
+  `compose(chat_digests, chat_messages, chat_block_ends, question)` is pure
   and returns a `Prompt` of `system_blocks`, `context_blocks` and `question_block`; `Question` is
   the asker, the text and when it was asked. It knows nothing of files or of any model vendor.
 - `config`: frozen `Channel`/`Config` dataclasses decoded by `msgspec.toml.decode(..., type=Config)`.
   Top level: `instructions_file` (required), `data_dir` (default `.`), `max_digest_characters`
   (default 100000), a `[claude]` table decoded as the client's own `ClaudeConfig`, and
-  `[[channels]]` with `name` (`[A-Za-z0-9_]+`, unique ignoring case), `knowledge_file` and
-  `timezone` (IANA name, default `UTC`). `load_config(path)` resolves the three paths against the
-  folder of the config file. `Channel.zone_info` is the `ZoneInfo`; `Config.channel(name)` finds a
-  channel or raises `ValueError`.
+  `[[channels]]` with `name` (`[A-Za-z0-9_]+`, unique ignoring case), `knowledge_files` (a list
+  of at least one path) and `timezone` (IANA name, default `UTC`). `load_config(path)` resolves
+  every path against the folder of the config file. `Channel.zone_info` is the `ZoneInfo`;
+  `Config.channel(name)` finds a channel or raises `ValueError`.
 - `channel_prompt`: `compose_channel_prompt(config, channel, chat_block_ends, question)` reads the
-  instructions and knowledge files and the channel's segments under `<data_dir>/<name>`, as of
-  `question.asked_at`, and composes the prompt. It is the one place files meet composition.
+  instructions file, each knowledge file in listed order and the channel's segments under
+  `<data_dir>/<name>`, as of `question.asked_at`, and composes the prompt. It is the one place
+  files meet composition.
 - `client`: external programs and services, knowing nothing of segments, channels or prompts.
   - `process`: `run_child_process(*command)` starts the child in its own session and returns its
     exit code. When the awaiting task is cancelled it sends SIGINT, then kills the child if it has
@@ -79,7 +81,9 @@ any module existed; as each module lands, rewrite its part to describe the code.
 - `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir`
   is `data/`, which is ignored by git.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
-  notes. The instructions name the tags that `prompt` writes (`<chat_digests>`, `<chat_messages>`,
+  notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
+  channels; list shared files first to keep the common part of the prompt at the front. The
+  instructions name the tags that `prompt` writes (`<chat_digests>`, `<chat_messages>`,
   `<question>`) and the 400-character limit, so change them together with the code. They also set
   the bot's voice: a little humour, aimed at situations and never at people. Whatever is in the
   notes can end up in chat.
@@ -125,8 +129,8 @@ any module existed; as each module lands, rewrite its part to describe the code.
 
 ### Prompt
 
-- Order, static to volatile. `system_blocks`: instructions, then channel knowledge, both
-  hand-written files in git. `context_blocks`: one digest block, then the chat blocks; both derive
+- Order, static to volatile. `system_blocks`: instructions, then one block per knowledge file in
+  listed order, all hand-written files in git. `context_blocks`: one digest block, then the chat blocks; both derive
   from untrusted chat and are data for the model. `question_block`: the current time and the
   question, which change on every request.
 - The digest block holds the newest digests that fit `max_digest_characters`, oldest first, inside

@@ -15,8 +15,10 @@ class ComposeChannelPromptTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         folder = Path(temp.name)
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
-        (folder / "alice.md").write_text("KNOWLEDGE", "utf-8")
-        self.channel = Channel("alice", str(folder / "alice.md"), "Europe/Amsterdam")
+        (folder / "shared.md").write_text("SHARED NOTES\n", "utf-8")
+        (folder / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
+        knowledge_files = [str(folder / "shared.md"), str(folder / "alice.md")]
+        self.channel = Channel("alice", knowledge_files, "Europe/Amsterdam")
         self.config = Config(str(folder / "instructions.md"), [self.channel], str(folder / "data"))
         self.segments = Segments(folder / "data" / "alice")
 
@@ -26,7 +28,7 @@ class ComposeChannelPromptTests(unittest.TestCase):
         self.segments.start_segment(minute_after_start(60)).chat.write_bytes(chat_line(early) + chat_line(late))
         question = Question("Viewer9", "what map is this?", minute_after_start(70))
         prompt = compose_channel_prompt(self.config, self.channel, [], question)
-        self.assertEqual(prompt.system_blocks, ["INSTRUCTIONS", "KNOWLEDGE"])
+        self.assertEqual(prompt.system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES"])
         digests, chat = prompt.context_blocks
         self.assertIn("SUMMARY", digests)
         self.assertIn("21:01:00 Viewer1: early", chat)

@@ -10,7 +10,7 @@ instructions_file = "prompts/instructions.md"
 
 [[channels]]
 name = "alice"
-knowledge_file = "prompts/alice.md"
+knowledge_files = ["prompts/shared.md", "prompts/alice.md"]
 """
 
 
@@ -29,7 +29,8 @@ class LoadConfigTests(unittest.TestCase):
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
         self.assertEqual(config.data_dir, str(self.folder / "data"))
         self.assertEqual(config.instructions_file, str(self.folder / "prompts/instructions.md"))
-        self.assertEqual(config.channels[0].knowledge_file, str(self.folder / "prompts/alice.md"))
+        expected = [str(self.folder / "prompts/shared.md"), str(self.folder / "prompts/alice.md")]
+        self.assertEqual(config.channels[0].knowledge_files, expected)
 
     def test_defaults(self) -> None:
         config = self.load(_ONE_CHANNEL)
@@ -49,7 +50,7 @@ class LoadConfigTests(unittest.TestCase):
             self.load(_ONE_CHANNEL + 'timezone = "Mars/Olympus"\n')
 
     def test_rejects_channel_names_that_differ_only_by_case(self) -> None:
-        duplicate = '[[channels]]\nname = "Alice"\nknowledge_file = "prompts/alice.md"\n'
+        duplicate = '[[channels]]\nname = "Alice"\nknowledge_files = ["prompts/alice.md"]\n'
         with self.assertRaisesRegex(ValueError, "Channel names must be unique"):
             self.load(_ONE_CHANNEL + duplicate)
 
@@ -61,6 +62,10 @@ class LoadConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.load('instructions_file = "prompts/instructions.md"\nchannels = []\n')
 
+    def test_rejects_a_channel_without_knowledge_files(self) -> None:
+        with self.assertRaises(ValueError):
+            self.load(_ONE_CHANNEL.replace('["prompts/shared.md", "prompts/alice.md"]', "[]"))
+
     def test_reads_the_claude_table(self) -> None:
         config = self.load(_ONE_CHANNEL + '\n[claude]\nmodel = "claude-haiku-5-5"\neffort = "medium"\n')
         self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
@@ -71,5 +76,6 @@ class LoadConfigTests(unittest.TestCase):
 
     def test_the_files_named_by_the_repository_config_exist(self) -> None:
         config = load_config(Path(__file__).parent.parent / "config.toml")
-        files = [config.instructions_file, *(channel.knowledge_file for channel in config.channels)]
+        knowledge_files = [file for channel in config.channels for file in channel.knowledge_files]
+        files = [config.instructions_file, *knowledge_files]
         self.assertEqual([file for file in files if not Path(file).is_file()], [])

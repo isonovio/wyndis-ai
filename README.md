@@ -2,7 +2,7 @@
 
 ## Config
 
-`config.toml` lists the channels. Each channel has a knowledge file under `prompts/`, next to the shared `prompts/instructions.md`.
+`config.toml` lists the channels. Each channel lists its `knowledge_files` under `prompts/`, next to the shared `prompts/instructions.md`; a file can be listed by more than one channel.
 
 ## Usage
 

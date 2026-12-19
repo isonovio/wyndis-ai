@@ -35,7 +35,7 @@ class Prompt:
 @dataclass(frozen=True)
 class PromptComposer:
     instructions: str
-    knowledge: str
+    knowledge: list[str]
     timezone: tzinfo
     max_digest_characters: int
 
@@ -45,7 +45,7 @@ class PromptComposer:
         digest_blocks = self._render_digest_blocks(chat_digests)
         chat_blocks = self._render_chat_blocks(chat_messages, chat_block_ends)
         return Prompt(
-            system_blocks=[self.instructions, self.knowledge],
+            system_blocks=[self.instructions, *self.knowledge],
             context_blocks=[*digest_blocks, *chat_blocks],
             question_block=self._render_question_block(question),
         )

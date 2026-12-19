@@ -16,7 +16,7 @@ data_dir = "data"
 
 [[channels]]
 name = "alice"
-knowledge_file = "alice.md"
+knowledge_files = ["alice.md"]
 timezone = "Europe/Amsterdam"
 """
 

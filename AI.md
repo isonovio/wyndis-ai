@@ -7,9 +7,9 @@ private information; rewrite affected sections when the code changes.
 
 ## Status
 
-`records` and `segments` exist; nothing runs yet. `TODO.md` lists the remaining steps in order. The
-Design section records what was agreed before any module existed; as each module lands, rewrite
-its part to describe the code.
+`records`, `segments`, `client` and `capture` exist; nothing runs as a service yet. `TODO.md` lists
+the remaining steps in order. The Design section records what was agreed before any module
+existed; as each module lands, rewrite its part to describe the code.
 
 ## Getting started
 
@@ -34,7 +34,21 @@ its part to describe the code.
   the non-empty digest texts of all listed segments except the newest.
   `Segment.chat_messages(until)` reads complete lines only and skips an unreadable line with a
   warning.
+- `client`: external programs, knowing nothing of segments or channels.
+  - `process`: `run_child_process(*command)` starts the child in its own session and returns its
+    exit code. When the awaiting task is cancelled it sends SIGINT, then kills the child if it has
+    not exited after 10 s.
+  - `chat_downloader`: `download_chat(channel_url, output_file)` runs chat-downloader's JSONL
+    writer (`--overwrite=false --message_groups=all --quiet`) until it exits.
+- `capture`: `ChatCapture(channel_url, segments, seconds_before_restart)`. `keep_downloading()`
+  downloads into the newest segment, starting the first one when none exists; a download that
+  exits on its own is logged and restarted into the same segment after the delay.
+  `switch_to_new_segment()` starts a segment named after the current time and cancels the running
+  download, returning once chat-downloader has exited; downloading then resumes into the new
+  segment at once.
 - `tests/fixtures/chat.jsonl`: real ChatDownloader line shapes with names, IDs and text replaced.
+- Tests follow the layers: `test_process` uses real child processes, `test_chat_downloader` pins
+  the command line, and `test_capture` replaces `download_chat` with an in-process fake.
 
 ## Design
 
@@ -105,8 +119,10 @@ its part to describe the code.
   valid.
 - chat-downloader 0.2.8 on Twitch: writes each message as it arrives (on disk within 4 s);
   joins an offline channel, writes one `room_state` line and stays connected; `--overwrite=false`
-  appends. A line is 0.5 to 1.5 KB, mostly badge and emote image URLs; the compact rendering is
-  about 35 times smaller. Fields seen: `timestamp` (microseconds since the epoch),
+  appends; SIGINT ends it within a second. A very busy chat (about 600 messages a minute) wrote
+  0.7 to 1 MB of JSONL a minute. A line is 0.5 to 1.5 KB, mostly badge and emote image URLs; the
+  compact rendering is about 35 times smaller. Fields seen: `timestamp` (microseconds since the
+  epoch),
   `author.display_name`, `author.is_moderator`, `author.badges[].name` (`bot_badge` marks Nightbot),
   `message`, `message_id`, `is_first_message`, `message_type` (`text_message`, `room_state`).
   Deleted messages, bans and replies have not been observed yet.

@@ -2,7 +2,6 @@
 
 Steps in order; each is one reviewable change with its own check.
 
-- [ ] `capture`: one chat-downloader child per channel, restarted on exit, rotated on request
 - [ ] `prompt`: compose instructions, knowledge, digests, sealed live blocks and the question; earlier blocks stay byte-identical as chat grows
 - [ ] `replay` command: print the prompt for a data directory, channel, time and question
 - [ ] Instructions and per-channel knowledge files

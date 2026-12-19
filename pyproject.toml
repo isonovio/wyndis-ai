@@ -9,6 +9,7 @@ dependencies = [
     "httpx2>=2.18,<3",
     "hypercorn>=0.18,<1",
     "msgspec>=0.19,<1",
+    "obstore>=0.12,<1",
     "starlette>=1.11,<2",
     "streamlink>=8.6.1,<9",
     "typer>=0.15",

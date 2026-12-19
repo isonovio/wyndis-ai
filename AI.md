@@ -9,9 +9,10 @@ private information; rewrite affected sections when the code changes.
 
 The whole service runs locally with `run`: chat capture, consolidation into digests and the
 HTTP endpoint that answers questions. It has captured a live channel and answered a question
-sent over HTTP with a real model call. Not done yet: a post through the real Nightbot API, a
-segment closing and being digested inside the running service on a channel someone types in,
-and any deployment.
+sent over HTTP with a real model call, and on a test channel it has closed quiet segments,
+digested them and answered from the digests. Not done yet: a post through the real Nightbot API
+and any deployment. Backup to object storage has begun: its client exists and nothing uses it
+yet.
 `TODO.md` lists the remaining steps in order. The Design section records what was agreed before
 any module existed; as each module lands, rewrite its part to describe the code.
 
@@ -57,6 +58,15 @@ They know nothing of segments, channels or prompts.
 - `nightbot`: `Nightbot(http).post_chat_message(response_url, message)` POSTs the message as a
   form field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and raises
   `NightbotError` for that, for an error status and for a failed connection.
+- `object_storage`: the only module that imports obstore. `ObjectStorage.from_environment()`
+  builds an S3 client for Tigris from the four variables that `fly storage create` sets on an
+  app (`BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), with
+  region `auto`. `list_objects()` returns a `StoredObject` (key and ETag) for every object in
+  the bucket; `upload_file(file, key)` and `download_file(key, file)` return the object as
+  stored. A download writes straight into the file it is given, so a failed one leaves that
+  file partial: give it a temporary path. Every storage failure, a missing object and missing
+  variables included, is raised as `ObjectStorageError` with a one-line message; a problem
+  with the local file stays an `OSError`.
 
 ### `channel`
 
@@ -165,7 +175,9 @@ They know nothing of segments, channels or prompts.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log` and
   `test_answer_service`. `test_process` uses real child processes, `test_chat_downloader` pins the
   command line, `test_capture` replaces `download_chat` with an in-process fake, `test_claude`
-  hands `Claude` a fake SDK object, `test_nightbot` gives the HTTP client a mock transport, and
+  hands `Claude` a fake SDK object, `test_nightbot` gives the HTTP client a mock transport,
+  `test_object_storage` runs the client on obstore's in-memory store and on an address nothing
+  listens to, and
   `test_streamlink` and `test_consolidation` replace the process reader, the streaming check and
   the Claude client, so no test reaches the network. `tests/chat_samples.py` builds the chat
   messages and JSONL lines the tests share, and `tests/fixtures/chat.jsonl` holds real
@@ -277,6 +289,56 @@ They know nothing of segments, channels or prompts.
   fallback model within the same call. If the whole chain declines, `stop_reason` is `refusal`
   and the answer text is empty.
 
+### Backup (agreed; only the client is built)
+
+- Storage is a Tigris bucket, the S3-compatible object storage built into Fly. The disk stays the
+  working copy and the bucket mirrors the data folder under the same relative paths.
+- New and changed files are uploaded every few minutes and at shutdown.
+- On start, whatever the bucket has and the disk lacks is downloaded before capture begins, so a
+  machine with an empty volume restores itself.
+- Hand edits are made in the bucket. When the bucket's copy differs from what the service last
+  uploaded and the local file has not changed since, the bucket's copy replaces the local one.
+  When both changed the local file wins, which is always the case for the segment being written.
+- The service remembers the ETag of each upload for this, so nothing depends on an ETag being a
+  content hash. Deletions are not propagated in either direction.
+- Channel notes and instructions stay in git; changing them is a commit and a deploy.
+- Open points for the sync: a listing costs one request per 1,000 objects, so the periodic pass
+  should decide uploads from local state and list the bucket only at start and for hand edits;
+  the file a digest is written to before its rename must not be uploaded; a key from the bucket
+  must not lead outside the data folder; Fly stops a machine 5 seconds after SIGTERM unless
+  `kill_timeout` says otherwise, which bounds the upload at shutdown.
+
+### Archive answers (proposed)
+
+- The archive site (`archive-repo`, a static site built from JSON files, with no HTTP API)
+  publishes its `twins` data as one compact text file at build time: one line per match, plus
+  rosters and news. It is rendered there because the site already resolves team shorthands,
+  rosters and name references, and its data shape is still changing.
+- Measured in December 2026: 104 events with 376 matches come to about 37,000 characters,
+  roughly 10k tokens. Rewatch links are left out; they are most of the raw data's bulk.
+- This service fetches the file on a timer, keeps the last good copy on disk and puts it in the
+  cached system part of the answer prompt, after the channel notes. Digest prompts do not get
+  it. It is trusted like the channel notes.
+
+### Speech (proposed)
+
+- A `journal` layer takes over what is not about chat in `chat`: segments of timestamped
+  entries, a digest per closed segment, and the loop that closes and digests. `chat` keeps its
+  line format, its capture and its closing rule; `speech` adds the same three. The two never
+  import each other.
+- Capture: Streamlink `audio_only`, cut into chunks of 30 s or less, transcribed by hosted
+  Whisper and appended as entries. Audio is not kept. The existing transcripts were made with
+  whisper.cpp `-mc 0 -et 2.8`; the hosted equivalent of that entropy threshold is still to be
+  found, as is the provider.
+- A speech segment closes by age, about an hour, or when the stream ends, because speech runs
+  about 7k tokens per stream hour. The last closed hour stays verbatim in the prompt.
+- The speech capture knows whether the channel is live. Chat's closing rule asks it, through
+  the supervisor, instead of running its own Streamlink check.
+- Speech is untrusted like chat: it carries teammates, videos and donation text-to-speech.
+- Answer prompt: digests in a separate tag per source, and live chat and speech in one timeline.
+  Transcript lines arrive late, so each cached block holds what arrived between two questions,
+  ordered by time inside the block.
+
 ## External API evidence
 
 - Nightbot (docs): a `urlfetch` plain-text response must be under 400 characters. Requests carry
@@ -325,6 +387,34 @@ They know nothing of segments, channels or prompts.
   with a 6522-token cache write. The response URL was deliberately not Nightbot's, so the
   client refused it and nothing was posted. SIGINT and SIGTERM each ended the process with no
   chat-downloader left running.
+- Run of the whole service on a test channel, with a one-minute check and a 30-second quiet
+  period, while someone typed in chat. Three messages were on disk within seconds and an answer
+  quoted them. The segment closed on the first check after the quiet period, 47 seconds after
+  the last message, and its digest was written 2 seconds later; the next prompt held the digest
+  and no chat. A single message typed between two checks became a segment and a digest of its
+  own. A later prompt held two digests and three new messages, and the answer drew on all of
+  them. A question sent to `POST /ask` was answered and recorded, reading 1339 cached tokens
+  that a `replay --send` with the same digests had written seconds earlier. The service made
+  three model calls, two digests and one answer, and SIGINT ended it with exit code 0.
+- obstore 0.12.1: typed, with no runtime dependencies. A missing object raises the built-in
+  `FileNotFoundError`, not `obstore.exceptions.NotFoundError`; a failed request raises
+  `GenericError`, a `BaseError`, with a message of several lines; a key containing `..` raises
+  `ValueError` when the call is made. A refused connection fails after about 2 seconds with the
+  default 10 retries. Files over 5 MB are uploaded in parts. `S3Store` also reads `AWS_*`
+  variables itself, and `AWS_ALLOW_HTTP=true` is what lets it use an `http://` endpoint; its
+  `config` property shows only what was passed to it. Pyright cannot fully type `obstore.list`,
+  whose Arrow overloads need a package that is not installed, hence the ignore.
+- `ObjectStorage.from_environment()` against a local S3 server (moto): requests are path-style
+  (`/<bucket>/<key>`). The ETag an upload returns equals the listed one, both for a single PUT
+  and for a 12 MB upload in three parts (an ETag ending `-3`); the same content uploaded again
+  keeps its ETag and changed content changes it. Downloads were byte-identical. A missing
+  object and a missing bucket were raised as `ObjectStorageError`. Not yet run against Tigris.
+- Tigris on Fly (docs): `fly storage create` sets `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`
+  (`https://fly.storage.tigris.dev`), `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` on the app
+  and no region; the region to use is `auto`. `https://t3.storage.dev` is the newer endpoint for
+  the same buckets. `fly storage dashboard <bucket>` opens the web console. Pricing: 5 GB free,
+  then $0.02 per GB a month, no egress fee; writes and listings are free up to 10,000 a month,
+  then $0.005 per 1,000; reads are free up to 100,000 a month.
 - Claude prompt caching: at most 4 breakpoints; the prefix must be byte-identical up to a
   breakpoint; entries live 5 minutes (write costs 1.25x) or 1 hour (2x), refreshed on every read;
   the minimum cacheable prefix is 512 tokens on current models.

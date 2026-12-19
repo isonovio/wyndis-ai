@@ -8,7 +8,7 @@ private information; rewrite affected sections when the code changes.
 ## Status
 
 Chat capture, prompt composition and the model call exist as modules, and `replay` is the only
-command; nothing runs as a service yet. The model call has not been run against the live API.
+command; nothing runs as a service yet. `replay --send` has been run against the live API.
 `TODO.md` lists the remaining steps in order. The Design section records what was agreed before
 any module existed; as each module lands, rewrite its part to describe the code.
 
@@ -192,6 +192,12 @@ any module existed; as each module lands, rewrite its part to describe the code.
 - Anthropic SDK 2.23: without credentials a request raises `TypeError` ("Could not resolve
   authentication method"), not an `AnthropicError`. With `ANTHROPIC_CONFIG_DIR` set and no profile
   in it, the constructor raises `CredentialsError`, which is an `AnthropicError`.
+- Live run on `claude-opus-5-5` at low effort: the instructions plus one channel's notes are 1242
+  tokens and a 13-line chat block 339. The first request wrote the system prefix to the cache and
+  every later one read it. With chat, a repeated or different question read system plus chat
+  (1581). After two more chat lines, one grown chat block read only the system prefix and rewrote
+  the whole block (378), while the same chat sealed at 13 messages read 1581 and wrote only the
+  new block (61). Answers took 60 to 170 output tokens, thinking included.
 - Claude prompt caching: at most 4 breakpoints; the prefix must be byte-identical up to a
   breakpoint; entries live 5 minutes (write costs 1.25x) or 1 hour (2x), refreshed on every read;
   the minimum cacheable prefix is 512 tokens on current models.

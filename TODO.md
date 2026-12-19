@@ -2,7 +2,6 @@
 
 Steps in order; each is one reviewable change with its own check.
 
-- [ ] Instructions and per-channel knowledge files, with `config.example.toml` and a README showing `replay`
 - [ ] `model`: Claude call and `replay --send`; confirm cache reads on a second call
 - [ ] `status` and `digest`: streaming check and consolidation tick; real run on a test channel with a short interval
 - [ ] `reply`: sanitiser and Nightbot poster

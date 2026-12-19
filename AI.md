@@ -17,7 +17,7 @@ its part to describe the code.
 - Tooling: mise pins Python and uv (`mise.toml`); uv manages dependencies (`pyproject.toml`, `uv.lock`).
 - `mise trust && mise install`, then `uv sync`.
 - `mise run test`: unittest, Ruff lint, Ruff format check, pyright. Keep all four clean.
-- `uv run wyndis-ai replay --config config.toml --channel <name> [--at <moment>] [--asker <name>]
+- `uv run wyndis-ai replay --config config.toml --channel qiyarah [--at <moment>] [--asker <name>]
   "<question>"` prints the prompt that question would produce. `--at` is ISO 8601, read in the
   channel's timezone when it has no offset, and defaults to now. `python -m wyndis_ai` also works.
 
@@ -65,6 +65,13 @@ its part to describe the code.
   segment at once.
 - `cli`: Typer app with typed options; `replay` is its only command so far. Errors are printed as
   `wyndis-ai: <message>` with exit code 1.
+- `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir`
+  is `data/`, which is ignored by git.
+- `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
+  notes. The instructions name the tags that `prompt` writes (`<chat_digests>`, `<chat_messages>`,
+  `<question>`) and the 400-character limit, so change them together with the code. They also set
+  the bot's voice: a little humour, aimed at situations and never at people. Whatever is in the
+  notes can end up in chat.
 - `tests/fixtures/chat.jsonl`: real ChatDownloader line shapes with names, IDs and text replaced.
 - Tests follow the layers: `test_process` uses real child processes, `test_chat_downloader` pins
   the command line, and `test_capture` replaces `download_chat` with an in-process fake.

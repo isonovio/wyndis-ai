@@ -1,0 +1,12 @@
+# Wyndis AI
+
+## Config
+
+`config.toml` lists the channels. Each channel has a knowledge file under `prompts/`, next to the shared `prompts/instructions.md`.
+
+## Usage
+
+```
+uv run wyndis-ai replay --config config.toml --channel qiyarah "what rank is she?"
+uv run wyndis-ai replay --config config.toml --channel qiyarah --at 2026-12-19T21:10:00 "what did I miss?"
+```

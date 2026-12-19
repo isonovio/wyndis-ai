@@ -58,3 +58,8 @@ class LoadConfigTests(unittest.TestCase):
     def test_rejects_a_configuration_without_channels(self) -> None:
         with self.assertRaises(ValueError):
             self.load('instructions_file = "prompts/instructions.md"\nchannels = []\n')
+
+    def test_the_files_named_by_the_repository_config_exist(self) -> None:
+        config = load_config(Path(__file__).parent.parent / "config.toml")
+        files = [config.instructions_file, *(channel.knowledge_file for channel in config.channels)]
+        self.assertEqual([file for file in files if not Path(file).is_file()], [])

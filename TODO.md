@@ -2,7 +2,7 @@
 
 Steps in order; each is one reviewable change with its own check.
 
-- [ ] `supervisor`: a `run` command with capture tasks, consolidation and the endpoint served by uvicorn in one process; config gains the consolidation settings (digest instructions file, check interval, quiet period) and `max_answers_per_day`; real run on a test channel with a short interval
+- [ ] Real run on a test channel someone types in, with a short check interval: watch a segment close, its digest appear, and a later answer use it
 - [ ] Deploy: Dockerfile, `fly.toml`, CI that tests then deploys; remove `capture-test/`
 - [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards to `POST /ask` and returns a single space; end-to-end test on the test channel
 

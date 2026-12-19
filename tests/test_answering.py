@@ -15,6 +15,7 @@ from wyndis_ai.channel_prompt import ChannelPromptComposer
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
 from wyndis_ai.config import Channel, Config
+from wyndis_ai.consolidation import ConsolidationConfig
 from wyndis_ai.records import Author, ChatMessage
 from wyndis_ai.segments import Segments
 
@@ -34,11 +35,13 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "alice.md").write_text("Sister streams at twitch.tv/bob.", "utf-8")
         channel = Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")])
-        config = Config(str(folder / "instructions.md"), [channel], str(folder / "data"))
-        self.chat = Segments(folder / "data" / "alice").start_segment(datetime.now(UTC) - timedelta(hours=1)).chat
+        config = Config(
+            str(folder / "instructions.md"), [channel], ConsolidationConfig("digest.md"), str(folder / "data")
+        )
+        self.chat = Segments(config.chat_folder(channel)).start_segment(datetime.now(UTC) - timedelta(hours=1)).chat
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))
         self.post_chat_message = AsyncMock()
-        self.log = AnswerLog(folder / "data" / "answers")
+        self.log = AnswerLog(config.answers_folder)
         self.service = AnswerService(
             prompt_composers={"alice": ChannelPromptComposer(config, channel)},
             claude=cast(Claude, SimpleNamespace(send_message=self.send_message)),

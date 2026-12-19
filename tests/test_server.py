@@ -7,6 +7,7 @@ import httpx2
 
 from wyndis_ai.answering import AnswerService
 from wyndis_ai.config import Channel, Config
+from wyndis_ai.consolidation import ConsolidationConfig
 from wyndis_ai.server import create_app
 
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
@@ -25,7 +26,7 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.answer = AsyncMock()
         answer_service = cast(AnswerService, SimpleNamespace(answer=self.answer))
-        self.app = create_app(Config("instructions.md", channels), answer_service)
+        self.app = create_app(Config("instructions.md", channels, ConsolidationConfig("digest.md")), answer_service)
 
     async def request(self, method: str, **content: Any) -> httpx2.Response:
         transport = httpx2.ASGITransport(app=self.app)

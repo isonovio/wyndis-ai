@@ -14,7 +14,7 @@ class ChannelPromptComposer:
     _chat_block_ends: list[int] = field(default_factory=list[int], init=False, repr=False)
 
     def compose(self, question: Question) -> Prompt:
-        segments = Segments(Path(self.config.data_dir) / self.channel.name)
+        segments = Segments(self.config.chat_folder(self.channel))
         live_segments = segments.live_segments(question.asked_at)
         chat_messages = [message for segment in live_segments for message in segment.chat_messages(question.asked_at)]
         self._forget_chat_block_ends_unless_first_is(live_segments[:1])
@@ -27,7 +27,7 @@ class ChannelPromptComposer:
     def _read_fixed_parts(self) -> PromptComposer:
         return PromptComposer(
             instructions=Path(self.config.instructions_file).read_text("utf-8").strip(),
-            knowledge=[Path(file).read_text("utf-8").strip() for file in self.channel.knowledge_files],
+            knowledge=self.channel.read_knowledge(),
             timezone=self.channel.zone_info,
             max_digest_characters=self.config.max_digest_characters,
         )

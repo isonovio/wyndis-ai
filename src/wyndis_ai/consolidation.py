@@ -2,7 +2,9 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import NoReturn
+from typing import Annotated, NoReturn
+
+import msgspec
 
 from wyndis_ai.capture import ChatCapture
 from wyndis_ai.client import streamlink
@@ -13,6 +15,14 @@ from wyndis_ai.records import ChatMessage
 from wyndis_ai.segments import Segment, Segments
 
 _LOG = logging.getLogger(__name__)
+_Minutes = Annotated[float, msgspec.Meta(gt=0)]
+
+
+@dataclass(frozen=True)
+class ConsolidationConfig:
+    instructions_file: str
+    minutes_between_checks: _Minutes = 60
+    quiet_minutes: _Minutes = 5
 
 
 @dataclass(frozen=True)

@@ -14,6 +14,9 @@ _CONFIG = """
 instructions_file = "instructions.md"
 data_dir = "data"
 
+[consolidation]
+instructions_file = "digest.md"
+
 [[channels]]
 name = "alice"
 url = "https://www.twitch.tv/alice_tv"
@@ -32,7 +35,7 @@ class ReplayTests(unittest.TestCase):
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "alice.md").write_text("KNOWLEDGE", "utf-8")
         lines = chat_line(chat_message_at(1, "early")) + chat_line(chat_message_at(30, "late"))
-        Segments(folder / "data" / "alice").start_segment(minute_after_start(0)).chat.write_bytes(lines)
+        Segments(folder / "data" / "chat" / "alice").start_segment(minute_after_start(0)).chat.write_bytes(lines)
 
     def replay(self, *arguments: str, channel: str = "alice") -> Result:
         command = ["replay", "--config", str(self.config), "--channel", channel, *arguments, "what map is this?"]

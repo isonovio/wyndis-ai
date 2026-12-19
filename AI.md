@@ -7,12 +7,11 @@ private information; rewrite affected sections when the code changes.
 
 ## Status
 
-Chat capture, consolidation into digests, prompt composition, the model call, the answering
-service and its HTTP endpoint exist as modules, and `replay` is the only command; nothing runs
-as a service yet, so no command starts capture, consolidation and the endpoint together.
-`replay --send` and a digest have been run against the live API; the Nightbot client, the
-answering service and the endpoint have only been run against fakes, the endpoint through an
-in-process ASGI transport, not a listening server.
+The whole service runs locally with `run`: chat capture, consolidation into digests and the
+HTTP endpoint that answers questions. It has captured a live channel and answered a question
+sent over HTTP with a real model call. Not done yet: a post through the real Nightbot API, a
+segment closing and being digested inside the running service on a channel someone types in,
+and any deployment.
 `TODO.md` lists the remaining steps in order. The Design section records what was agreed before
 any module existed; as each module lands, rewrite its part to describe the code.
 
@@ -24,6 +23,8 @@ any module existed; as each module lands, rewrite its part to describe the code.
 - `uv run wyndis-ai replay --config config.toml --channel qiyarah [--at <moment>] [--asker <name>]
   "<question>"` prints the prompt that question would produce. `--at` is ISO 8601, read in the
   channel's timezone when it has no offset, and defaults to now. `python -m wyndis_ai` also works.
+- `uv run wyndis-ai run --config config.toml` runs the service until SIGINT or SIGTERM. It
+  needs the same Claude API credentials as `--send`.
 - `--send` also sends the prompt to the model and prints the answer and token usage. It needs
   Claude API credentials: an `ant auth login` profile or `ANTHROPIC_API_KEY`.
 
@@ -57,17 +58,22 @@ any module existed; as each module lands, rewrite its part to describe the code.
   empty or `NOTHING`.
 - `config`: frozen `Channel`/`Config` dataclasses decoded by `msgspec.toml.decode(..., type=Config)`.
   Top level: `instructions_file` (required), `data_dir` (default `.`), `max_digest_characters`
-  (default 100000), a `[claude]` table decoded as the client's own `ClaudeConfig`, and
+  (default 100000), `max_answers_per_day` (default 200), `port` (default 8080), a required
+  `[consolidation]` table decoded as `ConsolidationConfig` (`instructions_file`,
+  `minutes_between_checks` default 60, `quiet_minutes` default 5), a `[claude]` table decoded as
+  the client's own `ClaudeConfig`, and
   `[[channels]]` with `name` (`[A-Za-z0-9_]+`, unique ignoring case), `url`
   (`https://www.twitch.tv/<login>`, unique ignoring case), `knowledge_files` (a list of at least
   one path) and `timezone` (IANA name, default `UTC`). `load_config(path)` resolves every path
   against the folder of the config file. `Channel.zone_info` is the `ZoneInfo` and
-  `Channel.twitch_login` the lower-case login from the URL. `Config.channel(name)` finds a
-  channel or raises `ValueError`; `Config.channel_with_twitch_login(login)` finds one or returns
-  `None`.
+  `Channel.twitch_login` the lower-case login from the URL; `Channel.read_knowledge()` returns
+  the text of each knowledge file. `Config.channel(name)` finds a channel or raises
+  `ValueError`; `Config.channel_with_twitch_login(login)` finds one or returns `None`.
+  `Config.chat_folder(channel)` is `<data_dir>/chat/<name>` and `Config.answers_folder` is
+  `<data_dir>/answers`.
 - `channel_prompt`: `ChannelPromptComposer(config, channel).compose(question)` reads the
-  instructions file, each knowledge file in listed order and the channel's live segments under
-  `<data_dir>/<name>`, as of `question.asked_at`, and composes the prompt. It is the one place
+  instructions file, each knowledge file in listed order and the live segments in the channel's
+  chat folder, as of `question.asked_at`, and composes the prompt. It is the one place
   files meet composition, and it keeps the chat block ends between questions: each call ends a
   block at the number of chat messages it saw, and the ends are forgotten when the first live
   segment changes. `replay` uses a fresh composer, which has no ends.
@@ -114,9 +120,15 @@ any module existed; as each module lands, rewrite its part to describe the code.
   calls `consolidate_once()`, which switches to a new segment when the newest one can be closed
   and then saves a digest for every closed segment that has none. It logs and carries on when
   Streamlink or Claude fails.
-- `cli`: Typer app with typed options; `replay` is its only command so far. With `--send` it passes
-  the prompt's system blocks, its context blocks as the cached user blocks and its question block
-  as the uncached one to `Claude`. Errors are printed as `wyndis-ai: <message>` with exit code 1.
+- `supervisor`: `run_service(config)` builds one `ChatCapture` and one `ChatConsolidator` per
+  channel and an `AnswerService` behind the app, then runs them all in one task group with
+  Hypercorn serving the app on `[::]:<port>`. SIGINT and SIGTERM stop Hypercorn, after which
+  the capture and consolidation tasks are cancelled, which interrupts the chat-downloader
+  children. Any task that fails takes the whole process down, so the platform can restart it.
+- `cli`: Typer app with typed options. `replay` prints a prompt, and with `--send` passes the
+  prompt's system blocks, its context blocks as the cached user blocks and its question block
+  as the uncached one to `Claude`. `run` configures logging and calls `run_service`. Errors are
+  printed as `wyndis-ai: <message>` with exit code 1.
 - `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir`
   is `data/`, which is ignored by git.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
@@ -127,7 +139,7 @@ any module existed; as each module lands, rewrite its part to describe the code.
   the bot's voice: a little humour, aimed at situations and never at people. Whatever is in the
   notes can end up in chat.
 - `prompts/digest.md` instructs the model that writes digests. It names the `NOTHING` reply that
-  `digest` turns into an empty digest, so change them together. No config key points at it yet.
+  `digest` turns into an empty digest, so change them together.
 - `tests/fixtures/chat.jsonl`: real ChatDownloader line shapes with names, IDs and text replaced.
 - Tests follow the layers: `test_process` uses real child processes, `test_chat_downloader` pins
   the command line, `test_capture` replaces `download_chat` with an in-process fake, and
@@ -143,8 +155,8 @@ any module existed; as each module lands, rewrite its part to describe the code.
 - Chat only: no audio and no transcripts.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
-- Files on the volume are the only state kept across restarts: chat segments, digests, and the
-  answer log under `<data_dir>/answers`. No database. Chat block ends live in memory, so a
+- Files on the volume are the only state kept across restarts: chat segments and digests under
+  `<data_dir>/chat/<channel>`, and the answer log under `<data_dir>/answers`. No database. Chat block ends live in memory, so a
   restart costs one cache miss.
 
 ### Request path
@@ -281,6 +293,15 @@ any module existed; as each module lands, rewrite its part to describe the code.
   kept the mode, a clutch, a score and a mod's schedule announcement, named no viewer, and left
   out two lines that tried to instruct the bot. Three throwaway lines came back as `NOTHING`. A
   question the next day was answered from the digest alone.
+- Hypercorn 0.18: `serve(app, config, shutdown_trigger=...)` installs no signal handlers when a
+  trigger is given. Its own types are loose, so `supervisor` imports `serve` with a pyright
+  ignore and passes the app through a cast. Given a `logging.Logger` as `errorlog` it logs each
+  line once; with the default it also writes to stderr itself, and with `None` it logs nothing.
+- Local run of the whole service on a busy live channel: 250 chat lines were captured in 20
+  seconds, `POST /ask` returned 202 and an unknown channel 404, and the answer was recorded
+  with a 6522-token cache write. The response URL was deliberately not Nightbot's, so the
+  client refused it and nothing was posted. SIGINT and SIGTERM each ended the process with no
+  chat-downloader left running.
 - Claude prompt caching: at most 4 breakpoints; the prefix must be byte-identical up to a
   breakpoint; entries live 5 minutes (write costs 1.25x) or 1 hour (2x), refreshed on every read;
   the minimum cacheable prefix is 512 tokens on current models.

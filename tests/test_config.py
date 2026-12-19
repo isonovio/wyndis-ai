@@ -8,6 +8,9 @@ from wyndis_ai.config import Config, load_config
 _ONE_CHANNEL = """
 instructions_file = "prompts/instructions.md"
 
+[consolidation]
+instructions_file = "prompts/digest.md"
+
 [[channels]]
 name = "alice"
 url = "https://www.twitch.tv/Alice_TV"
@@ -36,6 +39,7 @@ class LoadConfigTests(unittest.TestCase):
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
         self.assertEqual(config.data_dir, str(self.folder / "data"))
         self.assertEqual(config.instructions_file, str(self.folder / "prompts/instructions.md"))
+        self.assertEqual(config.consolidation.instructions_file, str(self.folder / "prompts/digest.md"))
         expected = [str(self.folder / "prompts/shared.md"), str(self.folder / "prompts/alice.md")]
         self.assertEqual(config.channels[0].knowledge_files, expected)
 
@@ -43,6 +47,9 @@ class LoadConfigTests(unittest.TestCase):
         config = self.load(_ONE_CHANNEL)
         self.assertEqual(config.data_dir, str(self.folder))
         self.assertEqual(config.max_digest_characters, 100_000)
+        self.assertEqual((config.max_answers_per_day, config.port), (200, 8080))
+        consolidation = config.consolidation
+        self.assertEqual((consolidation.minutes_between_checks, consolidation.quiet_minutes), (60, 5))
         self.assertEqual(config.channels[0].timezone, "UTC")
         self.assertEqual(config.claude, ClaudeConfig("claude-opus-5-5", "low"))
 
@@ -93,6 +100,20 @@ class LoadConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.load(_ONE_CHANNEL.replace('["prompts/shared.md", "prompts/alice.md"]', "[]"))
 
+    def test_data_folders_are_under_the_data_dir(self) -> None:
+        config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
+        self.assertEqual(config.chat_folder(config.channels[0]), self.folder / "data/chat/alice")
+        self.assertEqual(config.answers_folder, self.folder / "data/answers")
+
+    def test_rejects_a_configuration_without_the_consolidation_table(self) -> None:
+        with self.assertRaises(ValueError):
+            self.load(_ONE_CHANNEL.replace('[consolidation]\ninstructions_file = "prompts/digest.md"\n', ""))
+
+    def test_rejects_consolidation_intervals_that_are_not_positive(self) -> None:
+        for setting in ("minutes_between_checks = 0", "quiet_minutes = -1"):
+            with self.subTest(setting=setting), self.assertRaises(ValueError):
+                self.load(_ONE_CHANNEL.replace("[[channels]]", f"{setting}\n\n[[channels]]"))
+
     def test_reads_the_claude_table(self) -> None:
         config = self.load(_ONE_CHANNEL + '\n[claude]\nmodel = "claude-haiku-5-5"\neffort = "medium"\n')
         self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
@@ -104,5 +125,5 @@ class LoadConfigTests(unittest.TestCase):
     def test_the_files_named_by_the_repository_config_exist(self) -> None:
         config = load_config(Path(__file__).parent.parent / "config.toml")
         knowledge_files = [file for channel in config.channels for file in channel.knowledge_files]
-        files = [config.instructions_file, *knowledge_files]
+        files = [config.instructions_file, config.consolidation.instructions_file, *knowledge_files]
         self.assertEqual([file for file in files if not Path(file).is_file()], [])

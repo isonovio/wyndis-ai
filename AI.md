@@ -9,7 +9,8 @@ private information; rewrite affected sections when the code changes.
 
 Chat capture, consolidation into digests, prompt composition and the model call exist as modules,
 and `replay` is the only command; nothing runs as a service yet, so no command starts capture
-and consolidation together. `replay --send` and a digest have been run against the live API.
+and consolidation together. `replay --send` and a digest have been run against the live API;
+the Nightbot client has only been run against a fake transport.
 `TODO.md` lists the remaining steps in order. The Design section records what was agreed before
 any module existed; as each module lands, rewrite its part to describe the code.
 
@@ -64,6 +65,8 @@ any module existed; as each module lands, rewrite its part to describe the code.
   instructions file, each knowledge file in listed order and the channel's segments under
   `<data_dir>/<name>`, as of `question.asked_at`, and composes the prompt. It is the one place
   files meet composition.
+- `reply`: `sanitise_for_chat(model_text, texts_with_allowed_links)` is pure and returns the one
+  line that may be posted, or an empty text when nothing is left.
 - `client`: external programs and services, knowing nothing of segments, channels or prompts.
   - `process`: `run_child_process(*command)` starts the child in its own session and returns its
     exit code; `read_child_process_output(*command)` returns what it printed, whatever the exit
@@ -81,6 +84,9 @@ any module existed; as each module lands, rewrite its part to describe the code.
     `ClaudeResponse`: the text, the model that served it, the stop reason and the token counts
     (uncached input, cache read, cache write, output). Every SDK failure, missing credentials
     included, is raised as `ClaudeError`.
+  - `nightbot`: `Nightbot(http).post_chat_message(response_url, message)` POSTs the message as
+    a form field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and
+    raises `NightbotError` for that, for an error status and for a failed connection.
 - `capture`: `ChatCapture(channel_url, segments, seconds_before_restart)`. `keep_downloading()`
   downloads into the newest segment, starting the first one when none exists; a download that
   exits on its own is logged and restarted into the same segment after the delay.
@@ -109,9 +115,9 @@ any module existed; as each module lands, rewrite its part to describe the code.
 - `tests/fixtures/chat.jsonl`: real ChatDownloader line shapes with names, IDs and text replaced.
 - Tests follow the layers: `test_process` uses real child processes, `test_chat_downloader` pins
   the command line, `test_capture` replaces `download_chat` with an in-process fake, and
-  `test_claude` hands `Claude` a fake SDK object, and `test_streamlink` and `test_consolidation`
-  replace the process reader, the streaming check and the Claude client, so no test reaches the
-  network.
+  `test_claude` hands `Claude` a fake SDK object, `test_nightbot` gives the HTTP client a mock
+  transport, and `test_streamlink` and `test_consolidation` replace the process reader, the
+  streaming check and the Claude client, so no test reaches the network.
   `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share.
 
 ## Design
@@ -179,8 +185,18 @@ any module existed; as each module lands, rewrite its part to describe the code.
 ### Reply
 
 - One chat line of at most 400 characters. The model has no tools.
-- Sanitised in code: strip leading `/`, `.` and `!`, collapse whitespace, strip links, cap length.
-- Posted only to `https://api.nightbot.tv/1/channel/send/...`.
+- The instructions ask for all of this, and the sanitiser enforces it whatever the model wrote:
+  - control and other unprintable characters are removed;
+  - a link stays only if one of the given texts, the channel's knowledge, contains that whole
+    link, compared without scheme, `www.` and case; any other link is removed;
+  - line breaks and runs of spaces become single spaces;
+  - leading `/`, `.` and `!` are removed, so the line cannot be a chat command;
+  - `$(` becomes `(`, in case Nightbot would expand its own variable syntax;
+  - a line over 400 characters is cut to 400, ending in an ellipsis.
+- Link detection is a pattern, so a word glued to the next sentence, such as `Viewer9.exe`, is
+  taken for a link and removed.
+- Posted only to `https://api.nightbot.tv/1/channel/send/...`. An empty line is not worth
+  posting; the caller decides.
 
 ### Model
 

@@ -2,7 +2,6 @@
 
 Steps in order; each is one reviewable change with its own check.
 
-- [ ] `reply`: sanitiser and Nightbot poster
 - [ ] `server`: internal `POST /ask`, audit log, daily cap; keeps each channel's chat block ends and clears them when its digests change
 - [ ] `supervisor`: a `run` command with capture tasks, consolidation and the server in one process; config gains each channel's URL and the consolidation settings (digest instructions file, check interval, quiet period); real run on a test channel with a short interval
 - [ ] Deploy: Dockerfile, `fly.toml`, CI that tests then deploys; remove `capture-test/`

@@ -60,9 +60,8 @@ class Segments:
         closed = self.before(moment)[:-1]
         return [segment for segment in closed if not segment.digest_file.exists()]
 
-    def live_chat_messages(self, moment: datetime) -> list[ChatMessage]:
-        undigested = [*self.closed_segments_without_digest(moment), *self.before(moment)[-1:]]
-        return [message for segment in undigested for message in segment.chat_messages(moment)]
+    def live_segments(self, moment: datetime) -> list[Segment]:
+        return [*self.closed_segments_without_digest(moment), *self.before(moment)[-1:]]
 
     def chat_digests(self, moment: datetime) -> list[str]:
         closed = self.before(moment)[:-1]

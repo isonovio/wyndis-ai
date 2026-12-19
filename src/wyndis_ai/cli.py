@@ -5,7 +5,7 @@ from typing import Annotated
 
 import typer
 
-from wyndis_ai.channel_prompt import compose_channel_prompt
+from wyndis_ai.channel_prompt import ChannelPromptComposer
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.config import Config, load_config
 from wyndis_ai.prompt import Prompt, Question
@@ -69,7 +69,7 @@ def replay(
         config = load_config(config_path)
         channel = config.channel(channel_name)
         asked = Question(asker, question, _parse_moment(at, channel.zone_info))
-        prompt = compose_channel_prompt(config, channel, [], asked)
+        prompt = ChannelPromptComposer(config, channel).compose(asked)
         typer.echo(_format_prompt(prompt))
         if send:
             typer.echo(_format_claude_response(_send_to_claude(config, prompt)))

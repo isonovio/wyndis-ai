@@ -25,7 +25,7 @@ class SegmentsTests(unittest.TestCase):
 
     def test_missing_directory_has_nothing(self) -> None:
         self.assertEqual(self.segments.before(START), [])
-        self.assertEqual(self.segments.live_chat_messages(START), [])
+        self.assertEqual(self.segments.live_segments(START), [])
         self.assertEqual(self.segments.chat_digests(START), [])
 
     def test_start_segment_names_the_file_by_its_utc_start(self) -> None:
@@ -62,22 +62,15 @@ class SegmentsTests(unittest.TestCase):
             self.assertEqual(segment.chat_messages(minute_after_start(5)), [before, after])
         self.assertEqual(len(logs.records), 1)
 
-    def test_live_chat_messages_come_from_segments_without_a_digest_and_the_newest(self) -> None:
-        digested, waiting, current = (
-            chat_message_at(1, "digested"),
-            chat_message_at(61, "waiting"),
-            chat_message_at(121, "current"),
-        )
-        self.write(0, digested, digest="summary")
-        self.write(60, waiting)
-        self.write(120, current)
-        self.assertEqual(self.segments.live_chat_messages(minute_after_start(180)), [waiting, current])
+    def test_live_segments_are_those_without_a_digest_and_the_newest(self) -> None:
+        self.write(0, digest="summary")
+        waiting, newest = self.write(60), self.write(120)
+        self.assertEqual(self.segments.live_segments(minute_after_start(180)), [waiting, newest])
 
-    def test_live_chat_messages_include_the_newest_segment_even_if_it_has_a_digest(self) -> None:
-        early, late = chat_message_at(10, "early"), chat_message_at(50, "late")
-        self.write(0, early, late, digest="summary")
+    def test_live_segments_include_the_newest_segment_even_if_it_has_a_digest(self) -> None:
+        digested_since = self.write(0, digest="summary")
         self.write(60)
-        self.assertEqual(self.segments.live_chat_messages(minute_after_start(30)), [early])
+        self.assertEqual(self.segments.live_segments(minute_after_start(30)), [digested_since])
         self.assertEqual(self.segments.chat_digests(minute_after_start(30)), [])
 
     def test_chat_digests_are_the_nonempty_texts_of_all_but_the_newest_segment(self) -> None:

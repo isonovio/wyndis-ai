@@ -7,10 +7,11 @@ private information; rewrite affected sections when the code changes.
 
 ## Status
 
-Chat capture, consolidation into digests, prompt composition and the model call exist as modules,
-and `replay` is the only command; nothing runs as a service yet, so no command starts capture
-and consolidation together. `replay --send` and a digest have been run against the live API;
-the Nightbot client has only been run against a fake transport.
+Chat capture, consolidation into digests, prompt composition, the model call and the answering
+service exist as modules, and `replay` is the only command; nothing runs as a service yet, so no
+command starts capture and consolidation together and nothing listens for questions.
+`replay --send` and a digest have been run against the live API; the Nightbot client and the
+answering service have only been run against fakes.
 `TODO.md` lists the remaining steps in order. The Design section records what was agreed before
 any module existed; as each module lands, rewrite its part to describe the code.
 
@@ -39,9 +40,8 @@ any module existed; as each module lands, rewrite its part to describe the code.
   started at or before the moment, oldest first; `start_segment(moment)` creates the file named
   after it. The closed segments are all listed ones except the newest:
   `closed_segments_without_digest(moment)` lists those with no digest file,
-  `live_chat_messages(moment)` returns the chat messages up to the moment from them and from the
-  newest listed segment, and `chat_digests(moment)` returns the non-empty digest texts of the
-  closed ones. `Segment.chat_messages(until)` reads complete lines only and skips an unreadable
+  `live_segments(moment)` is those followed by the newest listed segment, and
+  `chat_digests(moment)` returns the non-empty digest texts of the closed ones. `Segment.chat_messages(until)` reads complete lines only and skips an unreadable
   line with a warning; `Segment.save_digest(text)` writes the digest file in one rename.
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
   channel's fixed parts, `knowledge` being a list of texts.
@@ -61,10 +61,19 @@ any module existed; as each module lands, rewrite its part to describe the code.
   of at least one path) and `timezone` (IANA name, default `UTC`). `load_config(path)` resolves
   every path against the folder of the config file. `Channel.zone_info` is the `ZoneInfo`;
   `Config.channel(name)` finds a channel or raises `ValueError`.
-- `channel_prompt`: `compose_channel_prompt(config, channel, chat_block_ends, question)` reads the
-  instructions file, each knowledge file in listed order and the channel's segments under
+- `channel_prompt`: `ChannelPromptComposer(config, channel).compose(question)` reads the
+  instructions file, each knowledge file in listed order and the channel's live segments under
   `<data_dir>/<name>`, as of `question.asked_at`, and composes the prompt. It is the one place
-  files meet composition.
+  files meet composition, and it keeps the chat block ends between questions: each call ends a
+  block at the number of chat messages it saw, and the ends are forgotten when the first live
+  segment changes. `replay` uses a fresh composer, which has no ends.
+- `answer_log`: `AnswerLog(root)` appends one `AnswerRecord` per line to `<root>/<UTC day>.jsonl`
+  and counts a day's records. A record holds when the question was asked, the channel, the
+  asker, the question, the `ClaudeResponse` if there was one, the chat message and any error.
+- `answering`: `AnswerService.answer(channel_name, asker, question_text, response_url)` composes
+  the prompt, asks Claude, sanitises the answer, posts it through Nightbot when anything is left
+  and records the outcome. It never raises for a Claude or Nightbot failure; it logs and records
+  it. Once the day's records reach `max_answers_per_day` it answers nothing more that day.
 - `reply`: `sanitise_for_chat(model_text, texts_with_allowed_links)` is pure and returns the one
   line that may be posted, or an empty text when nothing is left.
 - `client`: external programs and services, knowing nothing of segments, channels or prompts.
@@ -127,8 +136,9 @@ any module existed; as each module lands, rewrite its part to describe the code.
 - Chat only: no audio and no transcripts.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
-- Files on the volume are the only state: chat segments, digests, and an audit log of questions and
-  answers. No database.
+- Files on the volume are the only state kept across restarts: chat segments, digests, and the
+  answer log under `<data_dir>/answers`. No database. Chat block ends live in memory, so a
+  restart costs one cache miss.
 
 ### Request path
 
@@ -175,12 +185,15 @@ any module existed; as each module lands, rewrite its part to describe the code.
   rewritten. `chat_block_ends` are the message counts at which earlier requests ended; each
   interval renders as one block and whatever arrived since forms the newest block. Splitting by
   count, not by time, puts a message that arrives late in the newest block.
+- The ends stay valid while the first live segment stays the same: closing a segment only adds
+  a newer one behind it. Once that first segment is digested its chat leaves the live part and
+  the digest block changes, so the ends start over.
 - A `<` in chat, digests or the question is written as `&lt;`, so untrusted text cannot close or
   open the tags that frame it.
 - Composition is a pure function of its inputs, so past data can be replayed offline; live is the
   same function at the current time.
 - Earlier questions and answers reach the prompt through the chat feed (the `!ai` message and
-  Nightbot's reply are both chat lines). The audit log is not fed to the prompt.
+  Nightbot's reply are both chat lines). The answer log is not fed to the prompt.
 
 ### Reply
 
@@ -195,8 +208,12 @@ any module existed; as each module lands, rewrite its part to describe the code.
   - a line over 400 characters is cut to 400, ending in an ellipsis.
 - Link detection is a pattern, so a word glued to the next sentence, such as `Viewer9.exe`, is
   taken for a link and removed.
-- Posted only to `https://api.nightbot.tv/1/channel/send/...`. An empty line is not worth
-  posting; the caller decides.
+- Posted only to `https://api.nightbot.tv/1/channel/send/...`. An empty line is not posted.
+- The links that may be posted are those found in the prompt's system blocks, that is, in the
+  instructions and the channel's knowledge.
+- The answer log is also the daily limit: the count of today's records, by UTC day, is compared
+  with `max_answers_per_day` before the model is asked. Failed attempts count, since they may
+  have cost money; questions refused for the limit are not recorded.
 
 ### Model
 

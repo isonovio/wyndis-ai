@@ -5,16 +5,18 @@ import socket
 import tempfile
 import unittest
 from collections.abc import Callable, Coroutine
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx2
 
+from wyndis_ai.answer.config import AnswerConfig
+from wyndis_ai.channel import Channel
+from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
-from wyndis_ai.config import Channel, Config
-from wyndis_ai.consolidation import ConsolidationConfig
+from wyndis_ai.config import Config
+from wyndis_ai.server import ServerConfig
 from wyndis_ai.supervisor import run_service
 
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
@@ -41,9 +43,8 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")]),
             Channel("bob", "https://www.twitch.tv/bob_tv", [str(folder / "bob.md")]),
         ]
-        consolidation = ConsolidationConfig(str(folder / "digest.md"))
-        config = Config(str(folder / "instructions.md"), channels, consolidation, str(folder / "data"))
-        self.config = replace(config, port=_unused_port())
+        chat, answer = ChatConfig(str(folder / "digest.md")), AnswerConfig(str(folder / "instructions.md"))
+        self.config = Config(channels, chat, answer, str(folder / "data"), ServerConfig(_unused_port()))
         self.started: list[str] = []
         self.answer = AsyncMock()
         self.replace("wyndis_ai.supervisor.Claude.from_environment", _claude_without_credentials)
@@ -72,7 +73,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def is_listening(self) -> bool:
         try:
-            _, writer = await asyncio.open_connection("::1", self.config.port)
+            _, writer = await asyncio.open_connection("::1", self.config.server.port)
         except OSError:
             return False
         writer.close()
@@ -83,7 +84,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         service = await self.start()
         question = {"twitch_channel": "bob_tv", "asker": "Viewer9", "question": "hi?", "response_url": _RESPONSE_URL}
         async with httpx2.AsyncClient() as http:
-            response = await http.post(f"http://[::1]:{self.config.port}/ask", json=question)
+            response = await http.post(f"http://[::1]:{self.config.server.port}/ask", json=question)
         self.assertEqual(response.status_code, 202)
         self.answer.assert_awaited_once_with("bob", "Viewer9", "hi?", _RESPONSE_URL)
         self.assertEqual(sorted(self.started), ["capture", "capture", "consolidation", "consolidation"])

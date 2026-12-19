@@ -1,6 +1,6 @@
 import unittest
 
-from wyndis_ai.reply import sanitise_for_chat
+from wyndis_ai.answer.reply import sanitise_for_chat
 
 _NOTES = ["Nayomy streams at twitch.tv/nayomy_cs.", "Discord: https://www.discord.gg/twins (members only)"]
 

@@ -9,15 +9,15 @@ from unittest.mock import AsyncMock
 import msgspec
 
 from chat_samples import chat_line
-from wyndis_ai.answer_log import AnswerLog, AnswerRecord
-from wyndis_ai.answering import AnswerService
-from wyndis_ai.channel_prompt import ChannelPromptComposer
+from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
+from wyndis_ai.answer.config import AnswerConfig
+from wyndis_ai.answer.log import AnswerLog, AnswerRecord
+from wyndis_ai.answer.service import AnswerService
+from wyndis_ai.channel import Channel
+from wyndis_ai.chat.messages import Author, ChatMessage
+from wyndis_ai.chat.segments import Segments
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
-from wyndis_ai.config import Channel, Config
-from wyndis_ai.consolidation import ConsolidationConfig
-from wyndis_ai.records import Author, ChatMessage
-from wyndis_ai.segments import Segments
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
@@ -35,15 +35,14 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "alice.md").write_text("Sister streams at twitch.tv/bob.", "utf-8")
         channel = Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")])
-        config = Config(
-            str(folder / "instructions.md"), [channel], ConsolidationConfig("digest.md"), str(folder / "data")
-        )
-        self.chat = Segments(config.chat_folder(channel)).start_segment(datetime.now(UTC) - timedelta(hours=1)).chat
+        segments = Segments(folder / "chat")
+        self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).chat
+        prompt_composer = ChannelPromptComposer(AnswerConfig(str(folder / "instructions.md")), channel, segments)
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))
         self.post_chat_message = AsyncMock()
-        self.log = AnswerLog(config.answers_folder)
+        self.log = AnswerLog(folder / "answers")
         self.service = AnswerService(
-            prompt_composers={"alice": ChannelPromptComposer(config, channel)},
+            prompt_composers={"alice": prompt_composer},
             claude=cast(Claude, SimpleNamespace(send_message=self.send_message)),
             nightbot=cast(Nightbot, SimpleNamespace(post_chat_message=self.post_chat_message)),
             answer_log=self.log,
@@ -102,14 +101,14 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_failed_model_call_posts_nothing_and_is_recorded(self) -> None:
         self.send_message.side_effect = ClaudeError("overloaded")
-        with self.assertLogs("wyndis_ai.answering", "WARNING"):
+        with self.assertLogs("wyndis_ai.answer.service", "WARNING"):
             await self.ask()
         self.post_chat_message.assert_not_awaited()
         self.assertEqual([(record.response, record.error) for record in self.records()], [(None, "overloaded")])
 
     async def test_a_failed_post_is_recorded_with_the_message_that_was_not_posted(self) -> None:
         self.post_chat_message.side_effect = NightbotError("429 Too Many Requests")
-        with self.assertLogs("wyndis_ai.answering", "WARNING"):
+        with self.assertLogs("wyndis_ai.answer.service", "WARNING"):
             await self.ask()
         (record,) = self.records()
         self.assertEqual(
@@ -119,7 +118,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_stops_answering_once_the_daily_limit_is_reached(self) -> None:
         for _ in range(3):
             await self.ask()
-        with self.assertLogs("wyndis_ai.answering", "WARNING"):
+        with self.assertLogs("wyndis_ai.answer.service", "WARNING"):
             await self.ask()
         self.assertEqual(self.send_message.await_count, 3)
         self.assertEqual(len(self.records()), 3)

@@ -30,3 +30,13 @@ class ChatMessage(msgspec.Struct, frozen=True):
 
     def render(self, timezone: tzinfo) -> str:
         return f"{self.at.astimezone(timezone):%H:%M:%S} {self.author.display_name}: {self.message}"
+
+
+def escape_tags(text: str) -> str:
+    return text.replace("<", "&lt;")
+
+
+def render_chat_block(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
+    date = chat_messages[0].at.astimezone(timezone).date()
+    lines = (escape_tags(message.render(timezone)) for message in chat_messages)
+    return "\n".join([f'<chat_messages date="{date}">', *lines, "</chat_messages>"])

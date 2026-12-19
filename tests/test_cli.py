@@ -6,16 +6,18 @@ from unittest.mock import AsyncMock, patch
 from typer.testing import CliRunner, Result
 
 from chat_samples import chat_line, chat_message_at, minute_after_start
+from wyndis_ai.chat.segments import Segments
 from wyndis_ai.cli import app
 from wyndis_ai.client.claude import ClaudeResponse
-from wyndis_ai.segments import Segments
 
 _CONFIG = """
-instructions_file = "instructions.md"
 data_dir = "data"
 
-[consolidation]
-instructions_file = "digest.md"
+[chat]
+digest_instructions_file = "digest.md"
+
+[answer]
+instructions_file = "instructions.md"
 
 [[channels]]
 name = "alice"

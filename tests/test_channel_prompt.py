@@ -3,11 +3,11 @@ import unittest
 from pathlib import Path
 
 from chat_samples import chat_line, chat_message_at, minute_after_start
-from wyndis_ai.channel_prompt import ChannelPromptComposer
-from wyndis_ai.config import Channel, Config
-from wyndis_ai.consolidation import ConsolidationConfig
-from wyndis_ai.prompt import Prompt, Question
-from wyndis_ai.segments import Segment, Segments
+from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
+from wyndis_ai.answer.config import AnswerConfig
+from wyndis_ai.answer.prompt import Prompt, Question
+from wyndis_ai.channel import Channel
+from wyndis_ai.chat.segments import Segment, Segments
 
 
 class ChannelPromptComposerTests(unittest.TestCase):
@@ -19,12 +19,10 @@ class ChannelPromptComposerTests(unittest.TestCase):
         (folder / "shared.md").write_text("SHARED NOTES\n", "utf-8")
         (folder / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
         knowledge_files = [str(folder / "shared.md"), str(folder / "alice.md")]
-        self.channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam")
-        self.config = Config(
-            str(folder / "instructions.md"), [self.channel], ConsolidationConfig("digest.md"), str(folder / "data")
-        )
-        self.segments = Segments(self.config.chat_folder(self.channel))
-        self.composer = ChannelPromptComposer(self.config, self.channel)
+        channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam")
+        self.segments = Segments(folder / "chat")
+        config = AnswerConfig(str(folder / "instructions.md"))
+        self.composer = ChannelPromptComposer(config, channel, self.segments)
 
     def compose_at(self, minute: int) -> Prompt:
         return self.composer.compose(Question("Viewer9", "what map is this?", minute_after_start(minute)))

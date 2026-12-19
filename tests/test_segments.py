@@ -4,8 +4,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from chat_samples import START, chat_line, chat_message_at, minute_after_start
-from wyndis_ai.records import ChatMessage
-from wyndis_ai.segments import Segment, Segments
+from wyndis_ai.chat.messages import ChatMessage
+from wyndis_ai.chat.segments import Segment, Segments
 
 _ROOM_STATE = b'{"message_type": "room_state", "channel_id": "100000001"}\n'
 
@@ -58,7 +58,7 @@ class SegmentsTests(unittest.TestCase):
         before, after = chat_message_at(1, "before"), chat_message_at(2, "after")
         segment = self.write(0)
         segment.chat.write_bytes(chat_line(before) + b'{"message_type": "text_mes\n' + chat_line(after))
-        with self.assertLogs("wyndis_ai.segments", "WARNING") as logs:
+        with self.assertLogs("wyndis_ai.chat.segments", "WARNING") as logs:
             self.assertEqual(segment.chat_messages(minute_after_start(5)), [before, after])
         self.assertEqual(len(logs.records), 1)
 

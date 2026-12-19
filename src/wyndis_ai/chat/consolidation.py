@@ -2,27 +2,17 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, NoReturn
+from typing import NoReturn
 
-import msgspec
-
-from wyndis_ai.capture import ChatCapture
+from wyndis_ai.chat.capture import ChatCapture
+from wyndis_ai.chat.digest import DigestComposer
+from wyndis_ai.chat.messages import ChatMessage
+from wyndis_ai.chat.segments import Segment, Segments
 from wyndis_ai.client import streamlink
 from wyndis_ai.client.claude import Claude, ClaudeError
 from wyndis_ai.client.streamlink import StreamlinkError
-from wyndis_ai.digest import DigestComposer
-from wyndis_ai.records import ChatMessage
-from wyndis_ai.segments import Segment, Segments
 
 _LOG = logging.getLogger(__name__)
-_Minutes = Annotated[float, msgspec.Meta(gt=0)]
-
-
-@dataclass(frozen=True)
-class ConsolidationConfig:
-    instructions_file: str
-    minutes_between_checks: _Minutes = 60
-    quiet_minutes: _Minutes = 5
 
 
 @dataclass(frozen=True)
@@ -71,11 +61,10 @@ class ChatConsolidator:
     async def _digest(self, chat_messages: list[ChatMessage]) -> str:
         if not chat_messages:
             return ""
-        prompt = self.digest_composer.compose_prompt(chat_messages)
         response = await self.claude.send_message(
-            system_blocks=prompt.system_blocks,
-            cached_user_blocks=prompt.context_blocks,
-            uncached_user_block=prompt.question_block,
+            system_blocks=self.digest_composer.system_blocks,
+            cached_user_blocks=[],
+            uncached_user_block=self.digest_composer.compose_request(chat_messages),
         )
         if response.stop_reason != "end_turn":
             _LOG.warning("%s: digest ended with %s", self.channel_url, response.stop_reason)

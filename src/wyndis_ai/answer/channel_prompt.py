@@ -1,25 +1,26 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from wyndis_ai.config import Channel, Config
-from wyndis_ai.prompt import Prompt, PromptComposer, Question
-from wyndis_ai.segments import Segment, Segments
+from wyndis_ai.answer.config import AnswerConfig
+from wyndis_ai.answer.prompt import Prompt, PromptComposer, Question
+from wyndis_ai.channel import Channel
+from wyndis_ai.chat.segments import Segment, Segments
 
 
 @dataclass
 class ChannelPromptComposer:
-    config: Config
+    config: AnswerConfig
     channel: Channel
+    segments: Segments
     _first_live_segment: list[Segment] = field(default_factory=list[Segment], init=False, repr=False)
     _chat_block_ends: list[int] = field(default_factory=list[int], init=False, repr=False)
 
     def compose(self, question: Question) -> Prompt:
-        segments = Segments(self.config.chat_folder(self.channel))
-        live_segments = segments.live_segments(question.asked_at)
+        live_segments = self.segments.live_segments(question.asked_at)
         chat_messages = [message for segment in live_segments for message in segment.chat_messages(question.asked_at)]
         self._forget_chat_block_ends_unless_first_is(live_segments[:1])
         prompt = self._read_fixed_parts().compose(
-            segments.chat_digests(question.asked_at), chat_messages, self._chat_block_ends, question
+            self.segments.chat_digests(question.asked_at), chat_messages, self._chat_block_ends, question
         )
         self._end_chat_block_at(len(chat_messages))
         return prompt

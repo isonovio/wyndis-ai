@@ -4,8 +4,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import NoReturn
 
+from wyndis_ai.chat.segments import Segment, Segments
 from wyndis_ai.client import chat_downloader
-from wyndis_ai.segments import Segment, Segments
 
 _LOG = logging.getLogger(__name__)
 

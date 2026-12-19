@@ -8,13 +8,13 @@ from typing import cast
 from unittest.mock import AsyncMock, patch
 
 from chat_samples import chat_line
-from wyndis_ai.capture import ChatCapture
+from wyndis_ai.chat.capture import ChatCapture
+from wyndis_ai.chat.consolidation import ChatConsolidator
+from wyndis_ai.chat.digest import DigestComposer
+from wyndis_ai.chat.messages import Author, ChatMessage
+from wyndis_ai.chat.segments import Segment, Segments
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.streamlink import StreamlinkError
-from wyndis_ai.consolidation import ChatConsolidator
-from wyndis_ai.digest import DigestComposer
-from wyndis_ai.records import Author, ChatMessage
-from wyndis_ai.segments import Segment, Segments
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _URL = "https://www.twitch.tv/alice"
@@ -41,7 +41,7 @@ class ChatConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         self.segments = Segments(Path(temp.name) / "alice")
         self.send_message = AsyncMock(return_value=_reply("SUMMARY"))
         self.is_streaming = AsyncMock(return_value=False)
-        patcher = patch("wyndis_ai.consolidation.streamlink.is_streaming", self.is_streaming)
+        patcher = patch("wyndis_ai.chat.consolidation.streamlink.is_streaming", self.is_streaming)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -83,7 +83,7 @@ class ChatConsolidatorTests(unittest.IsolatedAsyncioTestCase):
     async def test_keeps_the_segment_open_when_the_streaming_status_is_unknown(self) -> None:
         self.is_streaming.side_effect = StreamlinkError("Unable to open URL")
         quiet = self.segment(60, 30, 10)
-        with self.assertLogs("wyndis_ai.consolidation", "WARNING"):
+        with self.assertLogs("wyndis_ai.chat.consolidation", "WARNING"):
             await self.consolidator().consolidate_once()
         self.assertEqual(self.all_segments(), [quiet])
 
@@ -113,7 +113,7 @@ class ChatConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         closed = self.segment(120, 110)
         self.segment(20, 1)
         self.send_message.side_effect = ClaudeError("overloaded")
-        with self.assertLogs("wyndis_ai.consolidation", "WARNING"):
+        with self.assertLogs("wyndis_ai.chat.consolidation", "WARNING"):
             await self.consolidator().consolidate_once()
         self.assertFalse(closed.digest_file.exists())
         self.send_message.side_effect = None
@@ -139,7 +139,7 @@ class ChatConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         self.send_message.return_value = _reply("PARTIAL", stop_reason="max_tokens")
         closed = self.segment(120, 110)
         self.segment(20, 1)
-        with self.assertLogs("wyndis_ai.consolidation", "WARNING"):
+        with self.assertLogs("wyndis_ai.chat.consolidation", "WARNING"):
             await self.consolidator().consolidate_once()
         self.assertTrue(closed.digest_file.read_text("utf-8").endswith("\nPARTIAL\n"))
 

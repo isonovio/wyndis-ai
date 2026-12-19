@@ -6,8 +6,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from wyndis_ai.capture import ChatCapture
-from wyndis_ai.segments import Segment, Segments
+from wyndis_ai.chat.capture import ChatCapture
+from wyndis_ai.chat.segments import Segment, Segments
 
 type _Download = Callable[[str, Path], Awaitable[int]]
 
@@ -46,7 +46,7 @@ class ChatCaptureTests(unittest.IsolatedAsyncioTestCase):
         self.capture = ChatCapture("https://www.twitch.tv/alice", self.segments, 0.01)
 
     async def start_downloading(self, download: _Download) -> asyncio.Task[None]:
-        patcher = patch("wyndis_ai.capture.chat_downloader.download_chat", download)
+        patcher = patch("wyndis_ai.chat.capture.chat_downloader.download_chat", download)
         patcher.start()
         self.addCleanup(patcher.stop)
         task: asyncio.Task[None] = asyncio.create_task(self.capture.keep_downloading())
@@ -88,7 +88,7 @@ class ChatCaptureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_line_count(previous), lines_when_switched)
 
     async def test_restarts_a_download_that_exits_into_the_same_segment(self) -> None:
-        with self.assertLogs("wyndis_ai.capture", "WARNING"):
+        with self.assertLogs("wyndis_ai.chat.capture", "WARNING"):
             await self.start_downloading(_append_once_and_fail)
             await _until(lambda: self.only_segment_has_lines(3))
 

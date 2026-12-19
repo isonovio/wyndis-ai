@@ -1,8 +1,7 @@
 from dataclasses import dataclass
 from datetime import tzinfo
 
-from wyndis_ai.prompt import Prompt, render_chat_block
-from wyndis_ai.records import ChatMessage
+from wyndis_ai.chat.messages import ChatMessage, render_chat_block
 
 _REQUEST = "Write the digest of the chat above."
 _NOTHING_TO_KEEP = "NOTHING"
@@ -14,13 +13,12 @@ class DigestComposer:
     knowledge: list[str]
     timezone: tzinfo
 
-    def compose_prompt(self, chat_messages: list[ChatMessage]) -> Prompt:
-        chat_block = render_chat_block(chat_messages, self.timezone)
-        return Prompt(
-            system_blocks=[self.instructions, *self.knowledge],
-            context_blocks=[],
-            question_block=f"{chat_block}\n{_REQUEST}",
-        )
+    @property
+    def system_blocks(self) -> list[str]:
+        return [self.instructions, *self.knowledge]
+
+    def compose_request(self, chat_messages: list[ChatMessage]) -> str:
+        return f"{render_chat_block(chat_messages, self.timezone)}\n{_REQUEST}"
 
     def compose_digest(self, chat_messages: list[ChatMessage], model_reply: str) -> str:
         summary = model_reply.strip()

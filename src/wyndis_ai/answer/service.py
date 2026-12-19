@@ -2,12 +2,12 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from wyndis_ai.answer_log import AnswerLog, AnswerRecord
-from wyndis_ai.channel_prompt import ChannelPromptComposer
+from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
+from wyndis_ai.answer.log import AnswerLog, AnswerRecord
+from wyndis_ai.answer.prompt import Question
+from wyndis_ai.answer.reply import sanitise_for_chat
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
-from wyndis_ai.prompt import Question
-from wyndis_ai.reply import sanitise_for_chat
 
 _LOG = logging.getLogger(__name__)
 

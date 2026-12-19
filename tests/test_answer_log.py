@@ -5,7 +5,7 @@ from pathlib import Path
 
 import msgspec
 
-from wyndis_ai.answer_log import AnswerLog, AnswerRecord
+from wyndis_ai.answer.log import AnswerLog, AnswerRecord
 from wyndis_ai.client.claude import ClaudeResponse
 
 

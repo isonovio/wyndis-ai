@@ -5,7 +5,7 @@ from pathlib import Path
 
 import msgspec
 
-from wyndis_ai.records import ChatMessage
+from wyndis_ai.chat.messages import ChatMessage
 
 _LOG = logging.getLogger(__name__)
 _STEM = "%Y%m%dT%H%M%SZ"

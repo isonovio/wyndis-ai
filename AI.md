@@ -30,123 +30,146 @@ any module existed; as each module lands, rewrite its part to describe the code.
 
 ## Layout
 
-`src/wyndis_ai` package (uv_build backend), in dependency order:
+`src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from layers
+listed before its own: `client` and `channel`, then `chat`, then `answer`, then `server`, then
+`config`, then `supervisor`, then `cli`. Each layer owns the config class for its own table.
 
-- `records`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
+### `client`: external programs and services
+
+They know nothing of segments, channels or prompts.
+
+- `process`: `run_child_process(*command)` starts the child in its own session and returns its
+  exit code; `read_child_process_output(*command)` returns what it printed, whatever the exit
+  code. When the awaiting task is cancelled, either one sends SIGINT, then kills the child if it
+  has not exited after 10 s.
+- `chat_downloader`: `download_chat(channel_url, output_file)` runs chat-downloader's JSONL
+  writer (`--overwrite=false --message_groups=all --quiet`) until it exits.
+- `streamlink`: `is_streaming(channel_url)` runs `streamlink --no-config --json` once. A result
+  without an error means streaming and "No playable streams found" means not; any other error, or
+  unreadable output, is raised as `StreamlinkError`.
+- `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` holds `model` (default
+  `claude-opus-5-5`) and `effort` (default `low`). `Claude.from_environment(config)` builds the
+  client from the machine's credentials;
+  `send_message(system_blocks, cached_user_blocks, uncached_user_block)` returns a
+  `ClaudeResponse`: the text, the model that served it, the stop reason and the token counts
+  (uncached input, cache read, cache write, output). Every SDK failure, missing credentials
+  included, is raised as `ClaudeError`.
+- `nightbot`: `Nightbot(http).post_chat_message(response_url, message)` POSTs the message as a
+  form field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and raises
+  `NightbotError` for that, for an error status and for a failed connection.
+
+### `channel`
+
+- `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
+  (`https://www.twitch.tv/<login>`), `knowledge_files` (a list of at least one path) and
+  `timezone` (IANA name, default `UTC`). `zone_info` is the `ZoneInfo`, `twitch_login` the
+  lower-case login from the URL, and `read_knowledge()` returns the text of each knowledge file.
+
+### `chat`: what was said, stored and digested
+
+- `messages`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
   microseconds, `author.display_name`, `message`); every other field is ignored.
   `ChatMessage.parse(line)` returns `None` when `message_type` is not `text_message` and raises
   `msgspec.DecodeError` for every line it cannot read, malformed text messages included. `at` is
   the aware UTC time; `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
+  `render_chat_block(chat_messages, timezone)` is the one rendering of chat for a model, and
+  `escape_tags(text)` writes `<` as `&lt;`.
 - `segments`: `Segments(root)` is one channel's directory and `Segment(chat)` one chat file, with
   `digest_file` as the path of its digest beside it. `Segments.before(moment)` lists the segments
   started at or before the moment, oldest first; `start_segment(moment)` creates the file named
   after it. The closed segments are all listed ones except the newest:
   `closed_segments_without_digest(moment)` lists those with no digest file,
   `live_segments(moment)` is those followed by the newest listed segment, and
-  `chat_digests(moment)` returns the non-empty digest texts of the closed ones. `Segment.chat_messages(until)` reads complete lines only and skips an unreadable
-  line with a warning; `Segment.save_digest(text)` writes the digest file in one rename.
-- `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
-  channel's fixed parts, `knowledge` being a list of texts.
-  `compose(chat_digests, chat_messages, chat_block_ends, question)` is pure
-  and returns a `Prompt` of `system_blocks`, `context_blocks` and `question_block`; `Question` is
-  the asker, the text and when it was asked. It knows nothing of files or of any model vendor.
-  `render_chat_block(chat_messages, timezone)` is the one rendering of chat, shared with `digest`.
-- `digest`: `DigestComposer(instructions, knowledge, timezone)` is pure. `compose_prompt` puts
-  the digest instructions and channel notes in the system blocks and the chat plus a one-line
-  request in the uncached block. `compose_digest(chat_messages, model_reply)` returns the local
-  period of the chat on the first line and the reply after it, or an empty text when the reply is
-  empty or `NOTHING`.
-- `config`: frozen `Channel`/`Config` dataclasses decoded by `msgspec.toml.decode(..., type=Config)`.
-  Top level: `instructions_file` (required), `data_dir` (default `.`), `max_digest_characters`
-  (default 100000), `max_answers_per_day` (default 200), `port` (default 8080), a required
-  `[consolidation]` table decoded as `ConsolidationConfig` (`instructions_file`,
-  `minutes_between_checks` default 60, `quiet_minutes` default 5), a `[claude]` table decoded as
-  the client's own `ClaudeConfig`, and
-  `[[channels]]` with `name` (`[A-Za-z0-9_]+`, unique ignoring case), `url`
-  (`https://www.twitch.tv/<login>`, unique ignoring case), `knowledge_files` (a list of at least
-  one path) and `timezone` (IANA name, default `UTC`). `load_config(path)` resolves every path
-  against the folder of the config file. `Channel.zone_info` is the `ZoneInfo` and
-  `Channel.twitch_login` the lower-case login from the URL; `Channel.read_knowledge()` returns
-  the text of each knowledge file. `Config.channel(name)` finds a channel or raises
-  `ValueError`; `Config.channel_with_twitch_login(login)` finds one or returns `None`.
-  `Config.chat_folder(channel)` is `<data_dir>/chat/<name>` and `Config.answers_folder` is
-  `<data_dir>/answers`.
-- `channel_prompt`: `ChannelPromptComposer(config, channel).compose(question)` reads the
-  instructions file, each knowledge file in listed order and the live segments in the channel's
-  chat folder, as of `question.asked_at`, and composes the prompt. It is the one place
-  files meet composition, and it keeps the chat block ends between questions: each call ends a
-  block at the number of chat messages it saw, and the ends are forgotten when the first live
-  segment changes. `replay` uses a fresh composer, which has no ends.
-- `answer_log`: `AnswerLog(root)` appends one `AnswerRecord` per line to `<root>/<UTC day>.jsonl`
-  and counts a day's records. A record holds when the question was asked, the channel, the
-  asker, the question, the `ClaudeResponse` if there was one, the chat message and any error.
-- `answering`: `AnswerService.answer(channel_name, asker, question_text, response_url)` composes
-  the prompt, asks Claude, sanitises the answer, posts it through Nightbot when anything is left
-  and records the outcome. It never raises for a Claude or Nightbot failure; it logs and records
-  it. Once the day's records reach `max_answers_per_day` it answers nothing more that day.
-- `server`: `create_app(config, answer_service)` returns a Starlette app with one route,
-  `POST /ask`. It decodes the body, finds the channel by Twitch login and replies 202 at once;
-  the answer is produced in a background task after the response has been sent.
-- `reply`: `sanitise_for_chat(model_text, texts_with_allowed_links)` is pure and returns the one
-  line that may be posted, or an empty text when nothing is left.
-- `client`: external programs and services, knowing nothing of segments, channels or prompts.
-  - `process`: `run_child_process(*command)` starts the child in its own session and returns its
-    exit code; `read_child_process_output(*command)` returns what it printed, whatever the exit
-    code. When the awaiting task is cancelled, either one sends SIGINT, then kills the child if it
-    has not exited after 10 s.
-  - `chat_downloader`: `download_chat(channel_url, output_file)` runs chat-downloader's JSONL
-    writer (`--overwrite=false --message_groups=all --quiet`) until it exits.
-  - `streamlink`: `is_streaming(channel_url)` runs `streamlink --no-config --json` once. A
-    result without an error means streaming and "No playable streams found" means not; any
-    other error, or unreadable output, is raised as `StreamlinkError`.
-  - `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` holds `model`
-    (default `claude-opus-5-5`) and `effort` (default `low`). `Claude.from_environment(config)`
-    builds the client from the machine's credentials;
-    `send_message(system_blocks, cached_user_blocks, uncached_user_block)` returns a
-    `ClaudeResponse`: the text, the model that served it, the stop reason and the token counts
-    (uncached input, cache read, cache write, output). Every SDK failure, missing credentials
-    included, is raised as `ClaudeError`.
-  - `nightbot`: `Nightbot(http).post_chat_message(response_url, message)` POSTs the message as
-    a form field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and
-    raises `NightbotError` for that, for an error status and for a failed connection.
+  `chat_digests(moment)` returns the non-empty digest texts of the closed ones.
+  `Segment.chat_messages(until)` reads complete lines only and skips an unreadable line with a
+  warning; `Segment.save_digest(text)` writes the digest file in one rename.
 - `capture`: `ChatCapture(channel_url, segments, seconds_before_restart)`. `keep_downloading()`
   downloads into the newest segment, starting the first one when none exists; a download that
   exits on its own is logged and restarted into the same segment after the delay.
   `switch_to_new_segment()` starts a segment named after the current time and cancels the running
   download, returning once chat-downloader has exited; downloading then resumes into the new
   segment at once.
+- `digest`: `DigestComposer(instructions, knowledge, timezone)` is pure. `system_blocks` is the
+  digest instructions followed by the channel notes; `compose_request(chat_messages)` is the chat
+  block followed by a one-line request. `compose_digest(chat_messages, model_reply)` returns the
+  local period of the chat on the first line and the reply after it, or an empty text when the
+  reply is empty or `NOTHING`.
 - `consolidation`: `ChatConsolidator` holds one channel's URL, segments, capture, Claude client,
   digest composer, `seconds_between_checks` and `quiet_period`. `keep_consolidating()` sleeps and
   calls `consolidate_once()`, which switches to a new segment when the newest one can be closed
   and then saves a digest for every closed segment that has none. It logs and carries on when
   Streamlink or Claude fails.
+- `config`: `ChatConfig` is the `[chat]` table: `digest_instructions_file` (required),
+  `minutes_between_checks` (default 60) and `quiet_minutes` (default 5).
+
+### `answer`: a question in, a chat line out
+
+- `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
+  channel's fixed parts, `knowledge` being a list of texts.
+  `compose(chat_digests, chat_messages, chat_block_ends, question)` is pure and returns a `Prompt`
+  of `system_blocks`, `context_blocks` and `question_block`; `Question` is the asker, the text and
+  when it was asked. It knows nothing of files or of any model vendor.
+- `channel_prompt`: `ChannelPromptComposer(config, channel, segments).compose(question)` reads the
+  instructions file, each knowledge file in listed order and the live segments, as of
+  `question.asked_at`, and composes the prompt. It is the one place files meet composition, and
+  it keeps the chat block ends between questions: each call ends a block at the number of chat
+  messages it saw, and the ends are forgotten when the first live segment changes. `replay` uses a
+  fresh composer, which has no ends.
+- `reply`: `sanitise_for_chat(model_text, texts_with_allowed_links)` is pure and returns the one
+  line that may be posted, or an empty text when nothing is left.
+- `log`: `AnswerLog(root)` appends one `AnswerRecord` per line to `<root>/<UTC day>.jsonl` and
+  counts a day's records. A record holds when the question was asked, the channel, the asker, the
+  question, the `ClaudeResponse` if there was one, the chat message and any error.
+- `service`: `AnswerService.answer(channel_name, asker, question_text, response_url)` composes the
+  prompt, asks Claude, sanitises the answer, posts it through Nightbot when anything is left and
+  records the outcome. It never raises for a Claude or Nightbot failure; it logs and records it.
+  Once the day's records reach `max_answers_per_day` it answers nothing more that day.
+- `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
+  `max_digest_characters` (default 100000) and `max_answers_per_day` (default 200).
+
+### `server`, `config`, `supervisor` and `cli`
+
+- `server`: `create_app(channels, answer_service)` returns a Starlette app with one route,
+  `POST /ask`. It decodes the body, finds the channel by Twitch login, ignoring case, and replies
+  202 at once; the answer is produced in a background task after the response has been sent.
+  `ServerConfig` is the `[server]` table: `port` (default 8080).
+- `config`: `Config` is the whole file, decoded by `msgspec.toml.decode(..., type=Config)`:
+  `data_dir` (default `.`), the required `[chat]` and `[answer]` tables, the optional `[server]`
+  and `[claude]` tables, and `[[channels]]`, whose names and URLs must be unique ignoring case.
+  `load_config(path)` resolves every path against the folder of the config file.
+  `Config.channel(name)` finds a channel or raises `ValueError`; `Config.chat_folder(channel)` is
+  `<data_dir>/chat/<name>` and `Config.answers_folder` is `<data_dir>/answers`.
 - `supervisor`: `run_service(config)` builds one `ChatCapture` and one `ChatConsolidator` per
   channel and an `AnswerService` behind the app, then runs them all in one task group with
-  Hypercorn serving the app on `[::]:<port>`. SIGINT and SIGTERM stop Hypercorn, after which
-  the capture and consolidation tasks are cancelled, which interrupts the chat-downloader
-  children. Any task that fails takes the whole process down, so the platform can restart it.
+  Hypercorn serving the app on `[::]:<port>`. SIGINT and SIGTERM stop Hypercorn, after which the
+  capture and consolidation tasks are cancelled, which interrupts the chat-downloader children.
+  Any task that fails takes the whole process down, so the platform can restart it.
 - `cli`: Typer app with typed options. `replay` prints a prompt, and with `--send` passes the
-  prompt's system blocks, its context blocks as the cached user blocks and its question block
-  as the uncached one to `Claude`. `run` configures logging and calls `run_service`. Errors are
+  prompt's system blocks, its context blocks as the cached user blocks and its question block as
+  the uncached one to `Claude`. `run` configures logging and calls `run_service`. Errors are
   printed as `wyndis-ai: <message>` with exit code 1.
+
+### Files outside the package
+
 - `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir`
   is `data/`, which is ignored by git.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
   notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
   channels; list shared files first to keep the common part of the prompt at the front. The
-  instructions name the tags that `prompt` writes (`<chat_digests>`, `<chat_messages>`,
+  instructions name the tags that `answer.prompt` writes (`<chat_digests>`, `<chat_messages>`,
   `<question>`) and the 400-character limit, so change them together with the code. They also set
   the bot's voice: a little humour, aimed at situations and never at people. Whatever is in the
   notes can end up in chat.
 - `prompts/digest.md` instructs the model that writes digests. It names the `NOTHING` reply that
-  `digest` turns into an empty digest, so change them together.
-- `tests/fixtures/chat.jsonl`: real ChatDownloader line shapes with names, IDs and text replaced.
-- Tests follow the layers: `test_process` uses real child processes, `test_chat_downloader` pins
-  the command line, `test_capture` replaces `download_chat` with an in-process fake, and
-  `test_claude` hands `Claude` a fake SDK object, `test_nightbot` gives the HTTP client a mock
-  transport, and `test_streamlink` and `test_consolidation` replace the process reader, the
-  streaming check and the Claude client, so no test reaches the network.
-  `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share.
+  `chat.digest` turns into an empty digest, so change them together.
+- `tests/` is flat, one file per module, named after the module except `test_answer_log` and
+  `test_answer_service`. `test_process` uses real child processes, `test_chat_downloader` pins the
+  command line, `test_capture` replaces `download_chat` with an in-process fake, `test_claude`
+  hands `Claude` a fake SDK object, `test_nightbot` gives the HTTP client a mock transport, and
+  `test_streamlink` and `test_consolidation` replace the process reader, the streaming check and
+  the Claude client, so no test reaches the network. `tests/chat_samples.py` builds the chat
+  messages and JSONL lines the tests share, and `tests/fixtures/chat.jsonl` holds real
+  ChatDownloader line shapes with names, IDs and text replaced.
 
 ## Design
 

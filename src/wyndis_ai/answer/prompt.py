@@ -2,17 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from itertools import pairwise
 
-from wyndis_ai.records import ChatMessage
-
-
-def _escape_tags(text: str) -> str:
-    return text.replace("<", "&lt;")
-
-
-def render_chat_block(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
-    date = chat_messages[0].at.astimezone(timezone).date()
-    lines = (_escape_tags(message.render(timezone)) for message in chat_messages)
-    return "\n".join([f'<chat_messages date="{date}">', *lines, "</chat_messages>"])
+from wyndis_ai.chat.messages import ChatMessage, escape_tags, render_chat_block
 
 
 def _newest_within(texts: list[str], max_characters: int) -> list[str]:
@@ -58,7 +48,7 @@ class PromptComposer:
 
     def _render_digest_blocks(self, chat_digests: list[str]) -> list[str]:
         stripped = [digest.strip() for digest in chat_digests]
-        kept = [_escape_tags(digest) for digest in _newest_within(stripped, self.max_digest_characters)]
+        kept = [escape_tags(digest) for digest in _newest_within(stripped, self.max_digest_characters)]
         return ["\n".join(["<chat_digests>", "\n\n".join(kept), "</chat_digests>"])] if kept else []
 
     def _render_chat_blocks(self, chat_messages: list[ChatMessage], chat_block_ends: list[int]) -> list[str]:
@@ -68,5 +58,5 @@ class PromptComposer:
 
     def _render_question_block(self, question: Question) -> str:
         asked_at = question.asked_at.astimezone(self.timezone)
-        asked = _escape_tags(f"{question.asker}: {question.text}")
+        asked = escape_tags(f"{question.asker}: {question.text}")
         return f"Current time: {asked_at:%Y-%m-%d %H:%M:%S %Z}\n<question>\n{asked}\n</question>"

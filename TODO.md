@@ -2,7 +2,7 @@
 
 Steps in order; each is one reviewable change with its own check.
 
-- [ ] `model`: Claude call and `replay --send`; confirm cache reads on a second call
+- [ ] Live check of `replay --send`: real answers to a few questions, and cache reads on a second call; needs API credentials
 - [ ] `status` and `digest`: streaming check and consolidation tick; real run on a test channel with a short interval
 - [ ] `reply`: sanitiser and Nightbot poster
 - [ ] `server`: internal `POST /ask`, audit log, daily cap; keeps each channel's chat block ends and clears them when its digests change

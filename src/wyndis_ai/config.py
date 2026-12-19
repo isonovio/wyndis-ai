@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import msgspec
 
+from wyndis_ai.client.claude import ClaudeConfig
+
 _Name = Annotated[str, msgspec.Meta(pattern=r"^[A-Za-z0-9_]+$")]
 _Characters = Annotated[int, msgspec.Meta(gt=0)]
 
@@ -33,6 +35,7 @@ class Config:
     channels: Annotated[list[Channel], msgspec.Meta(min_length=1)]
     data_dir: str = "."
     max_digest_characters: _Characters = 100_000
+    claude: ClaudeConfig = ClaudeConfig()
 
     def __post_init__(self) -> None:
         names = [channel.name.casefold() for channel in self.channels]

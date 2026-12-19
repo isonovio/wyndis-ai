@@ -1,11 +1,13 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from typer.testing import CliRunner, Result
 
 from chat_samples import chat_line, chat_message_at, minute_after_start
 from wyndis_ai.cli import app
+from wyndis_ai.client.claude import ClaudeResponse
 from wyndis_ai.segments import Segments
 
 _CONFIG = """
@@ -59,3 +61,30 @@ class ReplayTests(unittest.TestCase):
         result = self.replay(channel="bob")
         self.assertEqual(result.exit_code, 1)
         self.assertIn("wyndis-ai: Unknown channel: bob", result.output)
+
+    def send(self) -> Result:
+        with patch.dict("os.environ", {"HOME": str(self.config.parent)}, clear=True):
+            return self.replay("--send")
+
+    def test_send_passes_the_prompt_to_claude_and_prints_the_answer_and_token_usage(self) -> None:
+        response = ClaudeResponse("They are on Mirage.", "claude-opus-5-5", "end_turn", 40, 900, 0, 25)
+        with patch("wyndis_ai.cli.Claude.send_message", AsyncMock(return_value=response)) as send_message:
+            result = self.send()
+        self.assertEqual(result.exit_code, 0, result.output)
+        expected = (
+            "=== answer\nThey are on Mirage.\n"
+            "=== usage\nmodel=claude-opus-5-5 stop_reason=end_turn "
+            "uncached_input=40 cache_read=900 cache_write=0 output=25\n"
+        )
+        self.assertTrue(result.output.endswith(expected), result.output)
+        assert send_message.await_args
+        sent = send_message.await_args.kwargs
+        self.assertEqual(sent["system_blocks"], ["INSTRUCTIONS", "KNOWLEDGE"])
+        self.assertEqual(len(sent["cached_user_blocks"]), 1)
+        self.assertIn("<question>", sent["uncached_user_block"])
+
+    def test_send_without_credentials_fails_with_a_message(self) -> None:
+        result = self.send()
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("wyndis-ai: ", result.output)
+        self.assertNotIn("Traceback", result.output)

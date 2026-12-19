@@ -7,10 +7,10 @@ private information; rewrite affected sections when the code changes.
 
 ## Status
 
-Chat capture and prompt composition exist as modules, and `replay` is the only command; nothing
-runs as a service yet and no model is called. `TODO.md` lists the remaining steps in order. The
-Design section records what was agreed before any module existed; as each module lands, rewrite
-its part to describe the code.
+Chat capture, prompt composition and the model call exist as modules, and `replay` is the only
+command; nothing runs as a service yet. The model call has not been run against the live API.
+`TODO.md` lists the remaining steps in order. The Design section records what was agreed before
+any module existed; as each module lands, rewrite its part to describe the code.
 
 ## Getting started
 
@@ -20,6 +20,8 @@ its part to describe the code.
 - `uv run wyndis-ai replay --config config.toml --channel qiyarah [--at <moment>] [--asker <name>]
   "<question>"` prints the prompt that question would produce. `--at` is ISO 8601, read in the
   channel's timezone when it has no offset, and defaults to now. `python -m wyndis_ai` also works.
+- `--send` also sends the prompt to the model and prints the answer and token usage. It needs
+  Claude API credentials: an `ant auth login` profile or `ANTHROPIC_API_KEY`.
 
 ## Layout
 
@@ -44,27 +46,36 @@ its part to describe the code.
   the asker, the text and when it was asked. It knows nothing of files or of any model vendor.
 - `config`: frozen `Channel`/`Config` dataclasses decoded by `msgspec.toml.decode(..., type=Config)`.
   Top level: `instructions_file` (required), `data_dir` (default `.`), `max_digest_characters`
-  (default 100000) and `[[channels]]` with `name` (`[A-Za-z0-9_]+`, unique ignoring case),
-  `knowledge_file` and `timezone` (IANA name, default `UTC`). `load_config(path)` resolves the three
-  paths against the folder of the config file. `Channel.zone_info` is the `ZoneInfo`;
-  `Config.channel(name)` finds a channel or raises `ValueError`.
+  (default 100000), a `[claude]` table decoded as the client's own `ClaudeConfig`, and
+  `[[channels]]` with `name` (`[A-Za-z0-9_]+`, unique ignoring case), `knowledge_file` and
+  `timezone` (IANA name, default `UTC`). `load_config(path)` resolves the three paths against the
+  folder of the config file. `Channel.zone_info` is the `ZoneInfo`; `Config.channel(name)` finds a
+  channel or raises `ValueError`.
 - `channel_prompt`: `compose_channel_prompt(config, channel, chat_block_ends, question)` reads the
   instructions and knowledge files and the channel's segments under `<data_dir>/<name>`, as of
   `question.asked_at`, and composes the prompt. It is the one place files meet composition.
-- `client`: external programs, knowing nothing of segments or channels.
+- `client`: external programs and services, knowing nothing of segments, channels or prompts.
   - `process`: `run_child_process(*command)` starts the child in its own session and returns its
     exit code. When the awaiting task is cancelled it sends SIGINT, then kills the child if it has
     not exited after 10 s.
   - `chat_downloader`: `download_chat(channel_url, output_file)` runs chat-downloader's JSONL
     writer (`--overwrite=false --message_groups=all --quiet`) until it exits.
+  - `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` holds `model`
+    (default `claude-opus-5-5`) and `effort` (default `low`). `Claude.from_environment(config)`
+    builds the client from the machine's credentials;
+    `send_message(system_blocks, cached_user_blocks, uncached_user_block)` returns a
+    `ClaudeResponse`: the text, the model that served it, the stop reason and the token counts
+    (uncached input, cache read, cache write, output). Every SDK failure, missing credentials
+    included, is raised as `ClaudeError`.
 - `capture`: `ChatCapture(channel_url, segments, seconds_before_restart)`. `keep_downloading()`
   downloads into the newest segment, starting the first one when none exists; a download that
   exits on its own is logged and restarted into the same segment after the delay.
   `switch_to_new_segment()` starts a segment named after the current time and cancels the running
   download, returning once chat-downloader has exited; downloading then resumes into the new
   segment at once.
-- `cli`: Typer app with typed options; `replay` is its only command so far. Errors are printed as
-  `wyndis-ai: <message>` with exit code 1.
+- `cli`: Typer app with typed options; `replay` is its only command so far. With `--send` it passes
+  the prompt's system blocks, its context blocks as the cached user blocks and its question block
+  as the uncached one to `Claude`. Errors are printed as `wyndis-ai: <message>` with exit code 1.
 - `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir`
   is `data/`, which is ignored by git.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
@@ -74,7 +85,8 @@ its part to describe the code.
   notes can end up in chat.
 - `tests/fixtures/chat.jsonl`: real ChatDownloader line shapes with names, IDs and text replaced.
 - Tests follow the layers: `test_process` uses real child processes, `test_chat_downloader` pins
-  the command line, and `test_capture` replaces `download_chat` with an in-process fake.
+  the command line, `test_capture` replaces `download_chat` with an in-process fake, and
+  `test_claude` hands `Claude` a fake SDK object, so no test reaches the network.
   `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share.
 
 ## Design
@@ -141,8 +153,18 @@ its part to describe the code.
 
 ### Model
 
-- Claude through the official SDK: `claude-opus-5-5` at low effort. The client stays thin so the
-  vendor can be swapped.
+- Claude through the official SDK: `claude-opus-5-5` at low effort by default, both set in the
+  `[claude]` table. `client/claude` is the only vendor-specific module, so the vendor can be
+  swapped there.
+- One request per question, with no tools: `system_blocks` become the system prompt,
+  `context_blocks` and then `question_block` become one user message. Two cache breakpoints: the
+  last system block and the last context block. The question is never cached.
+- Thinking is always on for this model, so `max_tokens` (4096) covers thinking plus the one-line
+  answer.
+- Server-side refusal fallback is on (`fallbacks="default"`, beta
+  `server-side-fallback-2026-07-01`): when a safety classifier declines, the API retries on a
+  fallback model within the same call. If the whole chain declines, `stop_reason` is `refusal`
+  and the answer text is empty.
 
 ## External API evidence
 
@@ -167,6 +189,9 @@ its part to describe the code.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the
   machine, and `[mounts]` creates the volume on first deploy. Process groups run on separate
   machines and cannot share a volume. Apps in one organization reach each other at `<app>.internal`.
+- Anthropic SDK 2.23: without credentials a request raises `TypeError` ("Could not resolve
+  authentication method"), not an `AnthropicError`. With `ANTHROPIC_CONFIG_DIR` set and no profile
+  in it, the constructor raises `CredentialsError`, which is an `AnthropicError`.
 - Claude prompt caching: at most 4 breakpoints; the prefix must be byte-identical up to a
   breakpoint; entries live 5 minutes (write costs 1.25x) or 1 hour (2x), refreshed on every read;
   the minimum cacheable prefix is 512 tokens on current models.

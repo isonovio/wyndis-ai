@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.config import Config, load_config
 
 _ONE_CHANNEL = """
@@ -35,6 +36,7 @@ class LoadConfigTests(unittest.TestCase):
         self.assertEqual(config.data_dir, str(self.folder))
         self.assertEqual(config.max_digest_characters, 100_000)
         self.assertEqual(config.channels[0].timezone, "UTC")
+        self.assertEqual(config.claude, ClaudeConfig("claude-opus-5-5", "low"))
 
     def test_channel_finds_by_name(self) -> None:
         config = self.load(_ONE_CHANNEL)
@@ -58,6 +60,14 @@ class LoadConfigTests(unittest.TestCase):
     def test_rejects_a_configuration_without_channels(self) -> None:
         with self.assertRaises(ValueError):
             self.load('instructions_file = "prompts/instructions.md"\nchannels = []\n')
+
+    def test_reads_the_claude_table(self) -> None:
+        config = self.load(_ONE_CHANNEL + '\n[claude]\nmodel = "claude-haiku-5-5"\neffort = "medium"\n')
+        self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
+
+    def test_rejects_an_unknown_effort(self) -> None:
+        with self.assertRaises(ValueError):
+            self.load(_ONE_CHANNEL + '\n[claude]\neffort = "extreme"\n')
 
     def test_the_files_named_by_the_repository_config_exist(self) -> None:
         config = load_config(Path(__file__).parent.parent / "config.toml")

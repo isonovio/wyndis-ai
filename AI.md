@@ -7,16 +7,26 @@ private information; rewrite affected sections when the code changes.
 
 ## Status
 
-Scaffold only: tooling and an empty `wyndis_ai` package. `TODO.md` lists the remaining steps in
-order. The Design section records what was agreed before any module existed; as each module lands,
-rewrite its part to describe the code.
+`records` is the only module so far. `TODO.md` lists the remaining steps in order. The Design
+section records what was agreed before any module existed; as each module lands, rewrite its part
+to describe the code.
 
 ## Getting started
 
 - Tooling: mise pins Python and uv (`mise.toml`); uv manages dependencies (`pyproject.toml`, `uv.lock`).
 - `mise trust && mise install`, then `uv sync`.
-- `mise run test`: Ruff lint, Ruff format check, pyright. Keep all clean. unittest joins the task
-  with the first tests.
+- `mise run test`: unittest, Ruff lint, Ruff format check, pyright. Keep all four clean.
+
+## Layout
+
+`src/wyndis_ai` package (uv_build backend), in dependency order:
+
+- `records`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
+  microseconds, `author.display_name`, `message`); every other field is ignored.
+  `ChatMessage.parse(line)` returns `None` when `message_type` is not `text_message` and raises
+  `msgspec.ValidationError` for a malformed text message. `at` is the aware UTC time;
+  `render(tz)` gives `HH:MM:SS name: message` in the given timezone.
+- `tests/fixtures/chat.jsonl`: real ChatDownloader line shapes with names, IDs and text replaced.
 
 ## Design
 

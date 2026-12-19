@@ -7,15 +7,19 @@ private information; rewrite affected sections when the code changes.
 
 ## Status
 
-`records`, `segments`, `prompt`, `client` and `capture` exist; nothing runs as a service yet. `TODO.md` lists
-the remaining steps in order. The Design section records what was agreed before any module
-existed; as each module lands, rewrite its part to describe the code.
+Chat capture and prompt composition exist as modules, and `replay` is the only command; nothing
+runs as a service yet and no model is called. `TODO.md` lists the remaining steps in order. The
+Design section records what was agreed before any module existed; as each module lands, rewrite
+its part to describe the code.
 
 ## Getting started
 
 - Tooling: mise pins Python and uv (`mise.toml`); uv manages dependencies (`pyproject.toml`, `uv.lock`).
 - `mise trust && mise install`, then `uv sync`.
 - `mise run test`: unittest, Ruff lint, Ruff format check, pyright. Keep all four clean.
+- `uv run wyndis-ai replay --config config.toml --channel <name> [--at <moment>] [--asker <name>]
+  "<question>"` prints the prompt that question would produce. `--at` is ISO 8601, read in the
+  channel's timezone when it has no offset, and defaults to now. `python -m wyndis_ai` also works.
 
 ## Layout
 
@@ -28,8 +32,8 @@ existed; as each module lands, rewrite its part to describe the code.
   the aware UTC time; `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
 - `segments`: `Segments(root)` is one channel's directory and `Segment(chat)` one chat file, with
   `digest_file` as the path of its digest beside it. `Segments.before(moment)` lists the segments
-  started at or before the moment, oldest first; `start_segment(moment)` creates the file named after it.
-  `live_chat_messages(moment)` returns the chat messages up to the moment from the listed segments
+  started at or before the moment, oldest first; `start_segment(moment)` creates the file named
+  after it. `live_chat_messages(moment)` returns the chat messages up to the moment from the listed segments
   that have no digest file, always including the newest listed one; `chat_digests(moment)` returns
   the non-empty digest texts of all listed segments except the newest.
   `Segment.chat_messages(until)` reads complete lines only and skips an unreadable line with a
@@ -38,6 +42,15 @@ existed; as each module lands, rewrite its part to describe the code.
   channel's fixed parts. `compose(chat_digests, chat_messages, chat_block_ends, question)` is pure
   and returns a `Prompt` of `system_blocks`, `context_blocks` and `question_block`; `Question` is
   the asker, the text and when it was asked. It knows nothing of files or of any model vendor.
+- `config`: frozen `Channel`/`Config` dataclasses decoded by `msgspec.toml.decode(..., type=Config)`.
+  Top level: `instructions_file` (required), `data_dir` (default `.`), `max_digest_characters`
+  (default 100000) and `[[channels]]` with `name` (`[A-Za-z0-9_]+`, unique ignoring case),
+  `knowledge_file` and `timezone` (IANA name, default `UTC`). `load_config(path)` resolves the three
+  paths against the folder of the config file. `Channel.zone_info` is the `ZoneInfo`;
+  `Config.channel(name)` finds a channel or raises `ValueError`.
+- `channel_prompt`: `compose_channel_prompt(config, channel, chat_block_ends, question)` reads the
+  instructions and knowledge files and the channel's segments under `<data_dir>/<name>`, as of
+  `question.asked_at`, and composes the prompt. It is the one place files meet composition.
 - `client`: external programs, knowing nothing of segments or channels.
   - `process`: `run_child_process(*command)` starts the child in its own session and returns its
     exit code. When the awaiting task is cancelled it sends SIGINT, then kills the child if it has
@@ -50,9 +63,12 @@ existed; as each module lands, rewrite its part to describe the code.
   `switch_to_new_segment()` starts a segment named after the current time and cancels the running
   download, returning once chat-downloader has exited; downloading then resumes into the new
   segment at once.
+- `cli`: Typer app with typed options; `replay` is its only command so far. Errors are printed as
+  `wyndis-ai: <message>` with exit code 1.
 - `tests/fixtures/chat.jsonl`: real ChatDownloader line shapes with names, IDs and text replaced.
 - Tests follow the layers: `test_process` uses real child processes, `test_chat_downloader` pins
   the command line, and `test_capture` replaces `download_chat` with an in-process fake.
+  `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share.
 
 ## Design
 

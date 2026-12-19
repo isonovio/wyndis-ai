@@ -1,0 +1,58 @@
+from dataclasses import dataclass, replace
+from functools import cached_property
+from pathlib import Path
+from typing import Annotated
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import msgspec
+
+_Name = Annotated[str, msgspec.Meta(pattern=r"^[A-Za-z0-9_]+$")]
+_Characters = Annotated[int, msgspec.Meta(gt=0)]
+
+
+@dataclass(frozen=True)
+class Channel:
+    name: _Name
+    knowledge_file: str
+    timezone: str = "UTC"
+
+    def __post_init__(self) -> None:
+        try:
+            _ = self.zone_info
+        except ZoneInfoNotFoundError:
+            raise ValueError(f"Unknown timezone: {self.timezone}") from None
+
+    @cached_property
+    def zone_info(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+
+@dataclass(frozen=True)
+class Config:
+    instructions_file: str
+    channels: Annotated[list[Channel], msgspec.Meta(min_length=1)]
+    data_dir: str = "."
+    max_digest_characters: _Characters = 100_000
+
+    def __post_init__(self) -> None:
+        names = [channel.name.casefold() for channel in self.channels]
+        if len(set(names)) != len(names):
+            raise ValueError("Channel names must be unique")
+
+    def channel(self, name: str) -> Channel:
+        matches = [channel for channel in self.channels if channel.name == name]
+        if not matches:
+            raise ValueError(f"Unknown channel: {name}")
+        return matches[0]
+
+
+def load_config(path: Path) -> Config:
+    config = msgspec.toml.decode(path.read_bytes(), type=Config)
+    folder = path.resolve().parent
+    channels = [replace(channel, knowledge_file=str(folder / channel.knowledge_file)) for channel in config.channels]
+    return replace(
+        config,
+        instructions_file=str(folder / config.instructions_file),
+        data_dir=str(folder / config.data_dir),
+        channels=channels,
+    )

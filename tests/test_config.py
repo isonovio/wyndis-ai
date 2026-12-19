@@ -1,0 +1,60 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from wyndis_ai.config import Config, load_config
+
+_ONE_CHANNEL = """
+instructions_file = "prompts/instructions.md"
+
+[[channels]]
+name = "alice"
+knowledge_file = "prompts/alice.md"
+"""
+
+
+class LoadConfigTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name).resolve()
+
+    def load(self, text: str) -> Config:
+        path = self.folder / "config.toml"
+        path.write_text(text, "utf-8")
+        return load_config(path)
+
+    def test_paths_are_resolved_against_the_folder_of_the_config_file(self) -> None:
+        config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
+        self.assertEqual(config.data_dir, str(self.folder / "data"))
+        self.assertEqual(config.instructions_file, str(self.folder / "prompts/instructions.md"))
+        self.assertEqual(config.channels[0].knowledge_file, str(self.folder / "prompts/alice.md"))
+
+    def test_defaults(self) -> None:
+        config = self.load(_ONE_CHANNEL)
+        self.assertEqual(config.data_dir, str(self.folder))
+        self.assertEqual(config.max_digest_characters, 100_000)
+        self.assertEqual(config.channels[0].timezone, "UTC")
+
+    def test_channel_finds_by_name(self) -> None:
+        config = self.load(_ONE_CHANNEL)
+        self.assertIs(config.channel("alice"), config.channels[0])
+        with self.assertRaisesRegex(ValueError, "Unknown channel: bob"):
+            config.channel("bob")
+
+    def test_rejects_an_unknown_timezone(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Unknown timezone: Mars/Olympus"):
+            self.load(_ONE_CHANNEL + 'timezone = "Mars/Olympus"\n')
+
+    def test_rejects_channel_names_that_differ_only_by_case(self) -> None:
+        duplicate = '[[channels]]\nname = "Alice"\nknowledge_file = "prompts/alice.md"\n'
+        with self.assertRaisesRegex(ValueError, "Channel names must be unique"):
+            self.load(_ONE_CHANNEL + duplicate)
+
+    def test_rejects_a_channel_name_with_other_characters(self) -> None:
+        with self.assertRaises(ValueError):
+            self.load(_ONE_CHANNEL.replace('"alice"', '"al ice"'))
+
+    def test_rejects_a_configuration_without_channels(self) -> None:
+        with self.assertRaises(ValueError):
+            self.load('instructions_file = "prompts/instructions.md"\nchannels = []\n')

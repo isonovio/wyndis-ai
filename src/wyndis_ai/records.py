@@ -28,5 +28,5 @@ class ChatMessage(msgspec.Struct, frozen=True):
     def at(self) -> datetime:
         return _EPOCH + timedelta(microseconds=self.timestamp)
 
-    def render(self, tz: tzinfo) -> str:
-        return f"{self.at.astimezone(tz):%H:%M:%S} {self.author.display_name}: {self.message}"
+    def render(self, timezone: tzinfo) -> str:
+        return f"{self.at.astimezone(timezone):%H:%M:%S} {self.author.display_name}: {self.message}"

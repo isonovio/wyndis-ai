@@ -7,7 +7,7 @@ private information; rewrite affected sections when the code changes.
 
 ## Status
 
-`records`, `segments`, `client` and `capture` exist; nothing runs as a service yet. `TODO.md` lists
+`records`, `segments`, `prompt`, `client` and `capture` exist; nothing runs as a service yet. `TODO.md` lists
 the remaining steps in order. The Design section records what was agreed before any module
 existed; as each module lands, rewrite its part to describe the code.
 
@@ -25,7 +25,7 @@ existed; as each module lands, rewrite its part to describe the code.
   microseconds, `author.display_name`, `message`); every other field is ignored.
   `ChatMessage.parse(line)` returns `None` when `message_type` is not `text_message` and raises
   `msgspec.DecodeError` for every line it cannot read, malformed text messages included. `at` is
-  the aware UTC time; `render(tz)` gives `HH:MM:SS name: message` in the given timezone.
+  the aware UTC time; `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
 - `segments`: `Segments(root)` is one channel's directory and `Segment(chat)` one chat file, with
   `digest_file` as the path of its digest beside it. `Segments.before(moment)` lists the segments
   started at or before the moment, oldest first; `start_segment(moment)` creates the file named after it.
@@ -34,6 +34,10 @@ existed; as each module lands, rewrite its part to describe the code.
   the non-empty digest texts of all listed segments except the newest.
   `Segment.chat_messages(until)` reads complete lines only and skips an unreadable line with a
   warning.
+- `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
+  channel's fixed parts. `compose(chat_digests, chat_messages, chat_block_ends, question)` is pure
+  and returns a `Prompt` of `system_blocks`, `context_blocks` and `question_block`; `Question` is
+  the asker, the text and when it was asked. It knows nothing of files or of any model vendor.
 - `client`: external programs, knowing nothing of segments or channels.
   - `process`: `run_child_process(*command)` starts the child in its own session and returns its
     exit code. When the awaiting task is cancelled it sends SIGINT, then kills the child if it has
@@ -86,16 +90,23 @@ existed; as each module lands, rewrite its part to describe the code.
 
 ### Prompt
 
-- Order, static to volatile: instructions, channel knowledge, recent digests within a token budget,
-  live records, then the current time and the question.
-- Instructions and knowledge are hand-written files in git. Digests and live records derive from
-  untrusted chat and are presented to the model as data.
-- Live records are the closed segments still awaiting a digest plus the open segment, rendered as
-  `time name: message` in arrival order.
-- Composition is a pure function of the files, a time T and the question, so past data can be
-  replayed offline; live is the same function with T = now.
-- Vendor caching matches at content-block boundaries, so live records are sealed into a new block
-  per request and earlier blocks are never rewritten.
+- Order, static to volatile. `system_blocks`: instructions, then channel knowledge, both
+  hand-written files in git. `context_blocks`: one digest block, then the chat blocks; both derive
+  from untrusted chat and are data for the model. `question_block`: the current time and the
+  question, which change on every request.
+- The digest block holds the newest digests that fit `max_digest_characters`, oldest first, inside
+  `<chat_digests>`. A character budget stands in for a token budget.
+- Live chat is the closed segments still awaiting a digest plus the open segment, in arrival order.
+  Each chat block is `<chat_messages date="...">` around `time name: message` lines, with the date
+  and times in the channel's timezone.
+- Vendor caching matches at content-block boundaries, so chat is split into blocks that are never
+  rewritten. `chat_block_ends` are the message counts at which earlier requests ended; each
+  interval renders as one block and whatever arrived since forms the newest block. Splitting by
+  count, not by time, puts a message that arrives late in the newest block.
+- A `<` in chat, digests or the question is written as `&lt;`, so untrusted text cannot close or
+  open the tags that frame it.
+- Composition is a pure function of its inputs, so past data can be replayed offline; live is the
+  same function at the current time.
 - Earlier questions and answers reach the prompt through the chat feed (the `!ai` message and
   Nightbot's reply are both chat lines). The audit log is not fed to the prompt.
 

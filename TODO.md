@@ -2,13 +2,12 @@
 
 Steps in order; each is one reviewable change with its own check.
 
-- [ ] `prompt`: compose instructions, knowledge, digests, sealed live blocks and the question; earlier blocks stay byte-identical as chat grows
 - [ ] `replay` command: print the prompt for a data directory, channel, time and question
 - [ ] Instructions and per-channel knowledge files
 - [ ] `model`: Claude call and `replay --send`; confirm cache reads on a second call
 - [ ] `status` and `digest`: streaming check and consolidation tick; real run on a test channel with a short interval
 - [ ] `reply`: sanitiser and Nightbot poster
-- [ ] `server`: internal `POST /ask`, audit log, daily cap
+- [ ] `server`: internal `POST /ask`, audit log, daily cap; keeps each channel's chat block ends and clears them when its digests change
 - [ ] `supervisor`: capture tasks, consolidation timer and server in one process
 - [ ] Deploy: Dockerfile, `fly.toml`, CI that tests then deploys; remove `capture-test/`
 - [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards and returns a single space; end-to-end test on the test channel

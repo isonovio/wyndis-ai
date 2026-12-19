@@ -7,9 +7,9 @@ private information; rewrite affected sections when the code changes.
 
 ## Status
 
-`records` is the only module so far. `TODO.md` lists the remaining steps in order. The Design
-section records what was agreed before any module existed; as each module lands, rewrite its part
-to describe the code.
+`records` and `segments` exist; nothing runs yet. `TODO.md` lists the remaining steps in order. The
+Design section records what was agreed before any module existed; as each module lands, rewrite
+its part to describe the code.
 
 ## Getting started
 
@@ -24,8 +24,16 @@ to describe the code.
 - `records`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
   microseconds, `author.display_name`, `message`); every other field is ignored.
   `ChatMessage.parse(line)` returns `None` when `message_type` is not `text_message` and raises
-  `msgspec.ValidationError` for a malformed text message. `at` is the aware UTC time;
-  `render(tz)` gives `HH:MM:SS name: message` in the given timezone.
+  `msgspec.DecodeError` for every line it cannot read, malformed text messages included. `at` is
+  the aware UTC time; `render(tz)` gives `HH:MM:SS name: message` in the given timezone.
+- `segments`: `Segments(root)` is one channel's directory and `Segment(chat)` one chat file, with
+  `digest_file` as the path of its digest beside it. `Segments.before(moment)` lists the segments
+  started at or before the moment, oldest first; `start_segment(moment)` creates the file named after it.
+  `live_chat_messages(moment)` returns the chat messages up to the moment from the listed segments
+  that have no digest file, always including the newest listed one; `chat_digests(moment)` returns
+  the non-empty digest texts of all listed segments except the newest.
+  `Segment.chat_messages(until)` reads complete lines only and skips an unreadable line with a
+  warning.
 - `tests/fixtures/chat.jsonl`: real ChatDownloader line shapes with names, IDs and text replaced.
 
 ## Design
@@ -48,6 +56,11 @@ to describe the code.
 
 ### Chat capture and consolidation
 
+- A channel's directory holds one `<start>.jsonl` per segment, named by its UTC start
+  (`20261219T190000Z.jsonl`), with its digest beside it as `<start>.md`. The newest segment is the
+  open one: starting a new segment is what closes the previous one, so nothing is renamed.
+- A view at a past moment treats the segment open at that moment as live even if it has been
+  digested since, so replay sees what the bot saw then. Digests are taken as they exist on disk now.
 - One chat-downloader child process per channel runs continuously, live or offline, appending JSONL
   to the channel's open segment. It is restarted when it exits.
 - Every `consolidate_minutes` (default 60), per channel: if the open segment is non-empty and the

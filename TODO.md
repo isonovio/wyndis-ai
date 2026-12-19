@@ -2,7 +2,6 @@
 
 Steps in order; each is one reviewable change with its own check.
 
-- [ ] `segments`: per-channel layout on disk (open segment, closed segments, digests) and reading records up to a time T
 - [ ] `capture`: one chat-downloader child per channel, restarted on exit, rotated on request
 - [ ] `prompt`: compose instructions, knowledge, digests, sealed live blocks and the question; earlier blocks stay byte-identical as chat grows
 - [ ] `replay` command: print the prompt for a data directory, channel, time and question

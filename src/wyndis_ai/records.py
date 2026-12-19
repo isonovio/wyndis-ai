@@ -6,6 +6,10 @@ import msgspec
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
+class _Kind(msgspec.Struct):
+    message_type: str
+
+
 class Author(msgspec.Struct, frozen=True):
     display_name: str
 
@@ -17,8 +21,8 @@ class ChatMessage(msgspec.Struct, frozen=True):
 
     @classmethod
     def parse(cls, line: bytes) -> Self | None:
-        raw = msgspec.json.decode(line)
-        return msgspec.convert(raw, type=cls) if raw["message_type"] == "text_message" else None
+        kind = msgspec.json.decode(line, type=_Kind)
+        return msgspec.json.decode(line, type=cls) if kind.message_type == "text_message" else None
 
     @property
     def at(self) -> datetime:

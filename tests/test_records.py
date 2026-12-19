@@ -34,6 +34,8 @@ class ChatMessageTests(unittest.TestCase):
         self.assertEqual(message.render(UTC), "09:15:50 Viewer1: hi")
         self.assertEqual(message.render(timezone(timedelta(hours=1))), "10:15:50 Viewer1: hi")
 
-    def test_malformed_text_message_raises(self) -> None:
-        with self.assertRaises(msgspec.ValidationError):
-            ChatMessage.parse(b'{"message_type": "text_message", "timestamp": 1797671750847000}')
+    def test_every_unreadable_line_raises_a_decode_error(self) -> None:
+        missing_fields = b'{"message_type": "text_message", "timestamp": 1797671750847000}'
+        for line in (missing_fields, b"{}", b"[1]", b'{"message_type": "text_mes', b""):
+            with self.subTest(line=line), self.assertRaises(msgspec.DecodeError):
+                ChatMessage.parse(line)

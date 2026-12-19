@@ -1,0 +1,6 @@
+[tools]
+python = "3.13.12"
+uv = "0.12.23"
+
+[tasks.test]
+run = ["uv run ruff check .", "uv run ruff format --check .", "uv run pyright"]

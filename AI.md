@@ -1,0 +1,109 @@
+# Wyndis AI
+
+Backend for a Twitch chat bot. A viewer calls a Nightbot `!ai` command and gets one chat line back,
+written by a model that sees layered context: instructions, per-channel knowledge, digests of past
+chat, and chat since the last digest. Keep this file a description of the current state with no
+private information; rewrite affected sections when the code changes.
+
+## Status
+
+Scaffold only: tooling and an empty `wyndis_ai` package. `TODO.md` lists the remaining steps in
+order. The Design section records what was agreed before any module existed; as each module lands,
+rewrite its part to describe the code.
+
+## Getting started
+
+- Tooling: mise pins Python and uv (`mise.toml`); uv manages dependencies (`pyproject.toml`, `uv.lock`).
+- `mise trust && mise install`, then `uv sync`.
+- `mise run test`: Ruff lint, Ruff format check, pyright. Keep all clean. unittest joins the task
+  with the first tests.
+
+## Design
+
+### Scope of v1
+
+- Chat only: no audio and no transcripts.
+- One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
+  no public address.
+- Files on the volume are the only state: chat segments, digests, and an audit log of questions and
+  answers. No database.
+
+### Request path
+
+1. Nightbot's `$(urlfetch ...)` calls the public API (`wyndis-api`, a separate repo). It validates
+   the Nightbot headers, applies its rate limits, answers with a single space at once, and forwards
+   the question, asker, channel and `Nightbot-Response-Url` to this service at `<app>.internal`.
+2. This service composes the prompt, calls the model, sanitises the answer and POSTs it to the
+   response URL.
+
+### Chat capture and consolidation
+
+- One chat-downloader child process per channel runs continuously, live or offline, appending JSONL
+  to the channel's open segment. It is restarted when it exits.
+- Every `consolidate_minutes` (default 60), per channel: if the open segment is non-empty and the
+  channel is not streaming (one-shot Streamlink check), close the segment and open a new one.
+  chat-downloader holds its output file open, so closing means restarting it; the second or two of
+  chat lost falls only in offline time.
+- Every closed segment without a digest gets one, written once from that segment's records only and
+  never rewritten. A failed model call is retried on the next tick. A digest may be empty.
+
+### Prompt
+
+- Order, static to volatile: instructions, channel knowledge, recent digests within a token budget,
+  live records, then the current time and the question.
+- Instructions and knowledge are hand-written files in git. Digests and live records derive from
+  untrusted chat and are presented to the model as data.
+- Live records are the closed segments still awaiting a digest plus the open segment, rendered as
+  `time name: message` in arrival order.
+- Composition is a pure function of the files, a time T and the question, so past data can be
+  replayed offline; live is the same function with T = now.
+- Vendor caching matches at content-block boundaries, so live records are sealed into a new block
+  per request and earlier blocks are never rewritten.
+- Earlier questions and answers reach the prompt through the chat feed (the `!ai` message and
+  Nightbot's reply are both chat lines). The audit log is not fed to the prompt.
+
+### Reply
+
+- One chat line of at most 400 characters. The model has no tools.
+- Sanitised in code: strip leading `/`, `.` and `!`, collapse whitespace, strip links, cap length.
+- Posted only to `https://api.nightbot.tv/1/channel/send/...`.
+
+### Model
+
+- Claude through the official SDK: `claude-opus-5-5` at low effort. The client stays thin so the
+  vendor can be swapped.
+
+## External API evidence
+
+- Nightbot (docs): a `urlfetch` plain-text response must be under 400 characters. Requests carry
+  `Nightbot-Response-Url`, `Nightbot-User` (absent when called from a timer) and `Nightbot-Channel`.
+  The response URL accepts an unauthenticated POST with `message` (at most 400 characters), one
+  request per 5 seconds. Undocumented: the `urlfetch` timeout and how long the response URL stays
+  valid.
+- chat-downloader 0.2.8 on Twitch: writes each message as it arrives (on disk within 4 s);
+  joins an offline channel, writes one `room_state` line and stays connected; `--overwrite=false`
+  appends. A line is 0.5 to 1.5 KB, mostly badge and emote image URLs; the compact rendering is
+  about 35 times smaller. Fields seen: `timestamp` (microseconds since the epoch),
+  `author.display_name`, `author.is_moderator`, `author.badges[].name` (`bot_badge` marks Nightbot),
+  `message`, `message_id`, `is_first_message`, `message_type` (`text_message`, `room_state`).
+  Deleted messages, bans and replies have not been observed yet.
+- Streamlink 8.6.1 on Twitch: `--json` prints `{"error": ...}` for an offline channel, and `streams`
+  plus `metadata` (`id`, `author`, `category`, `title`) for a live one. `audio_only` is offered.
+- Fly (`ams`, shared-cpu-1x, 512 MB): Streamlink and chat-downloader both work from Fly's addresses.
+  Resident memory per channel: chat-downloader 35 MB, Streamlink 58 MB while recording.
+  `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the
+  machine, and `[mounts]` creates the volume on first deploy. Process groups run on separate
+  machines and cannot share a volume. Apps in one organization reach each other at `<app>.internal`.
+- Claude prompt caching: at most 4 breakpoints; the prefix must be byte-identical up to a
+  breakpoint; entries live 5 minutes (write costs 1.25x) or 1 hour (2x), refreshed on every read;
+  the minimum cacheable prefix is 512 tokens on current models.
+
+## Conventions
+
+- Ruff: line length 120, `skip-magic-trailing-comma`; shorten long calls with constants or helpers
+  rather than `# fmt: skip`.
+- Pyright runs in strict mode; module-internal names carry a leading underscore.
+- Inputs are typed at boundaries with msgspec.
+- Default to no comments.
+- `capture-test/` holds the config used to prove capture works on Fly; it goes away when the real
+  `fly.toml` lands.

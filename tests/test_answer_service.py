@@ -19,9 +19,11 @@ from wyndis_ai.chat.segments import Segments
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
 from wyndis_ai.notes.store import Notes
+from wyndis_ai.web_mirror.store import WebMirror
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
+_ARCHIVE = "https://archive.example/summary.txt"
 
 
 def _response(text: str) -> ClaudeResponse:
@@ -35,11 +37,13 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         folder = Path(temp.name)
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "alice.md").write_text("Sister streams at twitch.tv/bob.", "utf-8")
-        channel = Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")])
+        channel = Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")], web_pages=[_ARCHIVE])
         segments = Segments(folder / "chat")
         self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).chat
         notes = Notes(folder / "notes", UTC)
-        prompt_composer = ChannelPromptComposer(AnswerConfig(str(folder / "instructions.md")), channel, segments, notes)
+        self.web_mirror = WebMirror(folder / "web-mirror")
+        config = AnswerConfig(str(folder / "instructions.md"))
+        prompt_composer = ChannelPromptComposer(config, channel, segments, notes, self.web_mirror)
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))
         self.post_chat_message = AsyncMock()
         self.log = AnswerLog(folder / "answers")
@@ -78,6 +82,14 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.send_message.return_value = _response("She is at twitch.tv/bob right now.")
         await self.ask()
         self.post_chat_message.assert_awaited_once_with(_RESPONSE_URL, "She is at twitch.tv/bob right now.")
+
+    async def test_a_name_shaped_like_a_link_is_kept_when_a_web_page_contains_it(self) -> None:
+        self.send_message.return_value = _response("They beat VP.Angels 2-1.")
+        await self.ask()
+        self.web_mirror.save(_ARCHIVE, "2023-09-28 Alpha 2-1 VP.Angels")
+        await self.ask()
+        posted = [call.args[1] for call in self.post_chat_message.await_args_list]
+        self.assertEqual(posted, ["They beat 2-1.", "They beat VP.Angels 2-1."])
 
     async def test_records_the_question_the_response_and_what_was_posted(self) -> None:
         await self.ask()

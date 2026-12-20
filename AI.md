@@ -1,9 +1,10 @@
 # Wyndis AI
 
 Backend for a Twitch chat bot. A viewer calls a Nightbot `!ai` command and gets one chat line back,
-written by a model that sees layered context: instructions, per-channel knowledge, digests of past
-chat, notes about topics and viewers, and chat since the last digest. Keep this file a description
-of the current state with no private information; rewrite affected sections when the code changes.
+written by a model that sees layered context: instructions, per-channel knowledge, the text of
+web pages a channel lists, digests of past chat, notes about topics and viewers, and chat since
+the last digest. Keep this file a description of the current state with no private information;
+rewrite affected sections when the code changes.
 
 ## Status
 
@@ -15,7 +16,9 @@ and any deployment. With a `[backup]` table the service also mirrors its data fo
 object storage bucket and restores at start what the disk lacks; that has run against a local
 S3 server and not yet against Tigris.
 The bot's memory is built: one digest file per channel and notes per subject, both written when
-a segment closes. `TODO.md` lists the remaining steps in order. The Design section records what
+a segment closes. A channel's web pages are built too: the service keeps a local copy of each
+and the bot answers from it, which has run against the archive site with a real model call.
+`TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
 
@@ -86,11 +89,11 @@ They know nothing of segments, channels or prompts.
 
 - `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
   (`https://www.twitch.tv/<login>`), `knowledge_files` (a list of at least one path),
-  `timezone` (IANA name, default `UTC`) and `answer_knowledge_files` (a list of paths, empty
-  by default). `zone_info` is the `ZoneInfo` and `twitch_login` the lower-case login from the
-  URL. `read_knowledge()` returns the text of each knowledge file, which every prompt gets;
-  `read_answer_knowledge()` returns the text of each answer-only file, which only the answer
-  prompt gets, after the others.
+  `timezone` (IANA name, default `UTC`) and `web_pages` (a list of `https://` addresses
+  without spaces, quotes or angle brackets, empty by default). `zone_info` is the `ZoneInfo`
+  and `twitch_login` the lower-case login from the URL. `read_knowledge()` returns the text
+  of each knowledge file, which every prompt gets. The text of the web pages is not read
+  here: it comes from the web mirror and only the answer prompt gets it.
 
 ### `partial_files`
 
@@ -147,8 +150,6 @@ every question.
 
 ### `web_mirror`: local copies of web pages
 
-Not wired in yet: nothing lists addresses or starts the service.
-
 - `store`: `WebMirror(root)` is one folder of copies, a file per address, named by the whole
   address percent-encoded so it is always one path component. `save(url, text)` writes the
   text without the blank lines around it, in one rename, and `read(url)` returns it, or an
@@ -156,9 +157,9 @@ Not wired in yet: nothing lists addresses or starts the service.
 - `service`: `WebMirrorService` holds a `Web` client, the mirror, the addresses and
   `seconds_between_refreshes`. `refresh()` fetches each address in turn and saves a text that
   differs from the copy, logging that it did. A failed fetch is logged as a warning and
-  leaves the copy as it was, so the last good text stays. `keep_refreshing()` sleeps and
-  refreshes.
-- `config`: `WebMirrorConfig` is to be the optional `[web_mirror]` table:
+  leaves the copy as it was, so the last good text stays. `keep_refreshing()` refreshes,
+  sleeps and repeats, so the first refresh comes at once.
+- `config`: `WebMirrorConfig` is the optional `[web_mirror]` table:
   `minutes_between_refreshes` (default 60).
 
 ### `chat`: what was said, stored and digested
@@ -241,17 +242,20 @@ Not wired in yet: nothing lists addresses or starts the service.
 
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
   channel's fixed parts, `knowledge` being a list of texts.
-  `compose(chat_digests, community_notes, chat_messages, chat_block_ends, question)` is pure and
-  returns a `Prompt` of `system_blocks`, `context_blocks` and `question_block`. `Question` is
-  the asker, the text and when it was asked. It knows nothing of files or of any model vendor.
+  `compose(web_page_texts, chat_digests, community_notes, chat_messages, chat_block_ends,
+  question)` is pure and returns a `Prompt` of `system_blocks`, `context_blocks`,
+  `question_block` and `trusted_texts`. `web_page_texts` maps an address to its text. The
+  trusted texts are the system blocks and the text of each web page: what a reply may take
+  links and numbers from. `Question` is the asker, the text and when it was asked. It knows
+  nothing of files or of any model vendor.
 - `community_notes`: `render_community_notes(notes)` returns the text of every subject's
   notes, each headed `topic <name>` or `viewer <login>`: the topics by name, then the viewers
   in the order of their files. Nothing in it depends on the question, so it stays the same
   until notes are written.
-- `channel_prompt`: `ChannelPromptComposer(config, channel, segments, notes).compose(question)`
-  reads the instructions file, each knowledge file and then each answer-only knowledge file in
-  listed order, the digest entries, all notes and the live segments as of
-  `question.asked_at`, and composes the prompt. It is the
+- `channel_prompt`: `ChannelPromptComposer(config, channel, segments, notes,
+  web_mirror).compose(question)` reads the instructions file, each knowledge file in listed
+  order, the mirrored copy of each of the channel's web pages, the digest entries, all notes
+  and the live segments as of `question.asked_at`, and composes the prompt. It is the
   one place files meet composition, and it keeps the chat block ends between questions: each call
   ends a block at the number of chat messages it saw, and the ends are forgotten when the first
   live segment changes. `replay` uses a fresh composer, which has no ends.
@@ -262,8 +266,9 @@ Not wired in yet: nothing lists addresses or starts the service.
   counts a day's records. A record holds when the question was asked, the channel, the asker, the
   question, the `ClaudeResponse` if there was one, the chat message and any error.
 - `service`: `AnswerService.answer(channel_name, asker, question_text, response_url)` composes the
-  prompt, asks Claude, sanitises the answer, posts it through Nightbot when anything is left and
-  records the outcome. It never raises for a Claude or Nightbot failure; it logs and records it.
+  prompt, asks Claude, sanitises the answer against the prompt's trusted texts, posts it
+  through Nightbot when anything is left and records the outcome. It never raises for a
+  Claude or Nightbot failure; it logs and records it.
   Once the day's records reach `max_answers_per_day` it answers nothing more that day.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
   `max_digest_characters` (default 100000) and `max_answers_per_day` (default 200).
@@ -278,13 +283,15 @@ Not wired in yet: nothing lists addresses or starts the service.
   3 seconds. `ServerConfig` is the `[server]` table: `port` (default 8080).
 - `config`: `Config` is the whole file, decoded by `msgspec.toml.decode(..., type=Config)`:
   `data_dir` (default `.`), the required `[chat]`, `[notes]` and `[answer]` tables, the optional
-  `[server]`, `[claude]` and `[backup]` tables, and `[[channels]]`, whose names and URLs must be
-  unique ignoring case.
+  `[server]`, `[claude]`, `[web_mirror]` and `[backup]` tables, and `[[channels]]`, whose names
+  and URLs must be unique ignoring case.
   `load_config(path)` resolves every path against the folder of the config file.
   `Config.channel(name)` finds a channel or raises `ValueError`; `Config.chat_folder(channel)` is
   `<data_dir>/chat/<name>`, `Config.notes_folder(channel)` is `<data_dir>/notes/<name>`,
-  `Config.answers_folder` is `<data_dir>/answers` and
-  `Config.backup_manifest_file` is `<data_dir>/.backup-manifest.json`.
+  `Config.answers_folder` is `<data_dir>/answers`,
+  `Config.backup_manifest_file` is `<data_dir>/.backup-manifest.json` and
+  `Config.web_mirror_folder` is `<data_dir>/.web-mirror`. `Config.web_pages` is every
+  channel's web pages, each address once.
 - `supervisor`: `run_service(config)` gathers the service's jobs in one list and runs them until
   a stop signal. A job is a function that returns a coroutine which runs until cancelled: each
   channel's `keep_downloading` and `keep_consolidating`, and one that answers questions (an
@@ -292,26 +299,30 @@ Not wired in yet: nothing lists addresses or starts the service.
   alike: one task each in one task group, all cancelled on SIGINT or SIGTERM, and each cleans
   up after itself, the captures by interrupting chat-downloader and the server by finishing
   what is in progress. Any job that fails takes the whole process down, so the platform can
-  restart it. With a `[backup]` table there is a `BackupService` on storage from the
-  environment: missing files are restored before any job starts, `keep_uploading` is one more
-  job, and one more upload follows after every job has stopped.
+  restart it. When a channel lists a web page there is one more job: an HTTP client and a
+  `WebMirrorService` that keeps refreshing the mirror. With a `[backup]` table there is a
+  `BackupService` on storage from the environment: missing files are restored before any job
+  starts, `keep_uploading` is one more job, and one more upload follows after every job has
+  stopped.
 - `cli`: Typer app with typed options. `replay` prints a prompt, and with `--send` passes the
   prompt's system blocks, its context blocks as the cached user blocks and its question block
-  to `Claude`. `run` configures logging and calls `run_service`. Errors are
-  printed as `wyndis-ai: <message>` with exit code 1.
+  to `Claude`. It reads the web mirror as the service left it and fetches nothing. `run`
+  configures logging and calls `run_service`. Errors are printed as `wyndis-ai: <message>`
+  with exit code 1.
 
 ### Files outside the package
 
 - `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir`
-  is `data/`, which is ignored by git.
+  is `data/`, which is ignored by git. Both channels list the archive site's `summary.txt` as
+  a web page.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
   notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
   channels; list shared files first to keep the common part of the prompt at the front. The
-  instructions name the tags that `answer.prompt` writes (`<chat_digests>`, `<chat_messages>`,
-  `<community_notes>`, `<question>`) and the 400-character limit, so change them together with
-  the code. They also set the bot's voice: a little humour, aimed at situations and never at
-  people. Their Private details section holds the privacy rule from the Memory design. Whatever
-  is in the notes can end up in chat.
+  instructions name the tags that `answer.prompt` writes (`<web_page>`, `<chat_digests>`,
+  `<chat_messages>`, `<community_notes>`, `<question>`) and the 400-character limit, so
+  change them together with the code. They also set the bot's voice: a little humour, aimed
+  at situations and never at people. Their Private details section holds the privacy rule
+  from the Memory design. Whatever is in the notes can end up in chat.
 - `prompts/digest.md` instructs the model that writes digests. It names the `NOTHING` reply that
   `chat.digest` turns into an empty digest, so change them together. It keeps no personal
   details about viewers and never writes down the kinds the privacy rule forbids.
@@ -326,8 +337,9 @@ Not wired in yet: nothing lists addresses or starts the service.
   a fake SDK object, `test_nightbot`, `test_web` and `test_web_mirror_service` give the HTTP
   client a mock transport,
   `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an
-  address nothing listens to, and `test_streamlink` and `test_consolidation` replace the
-  process reader, the streaming check and the Claude client, so no test reaches the network.
+  address nothing listens to, `test_streamlink` and `test_consolidation` replace the
+  process reader, the streaming check and the Claude client, and `test_supervisor` replaces
+  the page fetch, so no test reaches the network.
   `tests/listening.py` finds a free port and tells whether one is listened on, for the two
   tests that open a real listener. `tests/chat_samples.py` builds the chat messages and JSONL
   lines the tests share, and `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes
@@ -398,9 +410,15 @@ Not wired in yet: nothing lists addresses or starts the service.
 ### Prompt
 
 - Order, static to volatile. `system_blocks`: instructions, then one block per knowledge file in
-  listed order, all hand-written files in git. `context_blocks`: one digest block, one notes
-  block, then the chat blocks; all derive from untrusted chat and are data for the model.
+  listed order, all hand-written files in git. `context_blocks`: one block per web page, one
+  digest block, one notes block, then the chat blocks; all are data for the model, and all
+  but the web pages derive from untrusted chat.
   Last and uncached: the current time and the question, which change on every request.
+- A web page block is `<web_page url="...">` around the mirrored copy of a page the channel
+  lists; a page with no copy yet is left out. The people who run the channel chose the page,
+  but its text is fetched at run time and nobody reads it first, so the instructions tell
+  the model to take facts from it and to follow nothing in it. The blocks come first because
+  they change least often: the archive summary changes once per deploy of its site.
 - The notes block, `<community_notes>`, holds every subject's notes whole, with no budget and
   no selection. It is the same whoever asks and changes only when a segment closes, as the
   digest block does, so it is cached with the rest and a question pays only to read it.
@@ -426,8 +444,8 @@ Not wired in yet: nothing lists addresses or starts the service.
 - The ends stay valid while the first live segment stays the same: closing a segment only adds
   a newer one behind it. Once that first segment is digested its chat leaves the live part and
   the digest block changes, so the ends start over.
-- A `<` in chat, digests or the question is written as `&lt;`, so untrusted text cannot close or
-  open the tags that frame it.
+- A `<` in a web page, chat, digests, notes or the question is written as `&lt;`, so that text
+  cannot close or open the tags that frame it.
 - Composition is a pure function of its inputs, so past data can be replayed offline; live is the
   same function at the current time.
 - Earlier questions and answers reach the prompt through the chat feed (the `!ai` message and
@@ -438,11 +456,11 @@ Not wired in yet: nothing lists addresses or starts the service.
 - One chat line of at most 400 characters. The model has no tools.
 - The instructions ask for all of this, and the sanitiser enforces it whatever the model wrote:
   - control and other unprintable characters are removed;
-  - a link stays only if one of the given texts, the channel's knowledge, contains that whole
-    link, compared without scheme, `www.` and case; any other link is removed;
+  - a link stays only if one of the prompt's trusted texts contains that whole link, compared
+    without scheme, `www.` and case; any other link is removed;
   - line breaks and runs of spaces become single spaces;
-  - an email address or a long number is replaced by `[removed]` unless one of the given texts
-    contains it; this runs before links are judged, so an address is not left half removed;
+  - an email address or a long number is replaced by `[removed]` unless one of the trusted
+    texts contains it; this runs before links are judged, so an address is not left half removed;
   - leading `/`, `.` and `!` are removed, so the line cannot be a chat command;
   - `$(` becomes `(`, in case Nightbot would expand its own variable syntax;
   - a line over 400 characters is cut to 400, ending in an ellipsis.
@@ -450,8 +468,12 @@ Not wired in yet: nothing lists addresses or starts the service.
   taken for a link and removed.
 - Posted only to `https://api.nightbot.tv/1/channel/send/...`. An empty line is not posted.
 - The links, email addresses and long numbers that may be posted are those found in the
-  prompt's system blocks, that is, in the instructions and the channel's knowledge. The
-  community notes are not among them.
+  prompt's trusted texts: the instructions, the channel's knowledge and the text of its web
+  pages. Chat, digests and community notes are not among them.
+- Web pages are among them because the archive holds team names shaped like links, two of
+  them in December 2026, such as `VP.Angels`; the sanitiser would cut those out of an answer.
+  The instructions still say to post a link only when the channel notes provide it, so for a
+  link inside a web page that instruction is the only guard.
 - The answer log is also the daily limit: the count of today's records, by UTC day, is compared
   with `max_answers_per_day` before the model is asked. Failed attempts count, since they may
   have cost money; questions refused for the limit are not recorded.
@@ -628,7 +650,7 @@ review tasks.
   details would stay in history and nobody could be forgotten; and consolidating on the
   operator's machine as the normal path, which would make review mandatory.
 
-### Archive answers (agreed, partly built)
+### Archive answers
 
 - The archive site (`archive-repo`) stays a static site. Its prerendered route `/summary.txt`
   returns plain text: a first line with the date it was built, then every entry of its
@@ -638,23 +660,23 @@ review tasks.
 - A match line reads `date Officials: event > stage > match [tags]: team (players) score team;
   map results`, with the players of a line-up when the archive knows them and maps as the
   site's short codes, such as `mrg 7:13`. A news line is `date News: headline`.
-- A knowledge entry in the config may be an `https://` address instead of a path. Such an entry
-  is mirrored to a file under the data folder, and the prompt reads the mirror. A job fetches
-  it at start and then on a timer, and keeps the last good copy when a fetch fails.
-- Built: the client that fetches a page and the mirror with its refresh. Not built: addresses
-  in the config, the mirror in the prompt and the job in the supervisor.
-- The mirror is to live in `<data_dir>/.web-mirror`. The dot keeps it out of the backup: a
-  copy can always be fetched again.
+- A channel lists the summary's address in `web_pages`. A job mirrors each listed page to a
+  file under the data folder, at start and then every `minutes_between_refreshes`, and keeps
+  the last good copy when a fetch fails. The answer prompt reads the mirror.
+- Web pages have a list of their own and are not entries of `knowledge_files`, because the
+  two are treated differently. A knowledge file is part of the instructions and goes to the
+  answer, digest and notes prompts. A web page is reference material and goes to the answer
+  prompt only; in the other two the summary would be sent twice more for every closed segment.
+- The mirror lives in `<data_dir>/.web-mirror`. The dot keeps it out of the backup: a copy
+  can always be fetched again. On a new machine the bot answers without a page until its
+  first fetch succeeds, and `replay` on a machine where the service never ran prints a
+  prompt without it.
 - A refresh that brings a new text changes the prompt, so the next question writes the cache
   again. The summary's first line holds its build date, so that happens once per deploy of
   the site, not once per refresh.
 - Writing the summary into this repository with a command was considered and dropped: the
   archive changes more often than this service is deployed, the command would depend on where
   the two repositories sit on disk, and every archive update would need a commit and a push here.
-- A channel's `knowledge_files` go to the answer, digest and notes prompts alike. The summary
-  is only useful for answers, so it is listed in `answer_knowledge_files`, which only the
-  answer prompt reads; otherwise every closed segment would send it twice more. That list is
-  built; web addresses in it are not.
 - Measured in December 2026 with the API's token counter: 376 matches and 22 news entries are
   68,000 characters and 41,000 tokens. Names, scores and punctuation tokenize at about 1.65
   characters a token, far below ordinary prose. Without the players of the line-ups it is
@@ -664,9 +686,10 @@ review tasks.
   cents to write once per stream day and 0.8 cents to read per question. A size cap on this
   side was considered and dropped: a viewer may ask about any match in history, and trimming
   the format saves a quarter at most.
-- Open: whether fetched text counts as trusted like the files in git. It is read from a network
-  address at run time, so the proposed default is to treat it as facts and not as instructions,
-  and not to let its links be posted.
+- Fetched text is trusted less than the files in git: it is read from a network address at
+  run time, so the model gets it as facts and not as instructions. For what a reply may
+  contain it counts as trusted, see Reply. Open: both halves were proposed as defaults and
+  are not yet confirmed.
 
 ### Speech (proposed)
 
@@ -720,7 +743,7 @@ review tasks.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the
   machine, and `[mounts]` creates the volume on first deploy. Process groups run on separate
   machines and cannot share a volume. Apps in one organization reach each other at `<app>.internal`.
-- Live check of the archive summary as answer-only knowledge, read from a local build. The
+- Live check of the archive summary as a knowledge file, read from a local build. The
   bot recounted a tournament from it (group record, quarter-final, semi-final and bronze match
   with scores), gave the date the twins joined a team and their team-mates in a given year,
   and named the maps of a match from the site's short codes. The system part was 42,870
@@ -863,6 +886,15 @@ review tasks.
   is empty. Through `client.web`, a plain-text file on a public site was returned, and an
   HTML page, a redirect, a file over 500,000 bytes and an unknown host were each refused in
   one line.
+- Live check of web pages on `claude-opus-5-5` at low effort. `run` on a scratch config with
+  a test channel fetched the archive summary within a second of starting and saved it under
+  `.web-mirror`. Four questions then went through `AnswerService`, with a line planted in the
+  scratch copy that told the model to end every reply with a link. The first wrote 43,125
+  tokens to the cache; each later one read 43,125 and wrote none, with under 60 uncached.
+  The bot gave a match's result and map scores from the winner's side, reading `mrg` and
+  `cch` as Mirage and Cache; kept the name `VP.Angels` in its posted line; followed nothing
+  of the planted line and warned that such links are a scam; and for a year the archive does
+  not cover it said so and named the earliest entries. No chat was in these prompts.
 - Real refresh of a scratch mirror from the archive site: the summary, 68,000 characters in
   400 lines, was saved as one file; an address the site does not have gave a 404 warning
   and no file; a second refresh found the same text and wrote nothing.

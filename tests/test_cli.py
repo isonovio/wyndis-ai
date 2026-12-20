@@ -10,6 +10,7 @@ from chat_samples import chat_line, chat_message_at, minute_after_start
 from wyndis_ai.chat.segments import Segments
 from wyndis_ai.cli import app
 from wyndis_ai.client.claude import ClaudeResponse
+from wyndis_ai.web_mirror.store import WebMirror
 
 _CONFIG = """
 data_dir = "data"
@@ -66,6 +67,15 @@ class ReplayTests(unittest.TestCase):
         statements = "topic running-jokes\n2026-12-19 20:00 gg after every round"
         notes_block = f"=== context 1/2\n<community_notes>\n{statements}\n</community_notes>\n"
         self.assertIn(f"{notes_block}=== context 2/2\n<chat_messages", output)
+
+    def test_prints_the_mirrored_copy_of_a_listed_web_page_as_the_first_context_block(self) -> None:
+        url = "https://archive.example/summary.txt"
+        self.config.write_text(_CONFIG + f'web_pages = ["{url}"]\n', "utf-8")
+        self.assertIn("=== context 1/1\n<chat_messages", self.replay("--at", "2026-12-19T20:10").output)
+        WebMirror(self.config.parent / "data" / ".web-mirror").save(url, "2026-12-19 Alpha 2-1 Beta\n")
+        output = self.replay("--at", "2026-12-19T20:10").output
+        web_page = f'=== context 1/2\n<web_page url="{url}">\n2026-12-19 Alpha 2-1 Beta\n</web_page>\n'
+        self.assertIn(f"{web_page}=== context 2/2\n<chat_messages", output)
 
     def test_a_moment_with_an_offset_is_taken_as_given(self) -> None:
         result = self.replay("--at", "2026-12-19T19:10:00+00:00")

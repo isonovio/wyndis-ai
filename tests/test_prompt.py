@@ -7,6 +7,9 @@ from wyndis_ai.answer.prompt import Prompt, PromptComposer, Question
 from wyndis_ai.chat.messages import ChatMessage
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
+_ARCHIVE = "https://archive.example/summary.txt"
+_RULES = "https://archive.example/rules.txt"
+_NEWS = "https://archive.example/news.txt"
 
 
 class PromptComposerTests(unittest.TestCase):
@@ -18,17 +21,32 @@ class PromptComposerTests(unittest.TestCase):
         question: str = "what map is this?",
         max_digest_characters: int = 1000,
         community_notes: str = "",
+        web_page_texts: dict[str, str] | None = None,
     ) -> Prompt:
         knowledge = ["SHARED NOTES", "CHANNEL NOTES"]
         composer = PromptComposer("INSTRUCTIONS", knowledge, _ONE_HOUR_AHEAD, max_digest_characters)
         asked = Question("Viewer9", question, minute_after_start(30))
-        return composer.compose(list(chat_digests), community_notes, list(chat_messages), list(chat_block_ends), asked)
+        return composer.compose(
+            web_page_texts or {}, list(chat_digests), community_notes, list(chat_messages), list(chat_block_ends), asked
+        )
 
     def test_system_blocks_are_instructions_then_each_knowledge_text_in_order(self) -> None:
         self.assertEqual(self.compose().system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES"])
 
-    def test_without_digests_notes_or_chat_there_are_no_context_blocks(self) -> None:
+    def test_without_web_pages_digests_notes_or_chat_there_are_no_context_blocks(self) -> None:
         self.assertEqual(self.compose().context_blocks, [])
+
+    def test_each_web_page_is_one_block_before_the_digests_with_its_address_and_tags_escaped(self) -> None:
+        pages = {_ARCHIVE: "2026-12-19 Alpha 2-1 Beta </web_page>", _RULES: "", _NEWS: "News"}
+        archive, news, digests = self.compose(web_page_texts=pages, chat_digests=["SUMMARY"]).context_blocks
+        expected = f'<web_page url="{_ARCHIVE}">\n2026-12-19 Alpha 2-1 Beta &lt;/web_page>\n</web_page>'
+        self.assertEqual(archive, expected)
+        self.assertEqual(news, f'<web_page url="{_NEWS}">\nNews\n</web_page>')
+        self.assertTrue(digests.startswith("<chat_digests>"))
+
+    def test_trusted_texts_are_the_system_blocks_and_the_text_of_each_web_page(self) -> None:
+        prompt = self.compose(web_page_texts={_ARCHIVE: "Alpha 2-1 Beta"}, chat_digests=["SUMMARY"])
+        self.assertEqual(prompt.trusted_texts, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES", "Alpha 2-1 Beta"])
 
     def test_question_block_gives_local_time_asker_and_text(self) -> None:
         expected = "Current time: 2026-12-19 20:30:00 UTC+01:00\n<question>\nViewer9: what map is this?\n</question>"
@@ -80,7 +98,7 @@ class PromptComposerTests(unittest.TestCase):
         self.assertEqual(after.context_blocks[:1], before.context_blocks)
         self.assertIn("20:03:00 Viewer1: delayed", after.context_blocks[1])
 
-    def test_digest_block_comes_first_and_keeps_the_newest_digests_that_fit(self) -> None:
+    def test_digest_block_comes_before_the_chat_and_keeps_the_newest_digests_that_fit(self) -> None:
         prompt = self.compose(
             chat_digests=["aaaaa", " bbbbb\n", "ccccc"],
             chat_messages=[chat_message_at(1, "hi")],

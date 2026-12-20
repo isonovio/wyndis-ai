@@ -21,19 +21,25 @@ from wyndis_ai.chat.segments import Segments
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.nightbot import Nightbot
 from wyndis_ai.client.object_storage import ObjectStorage
+from wyndis_ai.client.web import Web
 from wyndis_ai.config import Config
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.server import create_app, keep_serving
+from wyndis_ai.web_mirror.service import WebMirrorService
+from wyndis_ai.web_mirror.store import WebMirror
 
 _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD = 15
 _SECONDS_TO_WAIT_FOR_NIGHTBOT = 10
+_SECONDS_TO_WAIT_FOR_A_WEB_PAGE = 10
 
 type _Job = Callable[[], Coroutine[None, None, None]]
 
 
 async def run_service(config: Config) -> None:
     jobs = _capture_and_answer_jobs(config, Claude.from_environment(config.claude))
+    if config.web_pages:
+        jobs.append(partial(_keep_mirroring_web_pages, config))
     backup = _backup_service(config)
     if backup:
         await backup.restore_missing_files()
@@ -68,6 +74,20 @@ async def _answer_questions(config: Config, captures: dict[str, ChatCapture], cl
     async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_NIGHTBOT) as http:
         answer_service = _answer_service(config, captures, claude, Nightbot(http))
         await keep_serving(create_app(config.channels, answer_service), config.server.port)
+
+
+async def _keep_mirroring_web_pages(config: Config) -> None:
+    async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_A_WEB_PAGE) as http:
+        await _web_mirror_service(config, Web(http)).keep_refreshing()
+
+
+def _web_mirror_service(config: Config, web: Web) -> WebMirrorService:
+    return WebMirrorService(
+        web=web,
+        mirror=WebMirror(config.web_mirror_folder),
+        urls=config.web_pages,
+        seconds_between_refreshes=config.web_mirror.minutes_between_refreshes * 60,
+    )
 
 
 def _backup_service(config: Config) -> BackupService | None:
@@ -119,6 +139,7 @@ def _answer_service(
             channel,
             captures[channel.name].segments,
             Notes(config.notes_folder(channel), channel.zone_info),
+            WebMirror(config.web_mirror_folder),
         )
         for channel in config.channels
     }

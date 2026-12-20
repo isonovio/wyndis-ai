@@ -58,6 +58,14 @@ class WebMirrorServiceTests(unittest.IsolatedAsyncioTestCase):
             await self.service().refresh()
         self.assertEqual({file.stat().st_mtime for file in self.root.iterdir()}, {1})
 
+    async def test_keep_refreshing_starts_with_a_refresh(self) -> None:
+        task = asyncio.create_task(self.service(seconds_between_refreshes=3600).keep_refreshing())
+        async with asyncio.timeout(10):
+            while self.mirror.read(_SUMMARY) != "summary":
+                await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
     async def test_keep_refreshing_refreshes_again_after_each_wait(self) -> None:
         task = asyncio.create_task(self.service(seconds_between_refreshes=0.01).keep_refreshing())
         async with asyncio.timeout(10):

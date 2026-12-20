@@ -27,6 +27,7 @@ class Prompt:
     system_blocks: list[str]
     context_blocks: list[str]
     question_block: str
+    trusted_texts: list[str]
 
 
 @dataclass(frozen=True)
@@ -38,20 +39,28 @@ class PromptComposer:
 
     def compose(
         self,
+        web_page_texts: dict[str, str],
         chat_digests: list[str],
         community_notes: str,
         chat_messages: list[ChatMessage],
         chat_block_ends: list[int],
         question: Question,
     ) -> Prompt:
+        system_blocks = [self.instructions, *self.knowledge]
+        web_page_blocks = self._render_web_page_blocks(web_page_texts)
         digest_blocks = self._render_digest_blocks(chat_digests)
         notes_blocks = self._render_notes_blocks(community_notes)
         chat_blocks = self._render_chat_blocks(chat_messages, chat_block_ends)
         return Prompt(
-            system_blocks=[self.instructions, *self.knowledge],
-            context_blocks=[*digest_blocks, *notes_blocks, *chat_blocks],
+            system_blocks=system_blocks,
+            context_blocks=[*web_page_blocks, *digest_blocks, *notes_blocks, *chat_blocks],
             question_block=self._render_question_block(question),
+            trusted_texts=[*system_blocks, *web_page_texts.values()],
         )
+
+    def _render_web_page_blocks(self, web_page_texts: dict[str, str]) -> list[str]:
+        pages = web_page_texts.items()
+        return [f'<web_page url="{url}">\n{escape_tags(text)}\n</web_page>' for url, text in pages if text]
 
     def _render_digest_blocks(self, chat_digests: list[str]) -> list[str]:
         stripped = [digest.strip() for digest in chat_digests]

@@ -10,6 +10,9 @@ from wyndis_ai.channel import Channel
 from wyndis_ai.chat.segments import Segment, Segments
 from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
+from wyndis_ai.web_mirror.store import WebMirror
+
+_ARCHIVE = "https://archive.example/summary.txt"
 
 
 class ChannelPromptComposerTests(unittest.TestCase):
@@ -20,14 +23,13 @@ class ChannelPromptComposerTests(unittest.TestCase):
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "shared.md").write_text("SHARED NOTES\n", "utf-8")
         (folder / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
-        (folder / "esports.md").write_text("ESPORTS HISTORY\n", "utf-8")
         knowledge_files = [str(folder / "shared.md"), str(folder / "alice.md")]
-        answer_only = [str(folder / "esports.md")]
-        channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam", answer_only)
+        channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam", [_ARCHIVE])
         self.segments = Segments(folder / "chat")
         config = AnswerConfig(str(folder / "instructions.md"))
         self.notes = Notes(folder / "notes", channel.zone_info)
-        self.composer = ChannelPromptComposer(config, channel, self.segments, self.notes)
+        self.web_mirror = WebMirror(folder / "web-mirror")
+        self.composer = ChannelPromptComposer(config, channel, self.segments, self.notes, self.web_mirror)
 
     def compose_at(self, minute: int) -> Prompt:
         return self.composer.compose(Question("Viewer9", "what map is this?", minute_after_start(minute)))
@@ -42,7 +44,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.append_chat(current, 61, "early")
         self.append_chat(current, 90, "late")
         prompt = self.compose_at(70)
-        self.assertEqual(prompt.system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES", "ESPORTS HISTORY"])
+        self.assertEqual(prompt.system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES"])
         digests, chat = prompt.context_blocks
         self.assertIn("SUMMARY", digests)
         self.assertIn("21:01:00 Viewer1: early", chat)
@@ -94,6 +96,16 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.assertEqual(self.compose_at(5).context_blocks, [])
         self.append_chat(segment, 6, "one")
         self.assertEqual(len(self.compose_at(10).context_blocks), 1)
+
+    def test_the_mirrored_copy_of_a_web_page_is_the_first_block_and_its_text_is_trusted(self) -> None:
+        self.segments.record_digest_of(self.segments.start_segment(minute_after_start(-60)), "SUMMARY")
+        self.assertEqual(len(self.compose_at(5).context_blocks), 1)
+        self.web_mirror.save(_ARCHIVE, "2026-12-19 Alpha 2-1 Beta\n")
+        prompt = self.compose_at(5)
+        web_page, digests = prompt.context_blocks
+        self.assertEqual(web_page, f'<web_page url="{_ARCHIVE}">\n2026-12-19 Alpha 2-1 Beta\n</web_page>')
+        self.assertIn("SUMMARY", digests)
+        self.assertEqual(prompt.trusted_texts, [*prompt.system_blocks, "2026-12-19 Alpha 2-1 Beta"])
 
     def write_notes(self) -> None:
         at = minute_after_start(-600)

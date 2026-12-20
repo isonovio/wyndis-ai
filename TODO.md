@@ -11,10 +11,6 @@ Steps in order; each is one reviewable change with its own check.
 
 - [ ] `forget` command: remove a viewer's notes on disk and in the bucket
 
-## Archive answers
-
-- [ ] A knowledge entry may be an `https://` address: its mirror goes into the answer prompt as reference material, not as instructions, and its links may not be posted; the `[web_mirror]` table; the mirror refreshed before the other jobs start and then as one more job; the archive summary listed for both channels
-
 ## Speech
 
 - [ ] Move segments, digest and consolidation from `chat` into a `journal` layer, with no change in behaviour
@@ -34,6 +30,7 @@ Steps in order; each is one reviewable change with its own check.
 
 - [ ] Cache keep-alive while live: once a question has been asked, one `max_tokens` 0 request before the hour runs out
 - [ ] Digest backfill from the existing VOD transcripts
+- [ ] `replay` refreshes the web mirror first, so it prints the web pages on a machine where the service never ran
 - [ ] Retention: delete chat segments, and later speech transcripts, some time after they are digested, on disk and in the bucket; decide what the answer log keeps and for how long
 - [ ] Trim `digest.md` to a window of recent entries
 - [ ] Purge deleted messages and banned users; needs a sample of how ChatDownloader records them

@@ -14,6 +14,7 @@ from wyndis_ai.client.object_storage import ObjectStorageError
 from wyndis_ai.config import Config, load_config
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.supervisor import run_service
+from wyndis_ai.web_mirror.store import WebMirror
 
 app = typer.Typer(add_completion=False)
 
@@ -76,7 +77,8 @@ def replay(
         asked = Question(asker, question, _parse_moment(at, channel.zone_info))
         segments = Segments(config.chat_folder(channel))
         notes = Notes(config.notes_folder(channel), channel.zone_info)
-        prompt = ChannelPromptComposer(config.answer, channel, segments, notes).compose(asked)
+        web_mirror = WebMirror(config.web_mirror_folder)
+        prompt = ChannelPromptComposer(config.answer, channel, segments, notes, web_mirror).compose(asked)
         typer.echo(_format_prompt(prompt))
         if send:
             typer.echo(_format_claude_response(_send_to_claude(config, prompt)))

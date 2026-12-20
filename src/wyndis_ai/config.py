@@ -11,6 +11,7 @@ from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
+from wyndis_ai.web_mirror.config import WebMirrorConfig
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class Config:
     data_dir: str = "."
     server: ServerConfig = ServerConfig()
     claude: ClaudeConfig = ClaudeConfig()
+    web_mirror: WebMirrorConfig = WebMirrorConfig()
     backup: BackupConfig | None = None
 
     def __post_init__(self) -> None:
@@ -52,13 +54,17 @@ class Config:
     def backup_manifest_file(self) -> Path:
         return Path(self.data_dir) / ".backup-manifest.json"
 
+    @property
+    def web_mirror_folder(self) -> Path:
+        return Path(self.data_dir) / ".web-mirror"
+
+    @property
+    def web_pages(self) -> list[str]:
+        return list(dict.fromkeys(url for channel in self.channels for url in channel.web_pages))
+
 
 def _resolve_knowledge_files(channel: Channel, folder: Path) -> Channel:
-    return replace(
-        channel,
-        knowledge_files=[str(folder / file) for file in channel.knowledge_files],
-        answer_knowledge_files=[str(folder / file) for file in channel.answer_knowledge_files],
-    )
+    return replace(channel, knowledge_files=[str(folder / file) for file in channel.knowledge_files])
 
 
 def load_config(path: Path) -> Config:

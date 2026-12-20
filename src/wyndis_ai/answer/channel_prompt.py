@@ -7,6 +7,7 @@ from wyndis_ai.answer.prompt import Prompt, PromptComposer, Question
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.segments import Segment, Segments
 from wyndis_ai.notes.store import Notes
+from wyndis_ai.web_mirror.store import WebMirror
 
 
 @dataclass
@@ -15,6 +16,7 @@ class ChannelPromptComposer:
     channel: Channel
     segments: Segments
     notes: Notes
+    web_mirror: WebMirror
     _first_live_segment: list[Segment] = field(default_factory=list[Segment], init=False, repr=False)
     _chat_block_ends: list[int] = field(default_factory=list[int], init=False, repr=False)
 
@@ -22,9 +24,13 @@ class ChannelPromptComposer:
         live_segments = self.segments.live_segments(question.asked_at)
         chat_messages = [message for segment in live_segments for message in segment.chat_messages(question.asked_at)]
         self._forget_chat_block_ends_unless_first_is(live_segments[:1])
-        community_notes = render_community_notes(self.notes)
         prompt = self._read_fixed_parts().compose(
-            self.segments.digest_entries(), community_notes, chat_messages, self._chat_block_ends, question
+            web_page_texts={url: self.web_mirror.read(url) for url in self.channel.web_pages},
+            chat_digests=self.segments.digest_entries(),
+            community_notes=render_community_notes(self.notes),
+            chat_messages=chat_messages,
+            chat_block_ends=self._chat_block_ends,
+            question=question,
         )
         self._end_chat_block_at(len(chat_messages))
         return prompt
@@ -32,7 +38,7 @@ class ChannelPromptComposer:
     def _read_fixed_parts(self) -> PromptComposer:
         return PromptComposer(
             instructions=Path(self.config.instructions_file).read_text("utf-8").strip(),
-            knowledge=[*self.channel.read_knowledge(), *self.channel.read_answer_knowledge()],
+            knowledge=self.channel.read_knowledge(),
             timezone=self.channel.zone_info,
             max_digest_characters=self.config.max_digest_characters,
         )

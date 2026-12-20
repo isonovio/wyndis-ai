@@ -41,7 +41,7 @@ class AnswerService:
                 cached_user_blocks=prompt.context_blocks,
                 uncached_user_block=prompt.question_block,
             )
-            chat_message = sanitise_for_chat(response.text, prompt.system_blocks)
+            chat_message = sanitise_for_chat(response.text, prompt.trusted_texts)
             if chat_message:
                 await self.nightbot.post_chat_message(response_url, chat_message)
         except (ClaudeError, NightbotError) as failure:

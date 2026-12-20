@@ -22,8 +22,8 @@ class WebMirrorService:
 
     async def keep_refreshing(self) -> NoReturn:
         while True:
-            await asyncio.sleep(self.seconds_between_refreshes)
             await self.refresh()
+            await asyncio.sleep(self.seconds_between_refreshes)
 
     async def _refresh(self, url: str) -> None:
         try:

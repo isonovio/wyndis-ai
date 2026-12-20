@@ -9,6 +9,7 @@ from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.config import Config, load_config
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
+from wyndis_ai.web_mirror.config import WebMirrorConfig
 
 _LAYERS = """
 [chat]
@@ -33,6 +34,8 @@ url = "https://www.twitch.tv/bob_tv"
 knowledge_files = ["prompts/bob.md"]
 """
 _ONE_CHANNEL = _LAYERS + _ALICE
+_ARCHIVE = "https://archive.example/summary.txt"
+_RULES = "https://archive.example/rules.txt"
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -63,7 +66,8 @@ class LoadConfigTests(unittest.TestCase):
         self.assertEqual(config.server, ServerConfig(8080))
         self.assertEqual(config.claude, ClaudeConfig("claude-opus-5-5", "low"))
         self.assertEqual(config.channels[0].timezone, "UTC")
-        self.assertEqual(config.channels[0].answer_knowledge_files, [])
+        self.assertEqual(config.channels[0].web_pages, [])
+        self.assertEqual(config.web_mirror, WebMirrorConfig(60))
         self.assertIsNone(config.backup)
 
     def test_reads_every_layer_table(self) -> None:
@@ -87,6 +91,9 @@ port = 9000
 [claude]
 model = "claude-haiku-5-5"
 effort = "medium"
+
+[web_mirror]
+minutes_between_refreshes = 1440
 """
         config = self.load(tables + _ALICE)
         self.assertEqual(config.chat, ChatConfig(str(self.folder / "digest.md"), 30, 2.5))
@@ -94,21 +101,29 @@ effort = "medium"
         self.assertEqual(config.answer, AnswerConfig(str(self.folder / "instructions.md"), 5000, 20))
         self.assertEqual(config.server, ServerConfig(9000))
         self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
+        self.assertEqual(config.web_mirror, WebMirrorConfig(1440))
 
     def test_a_backup_table_turns_the_backup_on(self) -> None:
         self.assertEqual(self.load(_ONE_CHANNEL + "[backup]\n").backup, BackupConfig(5))
         config = self.load(_ONE_CHANNEL + "[backup]\nminutes_between_uploads = 0.5\n")
         self.assertEqual(config.backup, BackupConfig(0.5))
 
-    def test_a_channel_reads_its_knowledge_and_its_answer_only_knowledge_separately(self) -> None:
-        config = self.load(_ONE_CHANNEL + 'answer_knowledge_files = ["prompts/esports.md"]\n')
-        channel = config.channels[0]
-        self.assertEqual(channel.answer_knowledge_files, [str(self.folder / "prompts/esports.md")])
+    def test_a_channel_reads_the_text_of_each_knowledge_file(self) -> None:
         (self.folder / "prompts").mkdir()
-        for name in ("shared.md", "alice.md", "esports.md"):
+        for name in ("shared.md", "alice.md"):
             (self.folder / "prompts" / name).write_text(f"{name}\n", "utf-8")
-        self.assertEqual(channel.read_knowledge(), ["shared.md", "alice.md"])
-        self.assertEqual(channel.read_answer_knowledge(), ["esports.md"])
+        self.assertEqual(self.load(_ONE_CHANNEL).channels[0].read_knowledge(), ["shared.md", "alice.md"])
+
+    def test_a_channel_lists_web_pages_by_address_and_the_config_lists_each_address_once(self) -> None:
+        alice = _ALICE + f'web_pages = ["{_ARCHIVE}", "{_RULES}"]\n'
+        config = self.load(_LAYERS + alice + _BOB + f'web_pages = ["{_ARCHIVE}"]\n')
+        self.assertEqual([channel.web_pages for channel in config.channels], [[_ARCHIVE, _RULES], [_ARCHIVE]])
+        self.assertEqual(config.web_pages, [_ARCHIVE, _RULES])
+
+    def test_rejects_a_web_page_that_is_not_one_https_address(self) -> None:
+        for url in ("http://archive.example/summary.txt", "prompts/summary.txt", "https://a.example/a b", ""):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                self.load(_ONE_CHANNEL + f'web_pages = ["{url}"]\n')
 
     def test_data_folders_are_under_the_data_dir(self) -> None:
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
@@ -116,6 +131,7 @@ effort = "medium"
         self.assertEqual(config.notes_folder(config.channels[0]), self.folder / "data/notes/alice")
         self.assertEqual(config.answers_folder, self.folder / "data/answers")
         self.assertEqual(config.backup_manifest_file, self.folder / "data/.backup-manifest.json")
+        self.assertEqual(config.web_mirror_folder, self.folder / "data/.web-mirror")
 
     def test_channel_finds_by_name(self) -> None:
         config = self.load(_ONE_CHANNEL)
@@ -144,8 +160,9 @@ effort = "medium"
         ):
             with self.subTest(setting=setting), self.assertRaises(ValueError):
                 self.load(_ONE_CHANNEL.replace(table, f"{table}\n{setting}"))
-        backup = "[backup]\nminutes_between_uploads = 0\n"
-        for table in ("[server]\nport = 0\n", "[server]\nport = 70000\n", '[claude]\neffort = "extreme"\n', backup):
+        backup, web_mirror = "[backup]\nminutes_between_uploads = 0\n", "[web_mirror]\nminutes_between_refreshes = 0\n"
+        server_and_claude = ("[server]\nport = 0\n", "[server]\nport = 70000\n", '[claude]\neffort = "extreme"\n')
+        for table in (*server_and_claude, backup, web_mirror):
             with self.subTest(table=table), self.assertRaises(ValueError):
                 self.load(table + _ONE_CHANNEL)
 
@@ -180,9 +197,7 @@ effort = "medium"
 
     def test_the_files_named_by_the_repository_config_exist(self) -> None:
         config = load_config(Path(__file__).parent.parent / "config.toml")
-        knowledge_files = [
-            file for channel in config.channels for file in (*channel.knowledge_files, *channel.answer_knowledge_files)
-        ]
+        knowledge_files = [file for channel in config.channels for file in channel.knowledge_files]
         instructions = [
             config.chat.digest_instructions_file,
             config.notes.instructions_file,

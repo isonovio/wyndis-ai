@@ -23,8 +23,10 @@ from wyndis_ai.config import Config
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
 from wyndis_ai.supervisor import run_service
+from wyndis_ai.web_mirror.store import WebMirror
 
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
+_ARCHIVE = "https://archive.example/summary.txt"
 
 
 def _claude_without_credentials(config: ClaudeConfig) -> SimpleNamespace:
@@ -100,6 +102,20 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(10):
             await service
         self.assertFalse(await is_listening(self.config.server.port))
+
+    async def test_with_web_pages_listed_it_mirrors_each_one_once_at_the_start(self) -> None:
+        channels = [replace(channel, web_pages=[_ARCHIVE]) for channel in self.config.channels]
+        self.config = replace(self.config, channels=channels)
+        fetch_text = AsyncMock(return_value="2026-12-19 Alpha 2-1 Beta\n")
+        self.replace("wyndis_ai.supervisor.Web.fetch_text", fetch_text)
+        service = await self.start()
+        async with asyncio.timeout(10):
+            while WebMirror(self.config.web_mirror_folder).read(_ARCHIVE) != "2026-12-19 Alpha 2-1 Beta":
+                await asyncio.sleep(0.01)
+        fetch_text.assert_awaited_once_with(_ARCHIVE)
+        self.assertEqual([file.parent for file in self.data.rglob("*") if file.is_file()], [self.data / ".web-mirror"])
+        service.cancel()
+        await asyncio.gather(service, return_exceptions=True)
 
     async def test_with_a_backup_it_restores_before_capturing_and_uploads_after_stopping(self) -> None:
         self.back_up_every(minutes=60)

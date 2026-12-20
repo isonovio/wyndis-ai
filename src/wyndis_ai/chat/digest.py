@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import tzinfo
 
 from wyndis_ai.chat.messages import ChatMessage, render_chat_block
+from wyndis_ai.redaction import remove_emails_and_long_numbers
 
 _REQUEST = "Write the digest of the chat above."
 _NOTHING_TO_KEEP = "NOTHING"
@@ -21,7 +22,7 @@ class DigestComposer:
         return f"{render_chat_block(chat_messages, self.timezone)}\n{_REQUEST}"
 
     def compose_digest(self, chat_messages: list[ChatMessage], model_reply: str) -> str:
-        summary = model_reply.strip()
+        summary = remove_emails_and_long_numbers(model_reply.strip(), self.system_blocks)
         if summary.strip(".").upper() in ("", _NOTHING_TO_KEEP):
             return ""
         return f"{self._render_period(chat_messages)}\n{summary}\n"

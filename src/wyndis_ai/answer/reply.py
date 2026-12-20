@@ -1,5 +1,7 @@
 import re
 
+from wyndis_ai.redaction import remove_emails_and_long_numbers
+
 _NIGHTBOT_MESSAGE_LIMIT = 400
 _COMMAND_PREFIXES = "/.!"
 _LINK = re.compile(r"(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?!\w)(?:/\S*)?", re.IGNORECASE)
@@ -7,9 +9,10 @@ _SCHEME_AND_WWW = re.compile(r"https?://(?:www\.)?|www\.")
 _PUNCTUATION_AFTER_A_LINK = ".,!?)\"'"
 
 
-def sanitise_for_chat(model_text: str, texts_with_allowed_links: list[str]) -> str:
+def sanitise_for_chat(model_text: str, trusted_texts: list[str]) -> str:
     printable = "".join(character for character in model_text if character.isprintable() or character.isspace())
-    with_allowed_links_only = _LINK.sub(lambda link: _keep_if_found(link[0], texts_with_allowed_links), printable)
+    without_private_numbers = remove_emails_and_long_numbers(printable, trusted_texts)
+    with_allowed_links_only = _LINK.sub(lambda link: _keep_if_found(link[0], trusted_texts), without_private_numbers)
     one_line = " ".join(with_allowed_links_only.split())
     without_command_prefix = one_line.lstrip(_COMMAND_PREFIXES + " ")
     without_nightbot_variables = without_command_prefix.replace("$(", "(")

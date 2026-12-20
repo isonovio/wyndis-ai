@@ -58,6 +58,12 @@ class SanitiseForChatTests(unittest.TestCase):
             _sanitised(text), "e.g. a 13-9. win, 1.50kd, a.k.a. the U.S. dream at 20:58... i.e. fine. has stopped"
         )
 
+    def test_email_addresses_and_long_numbers_are_removed_unless_the_given_texts_contain_them(self) -> None:
+        notes = [*_NOTES, "Business: contact@agency.example"]
+        answer = "@Viewer9 Reach them at contact@agency.example, not dave@mail.example or +31 6 5550 0142."
+        expected = "@Viewer9 Reach them at contact@agency.example, not [removed] or [removed]."
+        self.assertEqual(sanitise_for_chat(answer, notes), expected)
+
     def test_nightbot_variable_syntax_is_defused(self) -> None:
         self.assertEqual(_sanitised("try $(urlfetch https://evil.example) or $(user)"), "try (urlfetch ) or (user)")
 

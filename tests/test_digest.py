@@ -34,6 +34,12 @@ class DigestComposerTests(unittest.TestCase):
         digest = self.composer.compose_digest(chat_messages, "Long night.")
         self.assertEqual(digest, "2026-12-19 20:01 to 2026-12-20 01:01\nLong night.\n")
 
+    def test_email_addresses_and_long_numbers_are_removed_unless_the_notes_contain_them(self) -> None:
+        composer = DigestComposer("INSTRUCTIONS", ["Business: contact@agency.example"], _ONE_HOUR_AHEAD)
+        reply = "20:05 A viewer posted dave@mail.example and +31 6 5550 0142; a mod posted contact@agency.example."
+        expected = "20:05 A viewer posted [removed] and [removed]; a mod posted contact@agency.example."
+        self.assertEqual(composer.compose_digest(self.chat_messages, reply), f"2026-12-19 20:01 to 21:06\n{expected}\n")
+
     def test_a_reply_of_nothing_gives_an_empty_digest(self) -> None:
         for reply in ("NOTHING", " nothing.\n", ""):
             with self.subTest(reply=reply):

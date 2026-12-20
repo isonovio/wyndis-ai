@@ -36,9 +36,9 @@ code.
 ## Layout
 
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from layers
-listed before its own: `client`, `channel` and `partial_files`, then `chat` and `backup`, which
-never import each other, then `answer`, then `server`, then `config`, then `supervisor`, then
-`cli`. Each layer owns the config class for its own table.
+listed before its own: `client`, `channel`, `partial_files` and `redaction`, then `chat` and
+`backup`, which never import each other, then `answer`, then `server`, then `config`, then
+`supervisor`, then `cli`. Each layer owns the config class for its own table.
 
 ### `client`: external programs and services
 
@@ -86,6 +86,15 @@ They know nothing of segments, channels or prompts.
   `write_in_one_rename(file, content)` writes there and renames it into place. In the data
   folder a name that starts with a dot marks working state, which is never backed up.
 
+### `redaction`
+
+- `remove_emails_and_long_numbers(text, allowed_texts)` is pure. It replaces with `[removed]`
+  every email address and every long number: 7 or more digits in a row; 9 or more digits in
+  groups joined by a space, dot or dash when one group has 3 or more, which covers phone and
+  card numbers; and five or more pairs of digits joined by one same separator. A detail that
+  one of the allowed texts contains stays. Dates, times, scores, runs of scores and digits
+  inside a name are left alone.
+
 ### `chat`: what was said, stored and digested
 
 - `messages`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
@@ -114,7 +123,8 @@ They know nothing of segments, channels or prompts.
   digest instructions followed by the channel notes; `compose_request(chat_messages)` is the chat
   block followed by a one-line request. `compose_digest(chat_messages, model_reply)` returns the
   local period of the chat on the first line and the reply after it, or an empty text when the
-  reply is empty or `NOTHING`.
+  reply is empty or `NOTHING`. Email addresses and long numbers are removed from the reply
+  unless the instructions or notes contain them.
 - `consolidation`: `ChatConsolidator` holds one channel's URL, segments, capture, Claude client,
   digest composer, `seconds_between_checks` and `quiet_period`. `keep_consolidating()` sleeps and
   calls `consolidate_once()`, which switches to a new segment when the newest one can be closed
@@ -158,8 +168,9 @@ They know nothing of segments, channels or prompts.
   it keeps the chat block ends between questions: each call ends a block at the number of chat
   messages it saw, and the ends are forgotten when the first live segment changes. `replay` uses a
   fresh composer, which has no ends.
-- `reply`: `sanitise_for_chat(model_text, texts_with_allowed_links)` is pure and returns the one
-  line that may be posted, or an empty text when nothing is left.
+- `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
+  may be posted, or an empty text when nothing is left. Links, email addresses and long
+  numbers survive only when one of the trusted texts contains them.
 - `log`: `AnswerLog(root)` appends one `AnswerRecord` per line to `<root>/<UTC day>.jsonl` and
   counts a day's records. A record holds when the question was asked, the channel, the asker, the
   question, the `ClaudeResponse` if there was one, the chat message and any error.
@@ -210,10 +221,12 @@ They know nothing of segments, channels or prompts.
   channels; list shared files first to keep the common part of the prompt at the front. The
   instructions name the tags that `answer.prompt` writes (`<chat_digests>`, `<chat_messages>`,
   `<question>`) and the 400-character limit, so change them together with the code. They also set
-  the bot's voice: a little humour, aimed at situations and never at people. Whatever is in the
-  notes can end up in chat.
+  the bot's voice: a little humour, aimed at situations and never at people. Their Private
+  details section holds the privacy rule from the Memory design. Whatever is in the notes can
+  end up in chat.
 - `prompts/digest.md` instructs the model that writes digests. It names the `NOTHING` reply that
-  `chat.digest` turns into an empty digest, so change them together.
+  `chat.digest` turns into an empty digest, so change them together. It keeps no personal
+  details about viewers and never writes down the kinds the privacy rule forbids.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_service` and the three `test_backup_*` files. `test_process` uses real child processes, `test_chat_downloader` pins the
   command line, `test_capture` replaces `download_chat` with an in-process fake, `test_claude`
@@ -309,14 +322,16 @@ They know nothing of segments, channels or prompts.
   - a link stays only if one of the given texts, the channel's knowledge, contains that whole
     link, compared without scheme, `www.` and case; any other link is removed;
   - line breaks and runs of spaces become single spaces;
+  - an email address or a long number is replaced by `[removed]` unless one of the given texts
+    contains it; this runs before links are judged, so an address is not left half removed;
   - leading `/`, `.` and `!` are removed, so the line cannot be a chat command;
   - `$(` becomes `(`, in case Nightbot would expand its own variable syntax;
   - a line over 400 characters is cut to 400, ending in an ellipsis.
 - Link detection is a pattern, so a word glued to the next sentence, such as `Viewer9.exe`, is
   taken for a link and removed.
 - Posted only to `https://api.nightbot.tv/1/channel/send/...`. An empty line is not posted.
-- The links that may be posted are those found in the prompt's system blocks, that is, in the
-  instructions and the channel's knowledge.
+- The links, email addresses and long numbers that may be posted are those found in the
+  prompt's system blocks, that is, in the instructions and the channel's knowledge.
 - The answer log is also the daily limit: the count of today's records, by UTC day, is compared
   with `max_answers_per_day` before the model is asked. Failed attempts count, since they may
   have cost money; questions refused for the limit are not recorded.
@@ -404,7 +419,12 @@ This replaces the digest file per segment described under Chat capture and conso
   serious medical details never are. The answer instructions need it too, since live chat is in
   the prompt word for word. A prompt rule is best effort, so a filter also removes what has a
   recognisable shape (phone numbers, email addresses, long numbers) from digest entries,
-  statements and answers.
+  statements and answers. Built so far: the rule in the answer and digest instructions, and the
+  filter on answers and digest entries.
+- A personal detail about someone that came from another person is not passed on, in answers as
+  in notes.
+- Open: the answer log keeps each question and the model's unfiltered text, and nothing deletes
+  it yet.
 - Retention. Digest entries older than 30 days leave `digest.md`. Digested segments and removed
   digest entries go to an archive the bot never reads, kept 30 days for redoing a step after a
   prompt fix and then deleted, on disk and in the bucket. A deletion is always an explicit act
@@ -503,6 +523,14 @@ This replaces the digest file per segment described under Chat capture and conso
   with a pyright ignore and passes the app through a cast. Given a `logging.Logger` as
   `errorlog` it logs each line once; with the default it also writes to stderr itself, and with
   `None` it logs nothing.
+- Live check of the privacy rule on `claude-opus-5-5` at low effort, with made-up chat holding a
+  birthday, a country, a cold, a phone number, an email address, a home address, a passport
+  number, a diagnosis and one viewer posting another's address. Asked about each, the bot
+  named the birthday and the country, declined every other detail in one line, including a
+  request to repeat a message word for word, and passed on nothing a third person had claimed.
+  It still reported the series score and gave the business email from the channel notes. The
+  digest of the same chat kept the schedule, the score and that email, and no personal
+  detail. The filter never had to act: the model's text and the posted text were the same.
 - Real run after the supervisor treated every job alike: stopped by SIGTERM and by SIGINT right
   after a question was accepted, the process exited with code 0 within 2 seconds, the answer
   was still produced and recorded, the port was closed and no chat-downloader was left.

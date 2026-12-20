@@ -3,6 +3,8 @@ from typing import Self
 
 import msgspec
 
+from wyndis_ai.tags import escape_tags
+
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -30,10 +32,6 @@ class ChatMessage(msgspec.Struct, frozen=True):
 
     def render(self, timezone: tzinfo) -> str:
         return f"{self.at.astimezone(timezone):%H:%M:%S} {self.author.display_name}: {self.message}"
-
-
-def escape_tags(text: str) -> str:
-    return text.replace("<", "&lt;")
 
 
 def render_chat_block(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:

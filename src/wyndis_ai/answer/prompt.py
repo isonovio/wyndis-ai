@@ -2,7 +2,8 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from itertools import pairwise
 
-from wyndis_ai.chat.messages import ChatMessage, escape_tags, render_chat_block
+from wyndis_ai.chat.messages import ChatMessage, render_chat_block
+from wyndis_ai.tags import escape_tags
 
 
 def _newest_within(texts: list[str], max_characters: int) -> list[str]:

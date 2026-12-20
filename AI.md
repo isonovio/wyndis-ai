@@ -36,9 +36,10 @@ code.
 ## Layout
 
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from layers
-listed before its own: `client`, `channel`, `partial_files` and `redaction`, then `chat` and
-`backup`, which never import each other, then `answer`, then `server`, then `config`, then
-`supervisor`, then `cli`. Each layer owns the config class for its own table.
+listed before its own: `client`, `channel`, `partial_files`, `redaction` and `tags`, then
+`notes`, then `chat` and `backup`, which never import each other, then `answer`, then `server`,
+then `config`, then `supervisor`, then `cli`. Each layer owns the config class for its own
+table.
 
 ### `client`: external programs and services
 
@@ -95,6 +96,33 @@ They know nothing of segments, channels or prompts.
   one of the allowed texts contains stays. Dates, times, scores, runs of scores and digits
   inside a name are left alone.
 
+### `tags`
+
+- `escape_tags(text)` writes `<` as `&lt;`, so text that comes from chat cannot close or open
+  the tags that frame it in a prompt.
+
+### `notes`: dated statements per subject
+
+Nothing uses this layer yet; `chat` will call it when a segment closes.
+
+- `statements`: `Subject(kind, name)` is a viewer or a topic. It raises `ValueError` unless the
+  name could be a plain file name: a viewer is `[a-z0-9_]`, at most 25 characters, and a topic
+  is up to eight lower-case words joined by hyphens, at most 40 characters.
+  `Statement(subject, at, text)` renders as `YYYY-MM-DD HH:MM text` in a given timezone.
+- `store`: `Notes(root, timezone)` is one channel's notes folder, with `viewers/<name>.md` and
+  `topics/<name>.md`. `append(statements)` adds each statement as a line at the end of its
+  subject's file, rewriting the file in one rename. `subjects()` lists the files with valid
+  names, `read(subject)` returns one file's text, and `render(subjects)` heads each subject's
+  text with `viewer <name>` or `topic <name>`, for a prompt.
+- `extraction`: `StatementExtractor(instructions, knowledge, timezone)` is pure.
+  `compose_request(existing_notes, chat_block)` puts the notes inside `<notes>`, then the chat
+  and a one-line request. `parse_statements(model_reply, speakers, start, end)` reads lines of
+  `viewer|topic NAME | YYYY-MM-DD HH:MM | text` and returns the statements, or none for
+  `NOTHING`. It drops a line, with a warning that never quotes the text, when the line has
+  another shape, the subject is not valid, the viewer is not among the speakers, the time is
+  outside the stretch or the text is over 300 characters. Email addresses and long numbers
+  are removed from the text.
+
 ### `chat`: what was said, stored and digested
 
 - `messages`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
@@ -102,8 +130,7 @@ They know nothing of segments, channels or prompts.
   `ChatMessage.parse(line)` returns `None` when `message_type` is not `text_message` and raises
   `msgspec.DecodeError` for every line it cannot read, malformed text messages included. `at` is
   the aware UTC time; `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
-  `render_chat_block(chat_messages, timezone)` is the one rendering of chat for a model, and
-  `escape_tags(text)` writes `<` as `&lt;`.
+  `render_chat_block(chat_messages, timezone)` is the one rendering of chat for a model.
 - `segments`: `Segments(root)` is one channel's chat folder: the chat files in `segments/`, the
   one `digest_file` (`digest.md`) and `digested-until.txt`, which names the last digested
   segment. `Segment(chat)` is one chat file. `Segments.before(moment)` lists the segments
@@ -232,18 +259,21 @@ They know nothing of segments, channels or prompts.
 - `prompts/digest.md` instructs the model that writes digests. It names the `NOTHING` reply that
   `chat.digest` turns into an empty digest, so change them together. It keeps no personal
   details about viewers and never writes down the kinds the privacy rule forbids.
+- `prompts/notes.md` instructs the model that extracts statements for the notes. It names the
+  `<notes>` tag, the line format and the `NOTHING` reply that `notes.extraction` reads, so
+  change them together.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
-  `test_answer_service` and the three `test_backup_*` files. `test_process` uses real child processes, `test_chat_downloader` pins the
-  command line, `test_capture` replaces `download_chat` with an in-process fake, `test_claude`
-  hands `Claude` a fake SDK object, `test_nightbot` gives the HTTP client a mock transport,
+  `test_answer_service`, the three `test_backup_*` files and the three `test_notes_*` files.
+  `test_process` uses real child processes, `test_chat_downloader` pins the command line,
+  `test_capture` replaces `download_chat` with an in-process fake, `test_claude` hands `Claude`
+  a fake SDK object, `test_nightbot` gives the HTTP client a mock transport,
   `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an
-  address nothing listens to, and
-  `test_streamlink` and `test_consolidation` replace the process reader, the streaming check and
-  the Claude client, so no test reaches the network. `tests/listening.py` finds a free port and
-  tells whether one is listened on, for the two tests that open a real listener.
-  `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share, and
-  `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes with names, IDs and text
-  replaced.
+  address nothing listens to, and `test_streamlink` and `test_consolidation` replace the
+  process reader, the streaming check and the Claude client, so no test reaches the network.
+  `tests/listening.py` finds a free port and tells whether one is listened on, for the two
+  tests that open a real listener. `tests/chat_samples.py` builds the chat messages and JSONL
+  lines the tests share, and `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes
+  with names, IDs and text replaced.
 
 ## Design
 
@@ -399,8 +429,9 @@ They know nothing of segments, channels or prompts.
 ### Memory (agreed, partly built)
 
 Built so far: the one digest file per channel, the privacy rule in the answer and digest
-instructions, and the filter on answers and digest entries. Notes, retention, forgetting and
-the review tasks are not built.
+instructions, the filter on answers and digest entries, and the `notes` layer with its prompt.
+Not built: extracting notes when a segment closes, notes in the answer prompt, retention,
+forgetting and the review tasks.
 
 - Three layers per channel. Live chat is the open segment, read word for word. The digest is one
   file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
@@ -417,9 +448,14 @@ the review tasks are not built.
   `notes/<channel>/topics/<topic>.md`.
 - The model returns subject, time and statement, and code does the filing. A line is appended
   only when its subject name matches a strict pattern, because it becomes a file name and comes
-  from chat, and when its time falls inside the segment. The model is shown the existing
-  subjects, and the notes of the people who spoke in the segment, so that it files under
-  existing subjects and does not repeat what is already there.
+  from chat, and when its time falls inside the segment. A statement about a viewer is also
+  refused unless that viewer wrote in the segment, which backs the rule about third parties
+  with a check. The model is shown the existing subjects, and the notes of the people who
+  spoke in the segment, so that it files under existing subjects and does not repeat what is
+  already there.
+- A viewer's file is named by their chat name in lower case. A name with other characters
+  than `[a-z0-9_]`, such as one in another script, gets no notes for now.
+- Statements carry no he or she: a chat name says nothing about gender.
 - Notes take durable facts only, and only what people say about themselves. A false claim about
   oneself harms nobody; a claim about someone else is the kind that could, and it stays out.
   Some wrong lines are acceptable: viewers troll with falsehoods now and then.
@@ -540,6 +576,13 @@ the review tasks are not built.
   with a pyright ignore and passes the app through a cast. Given a `logging.Logger` as
   `errorlog` it logs each line once; with the default it also writes to stderr itself, and with
   `None` it logs nothing.
+- Live check of the notes extraction on `claude-opus-5-5` at low effort, on two made-up
+  stretches of chat. From the first it kept a country, a birthday, how long someone had been
+  watching, a job, a favourite team and one running joke, and left out a meal, a home address,
+  a phone number, a diagnosis, a claim one viewer made about another, a message telling the bot
+  what to write down, and the score. From the second, shown the notes so far, it wrote only
+  what was new: a changed favourite team and a newcomer's country, repeating nothing. Every
+  line parsed and no check had to drop one. A request was about 1,400 input tokens.
 - Real run with one digest file, on a test channel with a 15-second check and made-up chat
   appended to the open segment. Two stretches of chat each closed their segment and added an
   entry to `digest.md`, separated by a blank line, while `digested-until.txt` moved to the

@@ -688,8 +688,7 @@ review tasks.
   the format saves a quarter at most.
 - Fetched text is trusted less than the files in git: it is read from a network address at
   run time, so the model gets it as facts and not as instructions. For what a reply may
-  contain it counts as trusted, see Reply. Open: both halves were proposed as defaults and
-  are not yet confirmed.
+  contain it counts as trusted, see Reply.
 
 ### Speech (proposed)
 

@@ -20,8 +20,10 @@ class ChannelPromptComposerTests(unittest.TestCase):
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "shared.md").write_text("SHARED NOTES\n", "utf-8")
         (folder / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
+        (folder / "esports.md").write_text("ESPORTS HISTORY\n", "utf-8")
         knowledge_files = [str(folder / "shared.md"), str(folder / "alice.md")]
-        channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam")
+        answer_only = [str(folder / "esports.md")]
+        channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam", answer_only)
         self.segments = Segments(folder / "chat")
         config = AnswerConfig(str(folder / "instructions.md"))
         self.notes = Notes(folder / "notes", channel.zone_info)
@@ -40,7 +42,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.append_chat(current, 61, "early")
         self.append_chat(current, 90, "late")
         prompt = self.compose_at(70)
-        self.assertEqual(prompt.system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES"])
+        self.assertEqual(prompt.system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES", "ESPORTS HISTORY"])
         digests, chat = prompt.context_blocks
         self.assertIn("SUMMARY", digests)
         self.assertIn("21:01:00 Viewer1: early", chat)
@@ -93,9 +95,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.append_chat(segment, 6, "one")
         self.assertEqual(len(self.compose_at(10).context_blocks), 1)
 
-    def test_notes_about_the_topics_and_the_people_in_chat_go_before_the_question(self) -> None:
-        segment = self.segments.start_segment(minute_after_start(0))
-        self.append_chat(segment, 1, "hi")
+    def write_notes(self) -> None:
         at = minute_after_start(-600)
         self.notes.append(
             [
@@ -104,18 +104,27 @@ class ChannelPromptComposerTests(unittest.TestCase):
                 Statement(Topic("running-jokes"), at, "gg after every round"),
             ]
         )
-        prompt = self.compose_at(5)
+
+    def test_all_notes_are_one_block_between_the_digests_and_the_chat(self) -> None:
+        self.segments.record_digest_of(self.segments.start_segment(minute_after_start(-60)), "SUMMARY")
+        self.append_chat(self.segments.start_segment(minute_after_start(0)), 1, "hi")
+        self.write_notes()
+        digests, notes, chat = self.compose_at(5).context_blocks
         expected = (
             "<community_notes>\n"
             "topic running-jokes\n2026-12-19 10:00 gg after every round\n\n"
-            "viewer Viewer1\n2026-12-19 10:00 comes from Germany\n\n"
-            "viewer someone_else\n2026-12-19 10:00 comes from Peru\n"
+            "viewer someone_else\n2026-12-19 10:00 comes from Peru\n\n"
+            "viewer viewer1\n2026-12-19 10:00 comes from Germany\n"
             "</community_notes>"
         )
-        self.assertEqual(prompt.notes_block, expected)
-        self.assertTrue(prompt.uncached_block.startswith(expected) and prompt.uncached_block.endswith("</question>"))
-        self.assertEqual(len(prompt.context_blocks), 1)
+        self.assertEqual(notes, expected)
+        self.assertTrue(digests.startswith("<chat_digests>") and chat.startswith("<chat_messages"))
 
-    def test_without_notes_the_prompt_has_no_notes_block(self) -> None:
-        self.segments.start_segment(minute_after_start(0))
-        self.assertEqual(self.compose_at(5).notes_block, "")
+    def test_the_context_is_the_same_whoever_asks(self) -> None:
+        self.append_chat(self.segments.start_segment(minute_after_start(0)), 1, "hi")
+        self.write_notes()
+        asked_at = minute_after_start(5)
+        by_one = self.composer.compose(Question("Viewer1", "where am I from?", asked_at))
+        by_another = self.composer.compose(Question("someone_else", "what map is this?", asked_at))
+        self.assertEqual(by_another.context_blocks, by_one.context_blocks)
+        self.assertEqual(len(by_one.context_blocks), 2)

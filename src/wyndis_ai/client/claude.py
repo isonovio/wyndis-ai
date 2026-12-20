@@ -2,12 +2,13 @@ from dataclasses import dataclass
 from typing import Literal, Self
 
 from anthropic import AnthropicError, AsyncAnthropic
-from anthropic.types.beta import BetaMessage, BetaOutputConfigParam, BetaTextBlockParam
+from anthropic.types.beta import BetaCacheControlEphemeralParam, BetaMessage, BetaOutputConfigParam, BetaTextBlockParam
 
 type _Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 _REFUSAL_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 _MAX_TOKENS = 4096
+_CACHED_FOR_AN_HOUR = BetaCacheControlEphemeralParam(type="ephemeral", ttl="1h")
 
 
 class ClaudeError(Exception):
@@ -34,7 +35,7 @@ class ClaudeResponse:
 def _text_blocks_cached_up_to_the_last(texts: list[str]) -> list[BetaTextBlockParam]:
     blocks = [BetaTextBlockParam(type="text", text=text) for text in texts]
     if blocks:
-        blocks[-1]["cache_control"] = {"type": "ephemeral"}
+        blocks[-1]["cache_control"] = _CACHED_FOR_AN_HOUR
     return blocks
 
 

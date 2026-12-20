@@ -4,18 +4,16 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Backup
 
-- [ ] Retry a restore that failed at start, on the upload timer, until one succeeds
+- [ ] On an empty data folder, refuse to start when the bucket cannot be listed, so a fresh machine never writes new files over the same names in its backup; the platform's restart is the retry
 - [ ] Run against a real Tigris bucket and add `[backup]` to `config.toml`
 
 ## Memory
 
-- [ ] Retention: delete a segment 30 days after its digest; move digest entries older than 30 days to an archive file and delete them 30 days later; every deletion on disk and in the bucket; decide what the answer log keeps and for how long
 - [ ] `forget` command: remove a viewer's notes on disk and in the bucket
 
 ## Archive answers
 
-- [ ] `archive-repo`: publish the `twins` data as one compact text file at build time
-- [ ] Fetch it on a timer, keep the last good copy, and add it to the answer prompt after the channel notes
+- [ ] Knowledge from the web: an `https://` entry is mirrored to a file under the data folder, refreshed at start and on a timer, keeping the last good copy; the archive summary listed that way for both channels
 
 ## Speech
 
@@ -34,8 +32,10 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Backlog
 
+- [ ] Cache keep-alive while live: once a question has been asked, one `max_tokens` 0 request before the hour runs out
 - [ ] Digest backfill from the existing VOD transcripts
+- [ ] Retention: delete chat segments, and later speech transcripts, some time after they are digested, on disk and in the bucket; decide what the answer log keeps and for how long
+- [ ] Trim `digest.md` to a window of recent entries
 - [ ] Purge deleted messages and banned users; needs a sample of how ChatDownloader records them
-- [ ] Cache keep-alive while live
 - [ ] Spam collapsing
 - [ ] Stream title, category and FACEIT results as context

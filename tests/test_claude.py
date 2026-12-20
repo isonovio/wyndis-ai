@@ -9,7 +9,7 @@ from anthropic import AnthropicError, AsyncAnthropic
 
 from wyndis_ai.client.claude import Claude, ClaudeConfig, ClaudeError, ClaudeResponse
 
-_CACHED = {"type": "ephemeral"}
+_CACHED = {"type": "ephemeral", "ttl": "1h"}
 
 
 def _text(text: str) -> SimpleNamespace:
@@ -37,7 +37,7 @@ class ClaudeTests(unittest.IsolatedAsyncioTestCase):
         assert create.await_args
         return response, create.await_args.kwargs
 
-    async def test_caches_system_blocks_and_user_blocks_up_to_the_last_of_each(self) -> None:
+    async def test_caches_system_blocks_and_user_blocks_up_to_the_last_of_each_for_an_hour(self) -> None:
         _, request = await self.send(_message(_text("hi")))
         self.assertEqual(
             request["system"],

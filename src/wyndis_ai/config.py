@@ -54,7 +54,11 @@ class Config:
 
 
 def _resolve_knowledge_files(channel: Channel, folder: Path) -> Channel:
-    return replace(channel, knowledge_files=[str(folder / file) for file in channel.knowledge_files])
+    return replace(
+        channel,
+        knowledge_files=[str(folder / file) for file in channel.knowledge_files],
+        answer_knowledge_files=[str(folder / file) for file in channel.answer_knowledge_files],
+    )
 
 
 def load_config(path: Path) -> Config:

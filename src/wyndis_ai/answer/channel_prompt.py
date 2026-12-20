@@ -1,9 +1,9 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from wyndis_ai.answer.community_notes import render_community_notes
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import Prompt, PromptComposer, Question
-from wyndis_ai.answer.relevant_notes import render_relevant_notes
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.segments import Segment, Segments
 from wyndis_ai.notes.store import Notes
@@ -22,9 +22,9 @@ class ChannelPromptComposer:
         live_segments = self.segments.live_segments(question.asked_at)
         chat_messages = [message for segment in live_segments for message in segment.chat_messages(question.asked_at)]
         self._forget_chat_block_ends_unless_first_is(live_segments[:1])
-        community_notes = render_relevant_notes(self.notes, question, chat_messages, self.config.max_notes_characters)
+        community_notes = render_community_notes(self.notes)
         prompt = self._read_fixed_parts().compose(
-            self.segments.digest_entries(), chat_messages, self._chat_block_ends, community_notes, question
+            self.segments.digest_entries(), community_notes, chat_messages, self._chat_block_ends, question
         )
         self._end_chat_block_at(len(chat_messages))
         return prompt
@@ -32,7 +32,7 @@ class ChannelPromptComposer:
     def _read_fixed_parts(self) -> PromptComposer:
         return PromptComposer(
             instructions=Path(self.config.instructions_file).read_text("utf-8").strip(),
-            knowledge=self.channel.read_knowledge(),
+            knowledge=[*self.channel.read_knowledge(), *self.channel.read_answer_knowledge()],
             timezone=self.channel.zone_info,
             max_digest_characters=self.config.max_digest_characters,
         )

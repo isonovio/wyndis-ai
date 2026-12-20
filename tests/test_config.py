@@ -59,12 +59,11 @@ class LoadConfigTests(unittest.TestCase):
         config = self.load(_ONE_CHANNEL)
         self.assertEqual(config.data_dir, str(self.folder))
         self.assertEqual(config.chat, ChatConfig(str(self.folder / "prompts/digest.md"), 60, 5))
-        self.assertEqual(
-            config.answer, AnswerConfig(str(self.folder / "prompts/instructions.md"), 100_000, 20_000, 200)
-        )
+        self.assertEqual(config.answer, AnswerConfig(str(self.folder / "prompts/instructions.md"), 100_000, 200))
         self.assertEqual(config.server, ServerConfig(8080))
         self.assertEqual(config.claude, ClaudeConfig("claude-opus-5-5", "low"))
         self.assertEqual(config.channels[0].timezone, "UTC")
+        self.assertEqual(config.channels[0].answer_knowledge_files, [])
         self.assertIsNone(config.backup)
 
     def test_reads_every_layer_table(self) -> None:
@@ -80,7 +79,6 @@ instructions_file = "notes.md"
 [answer]
 instructions_file = "instructions.md"
 max_digest_characters = 5000
-max_notes_characters = 300
 max_answers_per_day = 20
 
 [server]
@@ -93,7 +91,7 @@ effort = "medium"
         config = self.load(tables + _ALICE)
         self.assertEqual(config.chat, ChatConfig(str(self.folder / "digest.md"), 30, 2.5))
         self.assertEqual(config.notes, NotesConfig(str(self.folder / "notes.md")))
-        self.assertEqual(config.answer, AnswerConfig(str(self.folder / "instructions.md"), 5000, 300, 20))
+        self.assertEqual(config.answer, AnswerConfig(str(self.folder / "instructions.md"), 5000, 20))
         self.assertEqual(config.server, ServerConfig(9000))
         self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
 
@@ -101,6 +99,16 @@ effort = "medium"
         self.assertEqual(self.load(_ONE_CHANNEL + "[backup]\n").backup, BackupConfig(5))
         config = self.load(_ONE_CHANNEL + "[backup]\nminutes_between_uploads = 0.5\n")
         self.assertEqual(config.backup, BackupConfig(0.5))
+
+    def test_a_channel_reads_its_knowledge_and_its_answer_only_knowledge_separately(self) -> None:
+        config = self.load(_ONE_CHANNEL + 'answer_knowledge_files = ["prompts/esports.md"]\n')
+        channel = config.channels[0]
+        self.assertEqual(channel.answer_knowledge_files, [str(self.folder / "prompts/esports.md")])
+        (self.folder / "prompts").mkdir()
+        for name in ("shared.md", "alice.md", "esports.md"):
+            (self.folder / "prompts" / name).write_text(f"{name}\n", "utf-8")
+        self.assertEqual(channel.read_knowledge(), ["shared.md", "alice.md"])
+        self.assertEqual(channel.read_answer_knowledge(), ["esports.md"])
 
     def test_data_folders_are_under_the_data_dir(self) -> None:
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
@@ -132,7 +140,6 @@ effort = "medium"
             ("[chat]", "minutes_between_checks = 0"),
             ("[chat]", "quiet_minutes = -1"),
             ("[answer]", "max_digest_characters = 0"),
-            ("[answer]", "max_notes_characters = 0"),
             ("[answer]", "max_answers_per_day = -1"),
         ):
             with self.subTest(setting=setting), self.assertRaises(ValueError):
@@ -173,7 +180,9 @@ effort = "medium"
 
     def test_the_files_named_by_the_repository_config_exist(self) -> None:
         config = load_config(Path(__file__).parent.parent / "config.toml")
-        knowledge_files = [file for channel in config.channels for file in channel.knowledge_files]
+        knowledge_files = [
+            file for channel in config.channels for file in (*channel.knowledge_files, *channel.answer_knowledge_files)
+        ]
         instructions = [
             config.chat.digest_instructions_file,
             config.notes.instructions_file,

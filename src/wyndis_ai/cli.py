@@ -32,8 +32,7 @@ def _format_blocks(title: str, blocks: list[str]) -> list[str]:
 def _format_prompt(prompt: Prompt) -> str:
     system = _format_blocks("system", prompt.system_blocks)
     context = _format_blocks("context", prompt.context_blocks)
-    notes = [f"=== notes\n{prompt.notes_block}"] if prompt.notes_block else []
-    return "\n".join([*system, *context, *notes, f"=== question\n{prompt.question_block}"])
+    return "\n".join([*system, *context, f"=== question\n{prompt.question_block}"])
 
 
 def _format_claude_response(response: ClaudeResponse) -> str:
@@ -51,7 +50,7 @@ def _send_to_claude(config: Config, prompt: Prompt) -> ClaudeResponse:
         claude.send_message(
             system_blocks=prompt.system_blocks,
             cached_user_blocks=prompt.context_blocks,
-            uncached_user_block=prompt.uncached_block,
+            uncached_user_block=prompt.question_block,
         )
     )
 

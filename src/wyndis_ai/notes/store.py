@@ -34,10 +34,6 @@ class Notes:
         files = sorted((self.root / "viewers").glob("*-*.md"))
         return [Viewer(_id_in(file), _names_in(file)[-1]) for file in files if _id_in(file).isdecimal()]
 
-    def subjects_latest_first(self) -> list[Subject]:
-        subjects: list[Subject] = [*self.topics(), *self.viewers()]
-        return sorted(subjects, key=lambda subject: self._file_of(subject).stat().st_mtime_ns, reverse=True)
-
     def read(self, subject: Subject) -> str:
         file = self._file_of(subject)
         return file.read_text("utf-8").strip() if file.exists() else ""

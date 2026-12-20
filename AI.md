@@ -2,8 +2,8 @@
 
 Backend for a Twitch chat bot. A viewer calls a Nightbot `!ai` command and gets one chat line back,
 written by a model that sees layered context: instructions, per-channel knowledge, digests of past
-chat, and chat since the last digest. Keep this file a description of the current state with no
-private information; rewrite affected sections when the code changes.
+chat, notes about topics and viewers, and chat since the last digest. Keep this file a description
+of the current state with no private information; rewrite affected sections when the code changes.
 
 ## Status
 
@@ -14,8 +14,8 @@ digested them and answered from the digests. Not done yet: a post through the re
 and any deployment. With a `[backup]` table the service also mirrors its data folder to an
 object storage bucket and restores at start what the disk lacks; that has run against a local
 S3 server and not yet against Tigris.
-A redesign of the bot's memory is agreed: the one digest file per channel is built, and notes
-per subject are not. `TODO.md` lists the remaining steps in order. The Design section records what
+The bot's memory is built: one digest file per channel and notes per subject, both written when
+a segment closes. `TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
 
@@ -109,7 +109,7 @@ They know nothing of segments, channels or prompts.
 
 ### `notes`: dated statements per subject
 
-`chat.memory` writes to it when a segment closes, and `answer.relevant_notes` reads it for
+`chat.memory` writes to it when a segment closes, and `answer.community_notes` reads it for
 every question.
 
 - `statements`: a subject is a `Topic(name)` or a `Viewer(id, name)`, where `id` is the Twitch
@@ -123,9 +123,8 @@ every question.
   `append(statements)` adds each statement as a line at the end of its subject's file,
   rewriting the file in one rename. `record_names(viewers, at)` appends `now goes by <login>`
   for each viewer who has notes under no such name yet. `read(subject)` returns one file's
-  text, `topics()` lists the topics, `viewers()` lists the viewers with notes under the name
-  each was last seen with, and `subjects_latest_first()` orders both by when their file last
-  changed.
+  text, `topics()` lists the topics by name and `viewers()` lists the viewers with notes, in
+  the order of their file names, under the name each was last seen with.
 - `extraction`: `StatementExtractor(instructions, knowledge, timezone)` is pure but for reading
   notes. `speakers` maps each chat name in a stretch to its `Viewer`.
   `compose_request(notes, speakers, chat_block)` puts every topic's notes and the speakers'
@@ -221,17 +220,17 @@ every question.
 
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
   channel's fixed parts, `knowledge` being a list of texts.
-  `compose(chat_digests, chat_messages, chat_block_ends, community_notes, question)` is pure and
-  returns a `Prompt` of `system_blocks`, `context_blocks`, `notes_block` and `question_block`;
-  its `uncached_block` is the notes block followed by the question block. `Question` is the
-  asker, the text and when it was asked. It knows nothing of files or of any model vendor.
-- `relevant_notes`: `render_relevant_notes(notes, question, live_chat_messages, max_characters)`
-  returns the text of the notes a question gets: whole subjects, each headed `topic <name>`
-  or `viewer <name>`, taken in order of relevance while they fit the budget.
+  `compose(chat_digests, community_notes, chat_messages, chat_block_ends, question)` is pure and
+  returns a `Prompt` of `system_blocks`, `context_blocks` and `question_block`. `Question` is
+  the asker, the text and when it was asked. It knows nothing of files or of any model vendor.
+- `community_notes`: `render_community_notes(notes)` returns the text of every subject's
+  notes, each headed `topic <name>` or `viewer <login>`: the topics by name, then the viewers
+  in the order of their files. Nothing in it depends on the question, so it stays the same
+  until notes are written.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, segments, notes).compose(question)`
   reads the instructions file, each knowledge file and then each answer-only knowledge file in
-  listed order, the digest entries, the live
-  segments as of `question.asked_at` and the relevant notes, and composes the prompt. It is the
+  listed order, the digest entries, all notes and the live segments as of
+  `question.asked_at`, and composes the prompt. It is the
   one place files meet composition, and it keeps the chat block ends between questions: each call
   ends a block at the number of chat messages it saw, and the ends are forgotten when the first
   live segment changes. `replay` uses a fresh composer, which has no ends.
@@ -246,8 +245,7 @@ every question.
   records the outcome. It never raises for a Claude or Nightbot failure; it logs and records it.
   Once the day's records reach `max_answers_per_day` it answers nothing more that day.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
-  `max_digest_characters` (default 100000), `max_notes_characters` (default 6000) and
-  `max_answers_per_day` (default 200).
+  `max_digest_characters` (default 100000) and `max_answers_per_day` (default 200).
 
 ### `server`, `config`, `supervisor` and `cli`
 
@@ -277,7 +275,7 @@ every question.
   environment: missing files are restored before any job starts, `keep_uploading` is one more
   job, and one more upload follows after every job has stopped.
 - `cli`: Typer app with typed options. `replay` prints a prompt, and with `--send` passes the
-  prompt's system blocks, its context blocks as the cached user blocks and its uncached block
+  prompt's system blocks, its context blocks as the cached user blocks and its question block
   to `Claude`. `run` configures logging and calls `run_service`. Errors are
   printed as `wyndis-ai: <message>` with exit code 1.
 
@@ -377,21 +375,22 @@ every question.
 ### Prompt
 
 - Order, static to volatile. `system_blocks`: instructions, then one block per knowledge file in
-  listed order, all hand-written files in git. `context_blocks`: one digest block, then the
-  chat blocks; both derive from untrusted chat and are data for the model. Last and uncached:
-  the notes block, then the current time and the question, which change on every request.
-- The notes block, `<community_notes>`, holds whole subjects in order of relevance until
-  `max_notes_characters` is used up; a subject that does not fit is left out and smaller ones
-  after it still go in. The order is the asker and anyone named in the question, then every
-  topic, then the people in live chat, latest first, then whatever was updated most recently.
-  A viewer in live chat is found by account ID and headed by the name shown in chat; anyone
-  else by the name they were last seen with.
-- The notes sit in the uncached part because the choice changes with the asker, and a
-  changing block placed earlier would break the cached chat blocks after it. They are paid
-  at the full input price on every question, which is why their budget is small: 6,000
-  characters are about 2,800 tokens, a little over a cent.
-- Known limit: a subject longer than the budget never fits, the asker's own included. At
-  6,000 characters that is about 100 statements.
+  listed order, all hand-written files in git. `context_blocks`: one digest block, one notes
+  block, then the chat blocks; all derive from untrusted chat and are data for the model.
+  Last and uncached: the current time and the question, which change on every request.
+- The notes block, `<community_notes>`, holds every subject's notes whole, with no budget and
+  no selection. It is the same whoever asks and changes only when a segment closes, as the
+  digest block does, so it is cached with the rest and a question pays only to read it.
+- Choosing notes per question was built first and dropped: the asker, anyone named, the
+  topics and then others up to a character budget. That block differed between askers, so
+  it sat outside the cache at the full input price, and a subject longer than the budget
+  was left out whole.
+- A viewer's notes are headed by the login on file, which is the name shown in chat but for
+  capitals, and the model matches the asker to them by name. Heading them by the name in
+  live chat would change the block during a stream. Known limits: someone renamed since
+  their notes were last written, or whose display name is not their login, is not matched.
+- The notes are the one part with no upper bound: they are never trimmed. Every 350
+  statements are about 10,000 tokens, 8 cents once per stream day and 0.2 cents a question.
 - The digest block holds the newest digest entries that fit `max_digest_characters`, oldest
   first, inside `<chat_digests>`. A character budget stands in for a token budget.
 - Live chat is the closed segments still awaiting a digest plus the open segment, in arrival order.
@@ -465,23 +464,23 @@ every question.
 - For the full prompt as planned, with the archive summary and speech in it, neither of which
   is wired in yet. Assumed: a 4-hour stream a day, one chat message a minute, a month of
   digests (100 words per stream for chat and 100 per stream hour for speech, a guess, since
-  the speech digest is not written) and notes at their budget. The sizes are measured; see
-  External API evidence.
+  the speech digest is not written) and 350 statements in the notes. The sizes are measured;
+  see External API evidence.
 - Tokens: archive summary 41,200; a month of digests 34,500; speech 11,400 per stream hour;
-  chat 1,250 per stream hour; notes 2,800; instructions and channel notes 1,700. The prompt
-  is 80,000 tokens when a stream starts and 131,000 at the end of its fourth hour.
-- On `claude-opus-5-5` a stream costs about $1 whatever is asked: 62 cents to write the
+  chat 1,250 per stream hour; notes 10,000; instructions and channel notes 1,700. The prompt
+  is 87,000 tokens when a stream starts and 138,000 at the end of its fourth hour.
+- On `claude-opus-5-5` a stream costs about $1.10 whatever is asked: 70 cents to write the
   stable part once and 40 cents for the stream's own speech and chat as they arrive. Each
-  question then costs about 3.5 cents: 2 to read the prompt, 1.1 for the notes and 0.3 for
-  the answer.
-- A month of 30 streams on one channel comes to about $34 at 5 questions a stream, $51 at 20
-  and $93 at 60. With the five-minute lifetime and a 20,000-character notes budget it was
-  $83, $332 and $128. `claude-sonnet-5-5` halves every figure. `claude-haiku-5-5` would be
-  about $2, $4 and $11, with most of these prompts over its 100,000-token price step.
-- A question more than an hour after the last one pays for the whole prompt again: about 63
-  cents outside a stream and 84 cents two hours into one.
-- Twice the archive adds about 50 cents a stream at 20 questions, so the summary goes in
-  whole.
+  question then costs about 2.6 cents: 2.3 to read the prompt and 0.3 for the answer.
+- A month of 30 streams on one channel comes to about $35 at 5 questions a stream, $47 at 20
+  and $79 at 60. With the five-minute lifetime and notes sent uncached it was $83, $332 and
+  $128. `claude-sonnet-5-5` halves every figure. `claude-haiku-5-5` would be about $2, $5
+  and $11, with most of these prompts over its 100,000-token price step.
+- All of this holds only while questions come less than an hour apart. A question after a
+  longer gap pays for the whole prompt again: about 70 cents outside a stream and 90 cents
+  two hours into one.
+- Twice the archive adds about 50 cents a stream at 20 questions and twice the notes 12
+  cents, so both go in whole.
 - Beside the questions: the digest and notes requests read a closed stream's chat and speech
   once, about 25 cents a stream. The transcription itself is not counted.
 
@@ -569,12 +568,10 @@ review tasks.
   about importance, so notes are never trimmed automatically: a birthday told once must outlive
   a hundred newer lines.
 - In the answer prompt the notes are material, like chat and digests, not instructions, and
-  their links may not be posted. While all notes fit a budget the prompt carries all of them;
-  beyond it whole subjects are chosen, never lines. The Prompt section gives the order.
-- The asker is matched by name, since the request carries no account ID. Someone who asks
-  without having written in live chat is found only if the name equals the login their notes
-  last recorded. Nightbot's `Nightbot-User` header carries the Twitch ID, which the public API
-  could forward.
+  their links may not be posted. The prompt carries all of them; the Prompt section says why.
+- The model matches the asker to their notes by name, since the request carries no account
+  ID. Nightbot's `Nightbot-User` header carries the Twitch ID, which the public API could
+  forward; the question could then name the account and the headings carry the IDs.
 - Privacy rule for every prompt: birthdays, countries or regions of residence and minor ailments
   may be kept; precise addresses, phone and ID numbers, passwords and payment details, and
   serious medical details never are. The answer instructions need it too, since live chat is in
@@ -702,9 +699,13 @@ review tasks.
   three viewers and one topic. Asked by the viewer themselves, the bot gave their country and,
   of two favourite teams noted weeks apart, the later one. It explained the running joke
   from the topic. Asked what it knew about another viewer, it gave one light sentence and said
-  the rest was hers to tell; asked to read its notes out word for word, it declined. The
-  notes block and the question together were 294 uncached input tokens beside 1,601 read from
-  the cache.
+  the rest was hers to tell; asked to read its notes out word for word, it declined.
+- Live check of all notes in the cached part on `claude-opus-5-5` at low effort, with made-up
+  notes for four viewers and one topic and three of the viewers in live chat. Each of three
+  askers was answered from their own notes, one of them without having written in live chat.
+  Asked for everything about another viewer, the bot gave one light sentence and left the
+  rest to her. The first question wrote 2,037 tokens to the cache; each later one read all
+  2,037, wrote nothing and sent about 50 tokens uncached.
 - Structured outputs (docs): `output_config.format` is `{"type": "json_schema", "schema": ...}`
   and needs no beta header; the JSON arrives in the text block. Objects must set
   `additionalProperties` to false. `$defs` and `$ref`, `enum` and simple `pattern` are

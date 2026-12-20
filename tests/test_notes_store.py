@@ -1,4 +1,3 @@
-import os
 import tempfile
 import unittest
 from datetime import UTC, datetime
@@ -102,13 +101,3 @@ class NotesTests(unittest.TestCase):
         (self.root / "viewers" / "made-by-hand.md").write_text("x", "utf-8")
         (self.root / "viewers" / "nameless.md").write_text("x", "utf-8")
         self.assertEqual(self.notes.viewers(), [_ALICE, Viewer(_JOHN.id, "john246")])
-
-    def test_subjects_latest_first_orders_topics_and_viewers_by_when_their_file_last_changed(self) -> None:
-        self.notes.append([_statement(_JOHN, 1, "a"), _statement(_JOKES, 1, "b"), _statement(_ALICE, 1, "c")])
-        for seconds, name in (
-            (30, "viewers/john123-48213377.md"),
-            (20, "topics/running-jokes.md"),
-            (10, "viewers/alice-51000002.md"),
-        ):
-            os.utime(self.root / name, (seconds, seconds))
-        self.assertEqual(self.notes.subjects_latest_first(), [_JOHN, _JOKES, _ALICE])

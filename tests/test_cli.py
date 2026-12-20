@@ -58,14 +58,14 @@ class ReplayTests(unittest.TestCase):
         )
         self.assertEqual(result.output, expected)
 
-    def test_prints_the_notes_that_go_before_the_question(self) -> None:
+    def test_prints_the_notes_as_a_context_block_before_the_chat(self) -> None:
         notes = self.config.parent / "data" / "notes" / "alice" / "topics"
         notes.mkdir(parents=True)
         (notes / "running-jokes.md").write_text("2026-12-19 20:00 gg after every round\n", "utf-8")
         output = self.replay("--at", "2026-12-19T20:10").output
         statements = "topic running-jokes\n2026-12-19 20:00 gg after every round"
-        notes_block = f"=== notes\n<community_notes>\n{statements}\n</community_notes>\n"
-        self.assertIn(f"{notes_block}=== question\n", output)
+        notes_block = f"=== context 1/2\n<community_notes>\n{statements}\n</community_notes>\n"
+        self.assertIn(f"{notes_block}=== context 2/2\n<chat_messages", output)
 
     def test_a_moment_with_an_offset_is_taken_as_given(self) -> None:
         result = self.replay("--at", "2026-12-19T19:10:00+00:00")

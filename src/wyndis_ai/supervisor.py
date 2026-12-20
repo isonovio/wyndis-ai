@@ -18,8 +18,10 @@ from wyndis_ai.chat.consolidation import ChatConsolidator
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.client.claude import Claude
+from wyndis_ai.client.cloudflare_whisper import CloudflareWhisper
 from wyndis_ai.client.nightbot import Nightbot
 from wyndis_ai.client.object_storage import ObjectStorage
+from wyndis_ai.client.transcription import Transcriber, Utterance
 from wyndis_ai.client.web import Web
 from wyndis_ai.config import Config
 from wyndis_ai.journal.digest import DigestComposer
@@ -33,6 +35,7 @@ from wyndis_ai.web_mirror.store import WebMirror
 _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD = 15
 _SECONDS_TO_WAIT_FOR_NIGHTBOT = 10
 _SECONDS_TO_WAIT_FOR_A_WEB_PAGE = 10
+_SECONDS_TO_WAIT_FOR_A_TRANSCRIPT = 60
 
 type _Job = Callable[[], Coroutine[None, None, None]]
 
@@ -48,6 +51,11 @@ async def run_service(config: Config) -> None:
     await _run_until_a_stop_signal(jobs)
     if backup:
         await backup.upload_changed_files()
+
+
+async def transcribe_file(audio_file: Path) -> list[Utterance]:
+    async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_A_TRANSCRIPT) as http:
+        return await _transcriber(http).transcribe(audio_file)
 
 
 async def _run_until_a_stop_signal(jobs: list[_Job]) -> None:
@@ -89,6 +97,10 @@ def _web_mirror_service(config: Config, web: Web) -> WebMirrorService:
         urls=config.web_pages,
         seconds_between_refreshes=config.web_mirror.minutes_between_refreshes * 60,
     )
+
+
+def _transcriber(http: httpx2.AsyncClient) -> Transcriber:
+    return CloudflareWhisper.from_environment(http)
 
 
 def _backup_service(config: Config) -> BackupService | None:

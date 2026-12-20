@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import Annotated
@@ -11,13 +13,24 @@ from wyndis_ai.answer.prompt import Prompt, Question
 from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.object_storage import ObjectStorageError
+from wyndis_ai.client.transcription import TranscriptionError
 from wyndis_ai.config import Config, load_config
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.supervisor import run_service
+from wyndis_ai.supervisor import run_service, transcribe_file
 from wyndis_ai.web_mirror.store import WebMirror
 
 app = typer.Typer(add_completion=False)
+_FAILURES = (OSError, ValueError, ClaudeError, ObjectStorageError, TranscriptionError)
+
+
+@contextmanager
+def _a_failure_ends_the_command() -> Generator[None]:
+    try:
+        yield
+    except _FAILURES as error:
+        typer.echo(f"wyndis-ai: {error}", err=True)
+        raise typer.Exit(1) from None
 
 
 def _parse_moment(text: str | None, timezone_without_offset: tzinfo) -> datetime:
@@ -72,7 +85,7 @@ def replay(
     send: Annotated[bool, typer.Option("--send", help="Send the prompt to the model and print its answer")] = False,
 ) -> None:
     """Print the prompt this question would produce at a moment."""
-    try:
+    with _a_failure_ends_the_command():
         config = load_config(config_path)
         channel = config.channel(channel_name)
         asked = Question(asker, question, _parse_moment(at, channel.zone_info))
@@ -83,17 +96,22 @@ def replay(
         typer.echo(_format_prompt(prompt))
         if send:
             typer.echo(_format_claude_response(_send_to_claude(config, prompt)))
-    except (OSError, ValueError, ClaudeError) as error:
-        typer.echo(f"wyndis-ai: {error}", err=True)
-        raise typer.Exit(1) from None
 
 
 @app.command()
 def run(config_path: Annotated[Path, typer.Option("--config", help="Path to the TOML configuration")]) -> None:
     """Capture chat, consolidate it, back it up and answer questions until stopped."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    try:
+    with _a_failure_ends_the_command():
         asyncio.run(run_service(load_config(config_path)))
-    except (OSError, ValueError, ClaudeError, ObjectStorageError) as error:
-        typer.echo(f"wyndis-ai: {error}", err=True)
-        raise typer.Exit(1) from None
+
+
+@app.command()
+def transcribe(audio_file: Annotated[Path, typer.Argument(help="Audio file to transcribe")]) -> None:
+    """Print what the transcription provider hears in an audio file, one utterance a line."""
+    with _a_failure_ends_the_command():
+        utterances = asyncio.run(transcribe_file(audio_file))
+        for utterance in utterances:
+            typer.echo(f"{utterance.start_seconds:7.2f} {utterance.text}")
+        if not utterances:
+            typer.echo("wyndis-ai: no speech found", err=True)

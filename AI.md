@@ -20,7 +20,8 @@ The bot's memory is built: one digest file per channel and notes per subject, bo
 a segment closes. A channel's web pages are built too: the service keeps a local copy of each
 and the bot answers from it, which has run against the archive site with a real model call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
-interface that names no provider. Nothing uses it yet and it has transcribed no real audio.
+interface that names no provider. Only the `transcribe` command uses it so far, and it has
+transcribed no real audio.
 `TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
@@ -39,6 +40,10 @@ code.
   a message that names the missing ones.
 - `--send` also sends the prompt to the model and prints the answer and token usage. It needs
   Claude API credentials: an `ant auth login` profile or `ANTHROPIC_API_KEY`.
+- `uv run wyndis-ai transcribe <audio file>` prints what the transcription provider hears in
+  the file, one utterance a line after its start in seconds. It needs the two variables listed
+  under `cloudflare_whisper` below. It is the way to try decoding settings on a real chunk
+  and to compare providers on the same audio.
 
 ## Layout
 
@@ -97,7 +102,8 @@ They know nothing of segments, channels or prompts.
   in the file as `Utterance`s, in order, each a `start_seconds` counted from the start of the
   file and a `text`. A failed request is a `TranscriptionError`; a problem with the file stays
   an `OSError`. A provider is one module whose class has this method, so replacing the
-  provider means writing such a class and building it where the transcriber is made.
+  provider means writing such a class and building it in `supervisor._transcriber`, the one
+  place where the provider is chosen.
 - `cloudflare_whisper`: `CloudflareWhisper(http, account_id, api_token)` is the `Transcriber`
   for `whisper-large-v3-turbo` on Cloudflare Workers AI; `from_environment(http)` reads
   `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. It posts the file in base64 with its
@@ -337,11 +343,15 @@ every question.
   `BackupService` on storage from the environment: missing files are restored before any job
   starts, `keep_uploading` is one more job, and one more upload follows after every job has
   stopped. A restore that raises ends `run_service` before any job has started.
+  `transcribe_file(audio_file)` opens an HTTP client that waits up to 60 s and returns the
+  file's utterances from the transcriber, which `_transcriber(http)` builds from the
+  environment.
 - `cli`: Typer app with typed options. `replay` prints a prompt, and with `--send` passes the
   prompt's system blocks, its context blocks as the cached user blocks and its question block
   to `Claude`. It reads the web mirror as the service left it and fetches nothing. `run`
-  configures logging and calls `run_service`. Errors are printed as `wyndis-ai: <message>`
-  with exit code 1.
+  configures logging and calls `run_service`. `transcribe` prints the utterances that
+  `transcribe_file` returns, or a note on standard error when there are none. In all three,
+  an expected failure is printed as `wyndis-ai: <message>` with exit code 1.
 
 ### Files outside the package
 
@@ -967,7 +977,9 @@ review tasks.
 - The real Cloudflare endpoint, asked with a made-up token: an account ID of 32 hex digits
   gets a 401 whose body is `{"result":null,"success":false,"errors":[{"code":10000,
   "message":"Authentication error"}],"messages":[]}`, which the client raises as
-  `401: Authentication error`; an ID in another form gets a 404 "Could not route".
+  `401: Authentication error`; an ID in another form gets a 404 "Could not route". The
+  `transcribe` command, given such a token and 6 s of synthetic speech as a 125 KB FLAC file,
+  printed `wyndis-ai: 401: Authentication error` and left with exit code 1.
 - Other hosted Whisper (provider pages, December 2026), per audio hour: Groq
   `large-v3-turbo` $0.04 and `large-v3` $0.111, at least 10 s billed per request; DeepInfra
   $0.012 and $0.027; OVHcloud, in the EU, $0.051 and $0.163. None of the three takes a

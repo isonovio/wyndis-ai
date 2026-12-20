@@ -9,7 +9,7 @@ Steps in order; each is one reviewable change with its own check.
 ## Speech
 
 - [ ] Move the loop that closes and digests from `chat` into `journal`, leaving `chat` its closing rule, with no change in behaviour
-- [ ] `transcribe` command that prints a file's utterances; then, with a Cloudflare token, find on real chunks the settings that stand in for `-et 2.8` and the audio formats and sizes Cloudflare takes
+- [ ] With a Cloudflare token, use `transcribe` on real chunks to find the settings that stand in for `-et 2.8`, whether turbo is good enough, and the audio formats and sizes Cloudflare takes
 - [ ] Speech capture: Streamlink `audio_only` in chunks of 30 s or less, transcribed and appended as entries; it reports whether the channel is live
 - [ ] Speech closing rule and digest instructions; capture and consolidation in the supervisor
 - [ ] Answer prompt: digests per source and one live timeline of chat and speech

@@ -13,8 +13,8 @@ HTTP endpoint that answers questions. It has captured a live channel and answere
 sent over HTTP with a real model call, and on a test channel it has closed quiet segments,
 digested them and answered from the digests. Not done yet: a post through the real Nightbot API
 and any deployment. With a `[backup]` table the service also mirrors its data folder to an
-object storage bucket and restores at start what the disk lacks; that has run against a local
-S3 server and not yet against Tigris.
+object storage bucket and restores at start what the disk lacks, refusing to start when it
+cannot; that has run against a local S3 server and not yet against Tigris.
 The bot's memory is built: one digest file per channel and notes per subject, both written when
 a segment closes. A channel's web pages are built too: the service keeps a local copy of each
 and the bot answers from it, which has run against the archive site with a real model call.
@@ -227,14 +227,18 @@ every question.
   file had when it was last uploaded or restored. A missing manifest is empty, and an
   unreadable one is empty with a warning, which only costs uploading everything again.
   `unsynced(states)` returns the states that differ from the recorded ones; `record(key, state)`
-  and `keep_only(keys)` change it and `save()` writes it in one rename.
+  and `keep_only(keys)` change it and `save()` writes it in one rename. `has_been_saved()`
+  tells whether the file is on disk, readable or not.
 - `service`: `BackupService` holds the data folder, the storage, the manifest and
   `seconds_between_uploads`. `upload_changed_files()` uploads every unsynced file and records
   it with the state it had when scanned, so a file that grew during its upload is uploaded
   again next time. `restore_missing_files()` lists the bucket, forgets the manifest entries of
-  objects that are gone, and downloads every object that has no file, through a partial file.
-  `keep_uploading()` sleeps and uploads. A failed upload or download is logged and left for a
-  later pass; a bucket that cannot be listed is logged as an error and nothing is restored.
+  objects that are gone, downloads every object that has no file, through a partial file,
+  and saves the manifest. It raises `ObjectStorageError` in the two cases the Backup design
+  names: a download fails, or the bucket cannot be listed and the manifest has never been
+  saved. With a saved manifest, a bucket that cannot be listed is logged as an error and
+  nothing is restored. `keep_uploading()` sleeps and uploads. A failed upload is logged and
+  left for a later pass.
 - `config`: `BackupConfig` is the optional `[backup]` table: `minutes_between_uploads`
   (default 5). The table being there is what turns the backup on.
 
@@ -303,7 +307,7 @@ every question.
   `WebMirrorService` that keeps refreshing the mirror. With a `[backup]` table there is a
   `BackupService` on storage from the environment: missing files are restored before any job
   starts, `keep_uploading` is one more job, and one more upload follows after every job has
-  stopped.
+  stopped. A restore that raises ends `run_service` before any job has started.
 - `cli`: Typer app with typed options. `replay` prints a prompt, and with `--send` passes the
   prompt's system blocks, its context blocks as the cached user blocks and its question block
   to `Claude`. It reads the web mirror as the service left it and fetches nothing. `run`
@@ -521,9 +525,9 @@ every question.
   and $79 at 60. With the five-minute lifetime and notes sent uncached it was $83, $332 and
   $128. `claude-sonnet-5-5` halves every figure. `claude-haiku-5-5` would be about $2, $5
   and $11, with most of these prompts over its 100,000-token price step.
-- All of this holds only while questions come less than an hour apart. A question after a
-  longer gap pays for the whole prompt again: about 70 cents outside a stream and 90 cents
-  two hours into one.
+- All of this holds only while questions come less than an hour apart; each one renews the
+  hour. A question after a longer gap pays for the whole prompt again: about 70 cents
+  outside a stream and 90 cents two hours into one.
 - Twice the archive adds about 50 cents a stream at 20 questions and twice the notes 12
   cents, so both go in whole.
 - Beside the questions: the digest and notes requests read a closed stream's chat and speech
@@ -557,12 +561,22 @@ every question.
   objects without editing them.
 - The restore runs once, at start; only uploads run on the timer. No retry loop is planned:
   the next start is the retry.
-- Not built yet: a guard for the empty disk. Today, if the bucket cannot be listed at start
-  the service logs it and runs on what the disk has. On a fresh, empty disk that is unsafe:
-  the first closed segment creates a new `digest.md` and new notes files, and the next upload
-  writes them over the full ones of the same name in the bucket. The guard is to refuse to
-  start in that one case, so the platform restarts the process until the restore works.
-- Known limits: files are uploaded and restored one at a time; the manifest is rewritten whole
+- The service does not start on a disk that may lack what the bucket has. It would carry on
+  under the same names: the first closed segment would create a new `digest.md` and new
+  notes files, and the next upload would write them over the full ones in the bucket.
+- Two cases stop the start: the bucket cannot be listed and this disk has never finished a
+  sync, or a file that the bucket has and the disk lacks cannot be downloaded. The process
+  exits with code 1 and a message, and the platform restarts it until the restore works.
+- A disk has finished a sync once its manifest file exists: the manifest is first saved at
+  the end of a restore that listed the bucket and downloaded everything missing. An empty
+  data folder was considered as the test and dropped, because a restore that stops half-way
+  leaves a folder that is neither empty nor complete.
+- On a disk that has synced before, a bucket that cannot be listed at start is logged and
+  the service runs on what the disk has. That is everything the bucket has, unless files
+  were deleted from the disk by hand.
+- Known limits: a start that stopped during its restore saved no manifest, so the files it
+  had restored are uploaded once more after the start that succeeds;
+  files are uploaded and restored one at a time; the manifest is rewritten whole
   after every pass that uploaded something; Fly stops a machine 5 seconds after SIGTERM unless
   `kill_timeout` says otherwise, which bounds the upload at shutdown.
 
@@ -872,10 +886,13 @@ review tasks.
 - Claude prompt caching: at most 4 breakpoints; the prefix must be byte-identical up to a
   breakpoint; entries live 5 minutes (write costs 1.25x) or 1 hour (2x), asked for with
   `"ttl": "1h"` in `cache_control`; the minimum cacheable prefix is 512 tokens on current
-  models. A 1-hour entry must come before any 5-minute one. A read restarts a 5-minute
-  entry's lifetime; the docs do not say so in as many words for a 1-hour entry. A request
-  with `max_tokens` 0 writes the cache and generates nothing; tried on `claude-opus-5-5`, it
-  wrote a 1-hour entry and billed no output.
+  models. A 1-hour entry must come before any 5-minute one. A read restarts an entry's
+  lifetime. The docs say so in as many words for a 5-minute entry only, so it was tried once
+  for a 1-hour entry on `claude-opus-5-5`: an entry read 50 minutes after it was written was
+  read again 55 minutes later, 105 minutes after the write, and nothing was written. A
+  request with `max_tokens` 0 writes the cache and generates nothing; tried on
+  `claude-opus-5-5`, it wrote a 1-hour entry and billed no output. Both reads in that trial
+  were such requests, so one of them is enough to keep an entry alive.
 - Live check of the one-hour cache through `Claude.send_message` on `claude-opus-5-5`, with
   the refusal fallback beta in the same request. The first request wrote 1,783 tokens, all
   under the one-hour lifetime. The same context with another question read all 1,783 and
@@ -885,6 +902,12 @@ review tasks.
   is empty. Through `client.web`, a plain-text file on a public site was returned, and an
   HTML page, a redirect, a file over 500,000 bytes and an unknown host were each refused in
   one line.
+- Real refused start: `run` with a `[backup]` table, an empty data folder and a bucket
+  address nothing listens to exited with code 1 after 3 seconds and printed the refusal. It
+  created no data folder and opened no port. obstore had retried the listing 10 times in
+  1.8 seconds; its limits are 10 retries and 180 seconds. With a manifest file in the data
+  folder the same run logged that nothing was restored and started, and on SIGTERM logged
+  the failed upload and exited.
 - Live check of web pages on `claude-opus-5-5` at low effort. `run` on a scratch config with
   a test channel fetched the archive summary within a second of starting and saved it under
   `.web-mirror`. Four questions then went through `AnswerService`, with a line planted in the

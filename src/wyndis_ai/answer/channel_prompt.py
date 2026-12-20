@@ -20,7 +20,7 @@ class ChannelPromptComposer:
         chat_messages = [message for segment in live_segments for message in segment.chat_messages(question.asked_at)]
         self._forget_chat_block_ends_unless_first_is(live_segments[:1])
         prompt = self._read_fixed_parts().compose(
-            self.segments.chat_digests(question.asked_at), chat_messages, self._chat_block_ends, question
+            self.segments.digest_entries(), chat_messages, self._chat_block_ends, question
         )
         self._end_chat_block_at(len(chat_messages))
         return prompt

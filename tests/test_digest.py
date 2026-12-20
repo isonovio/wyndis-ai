@@ -40,6 +40,10 @@ class DigestComposerTests(unittest.TestCase):
         expected = "20:05 A viewer posted [removed] and [removed]; a mod posted contact@agency.example."
         self.assertEqual(composer.compose_digest(self.chat_messages, reply), f"2026-12-19 20:01 to 21:06\n{expected}\n")
 
+    def test_blank_lines_in_the_reply_are_dropped_so_the_digest_stays_one_entry(self) -> None:
+        digest = self.composer.compose_digest(self.chat_messages, "20:05 First.\n\n  \n 20:40 Second. \n")
+        self.assertEqual(digest, "2026-12-19 20:01 to 21:06\n20:05 First.\n20:40 Second.\n")
+
     def test_a_reply_of_nothing_gives_an_empty_digest(self) -> None:
         for reply in ("NOTHING", " nothing.\n", ""):
             with self.subTest(reply=reply):

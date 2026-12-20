@@ -65,11 +65,18 @@ class ChatConsolidatorTests(unittest.IsolatedAsyncioTestCase):
     def all_segments(self) -> list[Segment]:
         return self.segments.before(datetime.now(UTC))
 
+    def awaiting_digest(self) -> list[Segment]:
+        return self.segments.closed_segments_awaiting_digest(datetime.now(UTC))
+
+    def summaries(self) -> list[str]:
+        return [entry.splitlines()[-1] for entry in self.segments.digest_entries()]
+
     async def test_closes_and_digests_a_segment_once_chat_is_quiet_and_the_channel_is_not_streaming(self) -> None:
         quiet = self.segment(60, 30, 10)
         await self.consolidator().consolidate_once()
+        self.assertEqual(self.all_segments()[:1], [quiet])
         self.assertEqual(len(self.all_segments()), 2)
-        self.assertTrue(quiet.digest_file.read_text("utf-8").endswith("\nSUMMARY\n"))
+        self.assertEqual((self.summaries(), self.awaiting_digest()), (["SUMMARY"], []))
         self.is_streaming.assert_awaited_once_with(_URL)
         self.send_message.assert_awaited_once()
 
@@ -99,56 +106,56 @@ class ChatConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.all_segments(), [empty])
         self.is_streaming.assert_not_awaited()
 
-    async def test_digests_every_closed_segment_that_has_no_digest(self) -> None:
-        digested = self.segment(180, 170)
-        digested.save_digest("EARLIER")
-        first, second, active = self.segment(120, 110), self.segment(60, 50), self.segment(20, 1)
+    async def test_digests_every_closed_segment_awaiting_one_oldest_first(self) -> None:
+        self.segments.record_digest_of(self.segment(180, 170), "EARLIER")
+        for started_minutes_ago, message_minutes_ago in ((120, 110), (60, 50), (20, 1)):
+            self.segment(started_minutes_ago, message_minutes_ago)
+        self.send_message.side_effect = [_reply("FIRST"), _reply("SECOND")]
         await self.consolidator().consolidate_once()
-        self.assertEqual(self.send_message.await_count, 2)
-        self.assertEqual(digested.digest_file.read_text("utf-8"), "EARLIER")
-        self.assertTrue(first.digest_file.exists() and second.digest_file.exists())
-        self.assertFalse(active.digest_file.exists())
+        self.assertEqual(self.summaries(), ["EARLIER", "FIRST", "SECOND"])
+        self.assertEqual(self.awaiting_digest(), [])
 
-    async def test_a_failed_digest_is_left_for_the_next_check(self) -> None:
-        closed = self.segment(120, 110)
+    async def test_a_failed_digest_stops_the_pass_and_is_retried_on_the_next_check(self) -> None:
+        first, second = self.segment(120, 110), self.segment(60, 50)
         self.segment(20, 1)
-        self.send_message.side_effect = ClaudeError("overloaded")
+        self.send_message.side_effect = [ClaudeError("overloaded"), _reply("FIRST"), _reply("SECOND")]
         with self.assertLogs("wyndis_ai.chat.consolidation", "WARNING"):
             await self.consolidator().consolidate_once()
-        self.assertFalse(closed.digest_file.exists())
-        self.send_message.side_effect = None
+        self.assertEqual((self.summaries(), self.awaiting_digest()), ([], [first, second]))
+        self.assertEqual(self.send_message.await_count, 1)
         await self.consolidator().consolidate_once()
-        self.assertTrue(closed.digest_file.exists())
+        self.assertEqual((self.summaries(), self.awaiting_digest()), (["FIRST", "SECOND"], []))
 
-    async def test_a_closed_segment_without_chat_gets_an_empty_digest_without_asking_the_model(self) -> None:
-        closed = self.segment(120)
+    async def test_a_closed_segment_without_chat_is_marked_digested_without_asking_the_model(self) -> None:
+        self.segment(120)
         self.segment(20, 1)
         await self.consolidator().consolidate_once()
-        self.assertEqual(closed.digest_file.read_text("utf-8"), "")
+        self.assertEqual((self.summaries(), self.awaiting_digest()), ([], []))
+        self.assertFalse(self.segments.digest_file.exists())
         self.send_message.assert_not_awaited()
 
-    async def test_a_reply_of_nothing_saves_an_empty_digest(self) -> None:
+    async def test_a_reply_of_nothing_adds_no_entry_and_marks_the_segment_digested(self) -> None:
         self.send_message.return_value = _reply("NOTHING")
-        closed = self.segment(120, 110)
+        self.segment(120, 110)
         self.segment(20, 1)
         await self.consolidator().consolidate_once()
-        self.assertEqual(closed.digest_file.read_text("utf-8"), "")
-        self.assertEqual(self.segments.chat_digests(datetime.now(UTC)), [])
+        self.assertEqual((self.summaries(), self.awaiting_digest()), ([], []))
+        self.send_message.assert_awaited_once()
 
     async def test_a_digest_that_did_not_end_normally_is_saved_with_a_warning(self) -> None:
         self.send_message.return_value = _reply("PARTIAL", stop_reason="max_tokens")
-        closed = self.segment(120, 110)
+        self.segment(120, 110)
         self.segment(20, 1)
         with self.assertLogs("wyndis_ai.chat.consolidation", "WARNING"):
             await self.consolidator().consolidate_once()
-        self.assertTrue(closed.digest_file.read_text("utf-8").endswith("\nPARTIAL\n"))
+        self.assertEqual(self.summaries(), ["PARTIAL"])
 
     async def test_keeps_consolidating_on_its_interval(self) -> None:
-        closed = self.segment(120, 110)
+        self.segment(120, 110)
         self.segment(20, 1)
         task = asyncio.create_task(self.consolidator(seconds_between_checks=0.01).keep_consolidating())
         async with asyncio.timeout(10):
-            while not closed.digest_file.exists():
+            while not self.segments.digest_file.exists():
                 await asyncio.sleep(0.01)
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

@@ -22,7 +22,8 @@ class DigestComposer:
         return f"{render_chat_block(chat_messages, self.timezone)}\n{_REQUEST}"
 
     def compose_digest(self, chat_messages: list[ChatMessage], model_reply: str) -> str:
-        summary = remove_emails_and_long_numbers(model_reply.strip(), self.system_blocks)
+        without_private_numbers = remove_emails_and_long_numbers(model_reply, self.system_blocks)
+        summary = "\n".join(line.strip() for line in without_private_numbers.splitlines() if line.strip())
         if summary.strip(".").upper() in ("", _NOTHING_TO_KEEP):
             return ""
         return f"{self._render_period(chat_messages)}\n{summary}\n"

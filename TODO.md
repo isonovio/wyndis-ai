@@ -9,10 +9,9 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Memory
 
-- [ ] One digest file per channel: append each closed segment's entry to `digest.md` and move the digested segment to an archive folder
 - [ ] Notes from chat: when a segment closes, extract dated statements into append-only files per viewer and topic, with the subject name and the time checked by code
 - [ ] Notes in the answer prompt: all of them within a budget, otherwise whole subjects by relevance; the instructions say a later statement wins where two contradict
-- [ ] Retention: move digest entries older than 30 days to the archive, and delete archived files after 30 days on disk and in the bucket; decide what the answer log keeps and for how long
+- [ ] Retention: delete a segment 30 days after its digest; move digest entries older than 30 days to an archive file and delete them 30 days later; every deletion on disk and in the bucket; decide what the answer log keeps and for how long
 - [ ] `forget` command: remove a viewer's notes on disk and in the bucket
 
 ## Archive answers

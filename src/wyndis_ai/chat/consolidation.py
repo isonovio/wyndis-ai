@@ -7,7 +7,7 @@ from typing import NoReturn
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.digest import DigestComposer
 from wyndis_ai.chat.messages import ChatMessage
-from wyndis_ai.chat.segments import Segment, Segments
+from wyndis_ai.chat.segments import Segments
 from wyndis_ai.client import streamlink
 from wyndis_ai.client.claude import Claude, ClaudeError
 from wyndis_ai.client.streamlink import StreamlinkError
@@ -33,8 +33,7 @@ class ChatConsolidator:
     async def consolidate_once(self) -> None:
         if await self._newest_segment_can_be_closed():
             await self.capture.switch_to_new_segment()
-        for segment in self.segments.closed_segments_without_digest(datetime.now(UTC)):
-            await self._save_digest_of(segment)
+        await self._digest_closed_segments_in_order()
 
     async def _newest_segment_can_be_closed(self) -> bool:
         now = datetime.now(UTC)
@@ -51,12 +50,14 @@ class ChatConsolidator:
             _LOG.warning("%s: streaming status unknown: %s", self.channel_url, error)
             return True
 
-    async def _save_digest_of(self, segment: Segment) -> None:
-        chat_messages = segment.chat_messages(datetime.now(UTC))
-        try:
-            segment.save_digest(await self._digest(chat_messages))
-        except ClaudeError as error:
-            _LOG.warning("%s: digest failed and will be retried: %s", segment.chat.name, error)
+    async def _digest_closed_segments_in_order(self) -> None:
+        for segment in self.segments.closed_segments_awaiting_digest(datetime.now(UTC)):
+            try:
+                entry = await self._digest(segment.chat_messages(datetime.now(UTC)))
+            except ClaudeError as error:
+                _LOG.warning("%s: digest failed and will be retried: %s", segment.chat.name, error)
+                return
+            self.segments.record_digest_of(segment, entry)
 
     async def _digest(self, chat_messages: list[ChatMessage]) -> str:
         if not chat_messages:

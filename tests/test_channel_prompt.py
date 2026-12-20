@@ -32,7 +32,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
             chat.write(chat_line(chat_message_at(minute, text)))
 
     def test_reads_the_channel_files_and_chat_up_to_the_time_of_the_question(self) -> None:
-        self.segments.start_segment(minute_after_start(0)).save_digest("SUMMARY")
+        self.segments.record_digest_of(self.segments.start_segment(minute_after_start(0)), "SUMMARY")
         current = self.segments.start_segment(minute_after_start(60))
         self.append_chat(current, 61, "early")
         self.append_chat(current, 90, "late")
@@ -77,7 +77,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         current = self.segments.start_segment(minute_after_start(60))
         self.append_chat(current, 61, "two")
         self.compose_at(65)
-        closed.save_digest("SUMMARY")
+        self.segments.record_digest_of(closed, "SUMMARY")
         self.append_chat(current, 66, "three")
         digests, chat = self.compose_at(70).context_blocks
         self.assertIn("SUMMARY", digests)

@@ -14,8 +14,8 @@ digested them and answered from the digests. Not done yet: a post through the re
 and any deployment. With a `[backup]` table the service also mirrors its data folder to an
 object storage bucket and restores at start what the disk lacks; that has run against a local
 S3 server and not yet against Tigris.
-A redesign of the bot's memory, one digest file per channel plus notes per subject, is agreed
-and not built. `TODO.md` lists the remaining steps in order. The Design section records what
+A redesign of the bot's memory is agreed: the one digest file per channel is built, and notes
+per subject are not. `TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
 
@@ -104,15 +104,18 @@ They know nothing of segments, channels or prompts.
   the aware UTC time; `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
   `render_chat_block(chat_messages, timezone)` is the one rendering of chat for a model, and
   `escape_tags(text)` writes `<` as `&lt;`.
-- `segments`: `Segments(root)` is one channel's directory and `Segment(chat)` one chat file, with
-  `digest_file` as the path of its digest beside it. `Segments.before(moment)` lists the segments
+- `segments`: `Segments(root)` is one channel's chat folder: the chat files in `segments/`, the
+  one `digest_file` (`digest.md`) and `digested-until.txt`, which names the last digested
+  segment. `Segment(chat)` is one chat file. `Segments.before(moment)` lists the segments
   started at or before the moment, oldest first; `start_segment(moment)` creates the file named
   after it. The closed segments are all listed ones except the newest:
-  `closed_segments_without_digest(moment)` lists those with no digest file,
-  `live_segments(moment)` is those followed by the newest listed segment, and
-  `chat_digests(moment)` returns the non-empty digest texts of the closed ones.
+  `closed_segments_awaiting_digest(moment)` lists those after the last digested one, and
+  `live_segments(moment)` is those followed by the newest listed segment.
+  `digest_entries()` returns the entries of the digest file, split at blank lines, oldest
+  first. `record_digest_of(segment, entry)` appends the entry, when there is one, and marks the
+  segment and every older one as digested; each file is rewritten in one rename.
   `Segment.chat_messages(until)` reads complete lines only and skips an unreadable line with a
-  warning; `Segment.save_digest(text)` writes the digest file in one rename.
+  warning.
 - `capture`: `ChatCapture(channel_url, segments, seconds_before_restart)`. `keep_downloading()`
   downloads into the newest segment, starting the first one when none exists; a download that
   exits on its own is logged and restarted into the same segment after the delay.
@@ -123,13 +126,15 @@ They know nothing of segments, channels or prompts.
   digest instructions followed by the channel notes; `compose_request(chat_messages)` is the chat
   block followed by a one-line request. `compose_digest(chat_messages, model_reply)` returns the
   local period of the chat on the first line and the reply after it, or an empty text when the
-  reply is empty or `NOTHING`. Email addresses and long numbers are removed from the reply
-  unless the instructions or notes contain them.
+  reply is empty or `NOTHING`. That text is one digest entry. Email addresses and long numbers
+  are removed from the reply unless the instructions or notes contain them, and so are blank
+  lines, which would split the entry in two.
 - `consolidation`: `ChatConsolidator` holds one channel's URL, segments, capture, Claude client,
   digest composer, `seconds_between_checks` and `quiet_period`. `keep_consolidating()` sleeps and
   calls `consolidate_once()`, which switches to a new segment when the newest one can be closed
-  and then saves a digest for every closed segment that has none. It logs and carries on when
-  Streamlink or Claude fails.
+  and then digests the closed segments awaiting one, oldest first. It logs and carries on when
+  Streamlink fails. When Claude fails it logs and ends the pass, so a later segment is never
+  digested before an earlier one.
 - `config`: `ChatConfig` is the `[chat]` table: `digest_instructions_file` (required),
   `minutes_between_checks` (default 60) and `quiet_minutes` (default 5).
 
@@ -163,11 +168,11 @@ They know nothing of segments, channels or prompts.
   of `system_blocks`, `context_blocks` and `question_block`; `Question` is the asker, the text and
   when it was asked. It knows nothing of files or of any model vendor.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, segments).compose(question)` reads the
-  instructions file, each knowledge file in listed order and the live segments, as of
-  `question.asked_at`, and composes the prompt. It is the one place files meet composition, and
-  it keeps the chat block ends between questions: each call ends a block at the number of chat
-  messages it saw, and the ends are forgotten when the first live segment changes. `replay` uses a
-  fresh composer, which has no ends.
+  instructions file, each knowledge file in listed order, the digest entries and the live
+  segments as of `question.asked_at`, and composes the prompt. It is the one place files meet
+  composition, and it keeps the chat block ends between questions: each call ends a block at
+  the number of chat messages it saw, and the ends are forgotten when the first live segment
+  changes. `replay` uses a fresh composer, which has no ends.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
@@ -247,7 +252,7 @@ They know nothing of segments, channels or prompts.
 - Chat only: no audio and no transcripts.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
-- Files on the volume are the only state kept across restarts: chat segments and digests under
+- Files on the volume are the only state kept across restarts: chat segments and the digest under
   `<data_dir>/chat/<channel>`, and the answer log under `<data_dir>/answers`. No database. With
   `[backup]` they are mirrored to a bucket. Chat block ends live in memory, so a restart costs
   one cache miss.
@@ -267,11 +272,20 @@ They know nothing of segments, channels or prompts.
 
 ### Chat capture and consolidation
 
-- A channel's directory holds one `<start>.jsonl` per segment, named by its UTC start
-  (`20261219T190000Z.jsonl`), with its digest beside it as `<start>.md`. The newest segment is the
-  open one: starting a new segment is what closes the previous one, so nothing is renamed.
+- A channel's chat folder holds `segments/<start>.jsonl`, one file per segment named by its UTC
+  start (`20261219T190000Z.jsonl`), one `digest.md` and `digested-until.txt`. The newest
+  segment is the open one: starting a new segment is what closes the previous one, so nothing
+  is renamed.
+- `digest.md` holds one entry per digested segment that had something worth keeping, oldest
+  first, separated by blank lines. An entry is the local period it covers on its first line
+  and the model's lines after it.
+- Segments are digested in order, and `digested-until.txt` holds the name of the last one
+  done. A digested segment stays where it is. Moving it was considered and dropped: the backup
+  never deletes, so the old copy would stay in the bucket and a restore would bring the
+  segment back as one still awaiting its digest.
 - A view at a past moment treats the segment open at that moment as live even if it has been
-  digested since, so replay sees what the bot saw then. Digests are taken as they exist on disk now.
+  digested since. The digest is read as it exists on disk now, so a replay of a past moment
+  can also show entries written after it.
 - One chat-downloader child process per channel runs continuously, live or offline, appending JSONL
   to the channel's open segment. It is restarted when it exits.
 - On every check, per channel, the open segment is closed when three things hold: it has chat
@@ -280,14 +294,14 @@ They know nothing of segments, channels or prompts.
   status counts as streaming, so a failed check never cuts a stream in two.
 - chat-downloader holds its output file open, so closing means restarting it; the second or two
   of chat lost falls only in quiet, offline time.
-- Every closed segment without a digest gets one, written from that segment's chat only and never
-  rewritten. A failed model call leaves the segment for the next check. A closed segment without
-  chat, or a reply of `NOTHING`, gets an empty digest file, which keeps it out of the prompt for
-  good. A reply that did not end normally is saved as it is, with a warning.
+- Every closed segment gets digested once, from that segment's chat only, and its entry is never
+  rewritten by the model. A failed model call ends the pass, and the segment and those after it
+  wait for the next check. A closed segment without chat, or a reply of `NOTHING`, adds no
+  entry and is marked as digested all the same. A reply that did not end normally is saved as
+  it is, with a warning.
 - The digest request is a one-off, so its chat is sent uncached; only the digest instructions and
   notes sit behind a cache breakpoint.
-- The Memory section below is agreed and will replace the digest file per segment with one
-  digest file per channel, and add notes.
+- The Memory section below holds the rest of the agreed design: notes, retention and review.
 
 ### Prompt
 
@@ -295,8 +309,8 @@ They know nothing of segments, channels or prompts.
   listed order, all hand-written files in git. `context_blocks`: one digest block, then the chat blocks; both derive
   from untrusted chat and are data for the model. `question_block`: the current time and the
   question, which change on every request.
-- The digest block holds the newest digests that fit `max_digest_characters`, oldest first, inside
-  `<chat_digests>`. A character budget stands in for a token budget.
+- The digest block holds the newest digest entries that fit `max_digest_characters`, oldest
+  first, inside `<chat_digests>`. A character budget stands in for a token budget.
 - Live chat is the closed segments still awaiting a digest plus the open segment, in arrival order.
   Each chat block is `<chat_messages date="...">` around `time name: message` lines, with the date
   and times in the channel's timezone.
@@ -382,9 +396,11 @@ They know nothing of segments, channels or prompts.
   uploaded something; Fly stops a machine 5 seconds after SIGTERM unless `kill_timeout` says
   otherwise, which bounds the upload at shutdown.
 
-### Memory (agreed, not built)
+### Memory (agreed, partly built)
 
-This replaces the digest file per segment described under Chat capture and consolidation.
+Built so far: the one digest file per channel, the privacy rule in the answer and digest
+instructions, and the filter on answers and digest entries. Notes, retention, forgetting and
+the review tasks are not built.
 
 - Three layers per channel. Live chat is the open segment, read word for word. The digest is one
   file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
@@ -425,13 +441,14 @@ This replaces the digest file per segment described under Chat capture and conso
   in notes.
 - Open: the answer log keeps each question and the model's unfiltered text, and nothing deletes
   it yet.
-- Retention. Digest entries older than 30 days leave `digest.md`. Digested segments and removed
-  digest entries go to an archive the bot never reads, kept 30 days for redoing a step after a
-  prompt fix and then deleted, on disk and in the bucket. A deletion is always an explicit act
-  of the code that owns the file. The backup never infers one from a missing file, so a folder
-  removed by accident cannot empty the bucket.
+- Retention. A digested segment is deleted 30 days after its digest, which leaves time to redo
+  a digest after a prompt fix. Digest entries older than 30 days leave `digest.md` for an
+  archive file the bot never reads, and are deleted from there after another 30 days. Every
+  deletion happens on disk and in the bucket, and is always an explicit act of the code that
+  owns the file. The backup never infers one from a missing file, so a folder removed by
+  accident cannot empty the bucket.
 - Forgetting a viewer is a command that removes their notes file on disk and in the bucket.
-  Their raw chat ages out with the archive.
+  Their raw chat ages out with the segments.
 - Review is optional. `mise` tasks on the operator's machine fetch the notes and the digest into
   a local folder that is a git repository and is never pushed anywhere, so each fetch shows what
   changed. A push uploads one file under a hidden temporary name and renames it on the machine,
@@ -523,6 +540,12 @@ This replaces the digest file per segment described under Chat capture and conso
   with a pyright ignore and passes the app through a cast. Given a `logging.Logger` as
   `errorlog` it logs each line once; with the default it also writes to stderr itself, and with
   `None` it logs nothing.
+- Real run with one digest file, on a test channel with a 15-second check and made-up chat
+  appended to the open segment. Two stretches of chat each closed their segment and added an
+  entry to `digest.md`, separated by a blank line, while `digested-until.txt` moved to the
+  second segment and all three chat files stayed in `segments/`. The next prompt held both
+  entries in `<chat_digests>` and only the newest message as chat, and the answer drew on all
+  of it. The service made two model calls and exited with code 0 on SIGTERM.
 - Live check of the privacy rule on `claude-opus-5-5` at low effort, with made-up chat holding a
   birthday, a country, a cold, a phone number, an email address, a home address, a passport
   number, a diagnosis and one viewer posting another's address. Asked about each, the bot

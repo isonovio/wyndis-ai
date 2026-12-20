@@ -14,8 +14,10 @@ digested them and answered from the digests. Not done yet: a post through the re
 and any deployment. With a `[backup]` table the service also mirrors its data folder to an
 object storage bucket and restores at start what the disk lacks; that has run against a local
 S3 server and not yet against Tigris.
-`TODO.md` lists the remaining steps in order. The Design section records what was agreed before
-any module existed; as each module lands, rewrite its part to describe the code.
+A redesign of the bot's memory, one digest file per channel plus notes per subject, is agreed
+and not built. `TODO.md` lists the remaining steps in order. The Design section records what
+was agreed before any module existed; as each module lands, rewrite its part to describe the
+code.
 
 ## Getting started
 
@@ -271,6 +273,8 @@ They know nothing of segments, channels or prompts.
   good. A reply that did not end normally is saved as it is, with a warning.
 - The digest request is a one-off, so its chat is sent uncached; only the digest instructions and
   notes sit behind a cache breakpoint.
+- The Memory section below is agreed and will replace the digest file per segment with one
+  digest file per channel, and add notes.
 
 ### Prompt
 
@@ -362,6 +366,63 @@ They know nothing of segments, channels or prompts.
   uploaded and restored one at a time; the manifest is rewritten whole after every pass that
   uploaded something; Fly stops a machine 5 seconds after SIGTERM unless `kill_timeout` says
   otherwise, which bounds the upload at shutdown.
+
+### Memory (agreed, not built)
+
+This replaces the digest file per segment described under Chat capture and consolidation.
+
+- Three layers per channel. Live chat is the open segment, read word for word. The digest is one
+  file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
+  service. The notes are one file per subject, holding dated statements about a viewer or a
+  topic.
+- When a segment closes, one step writes its digest entry and extracts statements for the notes,
+  both straight from that segment's chat. Notes are not derived from the digest: a fact would
+  pass through two summaries and lose its exact time, and the digest would have to carry
+  personal trivia. The digest keeps its rule of calling people "a viewer" and holding no personal
+  details.
+- A notes file has one statement per line, `YYYY-MM-DD HH:MM statement`, in the channel's
+  timezone, with the time the message was written. Files are only appended to, so nothing is
+  rewritten and nothing can drift. Planned layout: `notes/<channel>/viewers/<name>.md` and
+  `notes/<channel>/topics/<topic>.md`.
+- The model returns subject, time and statement, and code does the filing. A line is appended
+  only when its subject name matches a strict pattern, because it becomes a file name and comes
+  from chat, and when its time falls inside the segment. The model is shown the existing
+  subjects, and the notes of the people who spoke in the segment, so that it files under
+  existing subjects and does not repeat what is already there.
+- Notes take durable facts only, and only what people say about themselves. A false claim about
+  oneself harms nobody; a claim about someone else is the kind that could, and it stays out.
+  Some wrong lines are acceptable: viewers troll with falsehoods now and then.
+- A later statement outweighs an earlier one only where the two contradict. Age says nothing
+  about importance, so notes are never trimmed automatically: a birthday told once must outlive
+  a hundred newer lines.
+- In the answer prompt the notes are material, like chat and digests, not instructions, and
+  their links may not be posted. While all notes fit a budget the prompt carries all of them;
+  beyond it whole subjects are chosen, never lines: the asker, anyone named in the question,
+  people active in live chat, then the most recently updated.
+- Privacy rule for every prompt: birthdays, countries or regions of residence and minor ailments
+  may be kept; precise addresses, phone and ID numbers, passwords and payment details, and
+  serious medical details never are. The answer instructions need it too, since live chat is in
+  the prompt word for word. A prompt rule is best effort, so a filter also removes what has a
+  recognisable shape (phone numbers, email addresses, long numbers) from digest entries,
+  statements and answers.
+- Retention. Digest entries older than 30 days leave `digest.md`. Digested segments and removed
+  digest entries go to an archive the bot never reads, kept 30 days for redoing a step after a
+  prompt fix and then deleted, on disk and in the bucket. A deletion is always an explicit act
+  of the code that owns the file. The backup never infers one from a missing file, so a folder
+  removed by accident cannot empty the bucket.
+- Forgetting a viewer is a command that removes their notes file on disk and in the bucket.
+  Their raw chat ages out with the archive.
+- Review is optional. `mise` tasks on the operator's machine fetch the notes and the digest into
+  a local folder that is a git repository and is never pushed anywhere, so each fetch shows what
+  changed. A push uploads one file under a hidden temporary name and renames it on the machine,
+  and refuses when that file changed there since the fetch. The tasks need the deployed app.
+- Not yet confirmed by the user, and so the assistant's defaults: both 30-day figures, and that
+  the bot may use what it knows about a viewer to be friendly and relevant but does not recite
+  it when another viewer asks.
+- Considered and dropped: rewriting the notes on a timer, because a rewritten base drifts and
+  lets planted claims settle; trimming notes by age; keeping notes in git, where personal
+  details would stay in history and nobody could be forgotten; and consolidating on the
+  operator's machine as the normal path, which would make review mandatory.
 
 ### Archive answers (proposed)
 

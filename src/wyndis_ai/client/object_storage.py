@@ -16,12 +16,6 @@ class ObjectStorageError(Exception):
     pass
 
 
-@dataclass(frozen=True)
-class StoredObject:
-    key: str
-    etag: str | None
-
-
 def _environment_variables(*names: str) -> list[str]:
     missing = [name for name in names if not os.environ.get(name)]
     if missing:
@@ -56,19 +50,17 @@ class ObjectStorage:
             )
         return cls(store)
 
-    async def list_objects(self) -> list[StoredObject]:
+    async def list_keys(self) -> list[str]:
         with _obstore_errors_as_object_storage_errors():
             listed = await obstore.list(self.store).collect_async()  # pyright: ignore[reportUnknownMemberType]
-        return [StoredObject(meta["path"], meta["e_tag"]) for meta in listed]
+        return [meta["path"] for meta in listed]
 
-    async def upload_file(self, file: Path, key: str) -> StoredObject:
+    async def upload_file(self, file: Path, key: str) -> None:
         with file.open("rb") as content, _obstore_errors_as_object_storage_errors():
-            result = await obstore.put_async(self.store, key, content)
-        return StoredObject(key, result["e_tag"])
+            await obstore.put_async(self.store, key, content)
 
-    async def download_file(self, key: str, file: Path) -> StoredObject:
+    async def download_file(self, key: str, file: Path) -> None:
         with file.open("wb") as output, _obstore_errors_as_object_storage_errors():
             result = await obstore.get_async(self.store, key)
             async for chunk in result.stream():
                 output.write(chunk)
-        return StoredObject(key, result.meta["e_tag"])

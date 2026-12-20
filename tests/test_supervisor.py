@@ -74,7 +74,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         file.write_bytes(b"one\n")
 
     async def stored_keys(self) -> list[str]:
-        return sorted(stored.key for stored in await self.storage.list_objects())
+        return sorted(await self.storage.list_keys())
 
     async def start(self) -> asyncio.Task[None]:
         service = asyncio.create_task(run_service(self.config))

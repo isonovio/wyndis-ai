@@ -4,7 +4,7 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Backup
 
-- [ ] Hand edits: list the bucket on a timer and take its copy of a file when that changed since the last upload and the local file did not; the same listing retries a restore that failed at start
+- [ ] Retry a restore that failed at start, on the upload timer, until one succeeds
 - [ ] Run against a real Tigris bucket and add `[backup]` to `config.toml`
 
 ## Archive answers
@@ -24,6 +24,7 @@ Steps in order; each is one reviewable change with its own check.
 ## Release
 
 - [ ] Deploy: Dockerfile, `fly.toml` with a `kill_timeout` that leaves time for the upload at shutdown, CI that tests then deploys; remove `capture-test/`
+- [ ] `mise` task that fetches one data file from the machine, opens it in `$EDITOR` and puts it back
 - [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards to `POST /ask` and returns a single space; end-to-end test on the test channel
 
 ## Backlog

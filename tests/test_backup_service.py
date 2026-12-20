@@ -4,11 +4,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import obstore
 from obstore.store import MemoryStore, S3Store
 
 from wyndis_ai.backup.manifest import Manifest
 from wyndis_ai.backup.service import BackupService
-from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError, StoredObject
+from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
 from wyndis_ai.partial_files import partial_file_for
 
 _LOGGER = "wyndis_ai.backup.service"
@@ -36,7 +37,22 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.data = self.root / "data"
-        self.storage = ObjectStorage(MemoryStore())
+        self.bucket = MemoryStore()
+        self.storage = ObjectStorage(self.bucket)
+        self.uploaded = self.keys_uploaded_from_now_on()
+
+    def keys_uploaded_from_now_on(self) -> list[str]:
+        uploaded: list[str] = []
+        upload = ObjectStorage.upload_file
+
+        async def record_and_upload(storage: ObjectStorage, file: Path, key: str) -> None:
+            uploaded.append(key)
+            await upload(storage, file, key)
+
+        patcher = patch.object(ObjectStorage, "upload_file", record_and_upload)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return uploaded
 
     def service(self, storage: ObjectStorage | None = None, seconds_between_uploads: float = 60) -> BackupService:
         manifest = Manifest.load(self.data / ".backup-manifest.json")
@@ -49,12 +65,7 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
         return file
 
     async def store(self, key: str, content: bytes) -> None:
-        source = self.root / "source"
-        source.write_bytes(content)
-        await self.storage.upload_file(source, key)
-
-    async def stored(self) -> dict[str, str | None]:
-        return {stored.key: stored.etag for stored in await self.storage.list_objects()}
+        await obstore.put_async(self.bucket, key, content)
 
     async def stored_content(self, key: str) -> bytes:
         target = self.root / "downloaded"
@@ -70,7 +81,7 @@ class UploadTests(BackupServiceTests):
         self.write(_SEGMENT, b"one\n")
         self.write(_ANSWERS, b"answer\n")
         await self.service().upload_changed_files()
-        self.assertEqual(sorted(await self.stored()), [_ANSWERS, _SEGMENT])
+        self.assertEqual(sorted(await self.storage.list_keys()), [_ANSWERS, _SEGMENT])
         self.assertEqual(await self.stored_content(_SEGMENT), b"one\n")
 
     async def test_uploads_only_the_files_that_changed_since_the_last_upload(self) -> None:
@@ -78,29 +89,25 @@ class UploadTests(BackupServiceTests):
         self.write(_DIGEST, b"digest")
         service = self.service()
         await service.upload_changed_files()
-        first = await self.stored()
         await service.upload_changed_files()
-        self.assertEqual(await self.stored(), first)
+        self.assertEqual(sorted(self.uploaded), [_SEGMENT, _DIGEST])
         with segment.open("ab") as appended:
             appended.write(b"two\n")
         await service.upload_changed_files()
-        second = await self.stored()
+        self.assertEqual(self.uploaded[2:], [_SEGMENT])
         self.assertEqual(await self.stored_content(_SEGMENT), b"one\ntwo\n")
-        self.assertNotEqual(second[_SEGMENT], first[_SEGMENT])
-        self.assertEqual(second[_DIGEST], first[_DIGEST])
 
     async def test_remembers_what_it_uploaded_when_started_again(self) -> None:
         self.write(_SEGMENT, b"one\n")
         await self.service().upload_changed_files()
-        first = await self.stored()
         await self.service().upload_changed_files()
-        self.assertEqual(await self.stored(), first)
+        self.assertEqual(self.uploaded, [_SEGMENT])
 
     async def test_dot_files_are_not_uploaded(self) -> None:
         digest = self.write(_DIGEST, b"digest")
         partial_file_for(digest).write_bytes(b"half a digest")
         await self.service().upload_changed_files()
-        self.assertEqual(list(await self.stored()), [_DIGEST])
+        self.assertEqual(await self.storage.list_keys(), [_DIGEST])
         self.assertEqual(self.files(), [".backup-manifest.json", "chat/alice/.20261219T190000Z.md.partial", _DIGEST])
 
     async def test_a_failed_upload_is_logged_and_retried_while_the_others_go_through(self) -> None:
@@ -108,24 +115,24 @@ class UploadTests(BackupServiceTests):
         self.write(_DIGEST, b"digest")
         upload = ObjectStorage.upload_file
 
-        async def refuse_the_segment(storage: ObjectStorage, file: Path, key: str) -> StoredObject:
+        async def refuse_the_segment(storage: ObjectStorage, file: Path, key: str) -> None:
             if key == _SEGMENT:
                 raise ObjectStorageError("refused")
-            return await upload(storage, file, key)
+            await upload(storage, file, key)
 
         service = self.service()
         with patch.object(ObjectStorage, "upload_file", refuse_the_segment), self.assertLogs(_LOGGER) as logs:
             await service.upload_changed_files()
         self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{_SEGMENT}: upload failed and will be retried: refused"])
-        self.assertEqual(list(await self.stored()), [_DIGEST])
+        self.assertEqual(await self.storage.list_keys(), [_DIGEST])
         await service.upload_changed_files()
-        self.assertEqual(sorted(await self.stored()), [_SEGMENT, _DIGEST])
+        self.assertEqual(sorted(await self.storage.list_keys()), [_SEGMENT, _DIGEST])
 
     async def test_keeps_uploading_on_its_timer(self) -> None:
         task = asyncio.create_task(self.service(seconds_between_uploads=0.01).keep_uploading())
         self.write(_SEGMENT, b"one\n")
         async with asyncio.timeout(10):
-            while _SEGMENT not in await self.stored():
+            while _SEGMENT not in await self.storage.list_keys():
                 await asyncio.sleep(0.01)
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -145,17 +152,16 @@ class RestoreTests(BackupServiceTests):
 
     async def test_a_restored_file_is_not_uploaded_again(self) -> None:
         await self.store(_SEGMENT, b"one\n")
-        stored = await self.stored()
         service = self.service()
         await service.restore_missing_files()
         await service.upload_changed_files()
-        self.assertEqual(await self.stored(), stored)
+        self.assertEqual(self.uploaded, [])
 
     async def test_keys_that_do_not_belong_in_the_data_folder_are_not_restored(self) -> None:
-        listed = [StoredObject("../outside.jsonl", None), StoredObject("chat/.hidden/a.jsonl", None)]
+        listed = ["../outside.jsonl", "chat/.hidden/a.jsonl"]
         download = AsyncMock()
         with (
-            patch.object(ObjectStorage, "list_objects", AsyncMock(return_value=listed)),
+            patch.object(ObjectStorage, "list_keys", AsyncMock(return_value=listed)),
             patch.object(ObjectStorage, "download_file", download),
         ):
             await self.service().restore_missing_files()
@@ -166,7 +172,7 @@ class RestoreTests(BackupServiceTests):
     async def test_a_failed_download_is_logged_and_leaves_no_file(self) -> None:
         await self.store(_SEGMENT, b"one\n")
 
-        async def fail_halfway(storage: ObjectStorage, key: str, file: Path) -> StoredObject:
+        async def fail_halfway(storage: ObjectStorage, key: str, file: Path) -> None:
             file.write_bytes(b"on")
             raise ObjectStorageError("connection lost")
 
@@ -188,7 +194,7 @@ class RestoreTests(BackupServiceTests):
         self.storage = ObjectStorage(MemoryStore())
         emptied = self.service()
         await emptied.upload_changed_files()
-        self.assertEqual(await self.stored(), {})
+        self.assertEqual(await self.storage.list_keys(), [])
         await emptied.restore_missing_files()
         await emptied.upload_changed_files()
-        self.assertEqual(list(await self.stored()), [_SEGMENT])
+        self.assertEqual(await self.storage.list_keys(), [_SEGMENT])

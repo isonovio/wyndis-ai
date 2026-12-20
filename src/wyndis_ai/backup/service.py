@@ -21,7 +21,7 @@ class BackupService:
 
     async def restore_missing_files(self) -> None:
         try:
-            stored_keys = {stored.key for stored in await self.storage.list_objects()}
+            stored_keys = set(await self.storage.list_keys())
         except ObjectStorageError as error:
             _LOG.error("nothing restored: %s", error)
             return
@@ -50,19 +50,19 @@ class BackupService:
         partial = partial_file_for(file)
         file.parent.mkdir(parents=True, exist_ok=True)
         try:
-            stored = await self.storage.download_file(key, partial)
+            await self.storage.download_file(key, partial)
         except ObjectStorageError as error:
             partial.unlink(missing_ok=True)
             _LOG.warning("%s: not restored: %s", key, error)
             return
         partial.replace(file)
-        self.manifest.record(key, FileState.of(file), stored.etag)
+        self.manifest.record(key, FileState.of(file))
         _LOG.info("%s: restored", key)
 
     async def _upload(self, key: str, state: FileState) -> None:
         try:
-            stored = await self.storage.upload_file(self.data_folder / key, key)
+            await self.storage.upload_file(self.data_folder / key, key)
         except ObjectStorageError as error:
             _LOG.warning("%s: upload failed and will be retried: %s", key, error)
             return
-        self.manifest.record(key, state, stored.etag)
+        self.manifest.record(key, state)

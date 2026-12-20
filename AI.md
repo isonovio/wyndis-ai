@@ -64,12 +64,12 @@ They know nothing of segments, channels or prompts.
 - `object_storage`: the only module that imports obstore. `ObjectStorage.from_environment()`
   builds an S3 client for Tigris from the four variables that `fly storage create` sets on an
   app (`BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), with
-  region `auto`. `list_objects()` returns a `StoredObject` (key and ETag) for every object in
-  the bucket; `upload_file(file, key)` and `download_file(key, file)` return the object as
-  stored. A download writes straight into the file it is given, so a failed one leaves that
-  file partial: give it a temporary path. Every storage failure, a missing object and missing
-  variables included, is raised as `ObjectStorageError` with a one-line message; a problem
-  with the local file stays an `OSError`.
+  region `auto`. `list_keys()` returns the key of every object in the bucket, and
+  `upload_file(file, key)` and `download_file(key, file)` move one file. A download writes
+  straight into the file it is given, so a failed one leaves that file partial: give it a
+  temporary path. Every storage failure, a missing object and missing variables included, is
+  raised as `ObjectStorageError` with a one-line message; a problem with the local file stays
+  an `OSError`.
 
 ### `channel`
 
@@ -129,10 +129,10 @@ They know nothing of segments, channels or prompts.
   with an empty part or a part that starts with a dot, which covers dot files, `..` and
   absolute paths. Such files are not scanned and such keys are not restored.
 - `manifest`: `Manifest.load(file)` reads what was synced: for each key, the `FileState` the
-  file had and the ETag of its object. A missing manifest is empty, and an unreadable one is
-  empty with a warning, which only costs uploading everything again. `unsynced(states)`
-  returns the states that differ from the recorded ones; `record(key, state, etag)` and
-  `keep_only(keys)` change it and `save()` writes it in one rename.
+  file had when it was last uploaded or restored. A missing manifest is empty, and an
+  unreadable one is empty with a warning, which only costs uploading everything again.
+  `unsynced(states)` returns the states that differ from the recorded ones; `record(key, state)`
+  and `keep_only(keys)` change it and `save()` writes it in one rename.
 - `service`: `BackupService` holds the data folder, the storage, the manifest and
   `seconds_between_uploads`. `upload_changed_files()` uploads every unsynced file and records
   it with the state it had when scanned, so a file that grew during its upload is uploaded
@@ -344,15 +344,20 @@ They know nothing of segments, channels or prompts.
   segment. A restore never overwrites a file that is on disk.
 - The bucket is listed only at start. Uploads are decided from the disk and the manifest alone,
   because a listing costs one request per 1,000 objects.
-- The manifest, `<data_dir>/.backup-manifest.json`, records the ETag of each upload, so nothing
-  depends on an ETag being a content hash. It is local state and is not uploaded.
+- The manifest, `<data_dir>/.backup-manifest.json`, records the state each file had when it was
+  last uploaded or restored. It is local state and is not uploaded.
 - Deletions are not propagated in either direction, with one exception: a file whose object is
   missing from the bucket at start is uploaded again.
 - Channel notes and instructions stay in git; changing them is a commit and a deploy.
-- Not built yet, as agreed: hand edits are made in the bucket. When the bucket's copy differs
-  from what the service last uploaded and the local file has not changed since, the bucket's copy
-  replaces the local one. When both changed the local file wins, which is always the case for the
-  segment being written.
+- The disk is the only source of truth and the bucket is a pure backup: a change made in the
+  bucket never reaches the service. Taking hand edits from the bucket was considered and
+  dropped, since it needed a periodic listing and conflict rules for something done a few
+  times a year.
+- A hand edit is made on the disk, through `fly ssh console` or `fly ssh sftp`. The next upload
+  carries it to the bucket, and because digests and segments are read at question time it takes
+  effect on the next question. The open segment should not be edited: chat-downloader holds it
+  open. Fly has no web UI for a volume's files, and the Tigris console uploads and manages
+  objects without editing them.
 - Known limits: a restore that fails at start is not tried again until the next start; files are
   uploaded and restored one at a time; the manifest is rewritten whole after every pass that
   uploaded something; Fly stops a machine 5 seconds after SIGTERM unless `kill_timeout` says
@@ -463,10 +468,9 @@ They know nothing of segments, channels or prompts.
   `config` property shows only what was passed to it. Pyright cannot fully type `obstore.list`,
   whose Arrow overloads need a package that is not installed, hence the ignore.
 - `ObjectStorage.from_environment()` against a local S3 server (moto): requests are path-style
-  (`/<bucket>/<key>`). The ETag an upload returns equals the listed one, both for a single PUT
-  and for a 12 MB upload in three parts (an ETag ending `-3`); the same content uploaded again
-  keeps its ETag and changed content changes it. Downloads were byte-identical. A missing
-  object and a missing bucket were raised as `ObjectStorageError`. Not yet run against Tigris.
+  (`/<bucket>/<key>`), a 12 MB file went up in three parts, and downloads were byte-identical.
+  A missing object and a missing bucket were raised as `ObjectStorageError`. Not yet run
+  against Tigris.
 - Run of the whole service with `[backup]` against a local S3 server (moto). With a
   three-second interval the open segment was in the bucket within seconds and the manifest was
   not, and a line appended to the segment was uploaded on the next pass. Started again on an

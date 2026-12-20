@@ -41,31 +41,32 @@ class ObjectStorageTests(unittest.IsolatedAsyncioTestCase):
         file.write_bytes(content)
         return file
 
-    async def test_an_uploaded_file_is_listed_with_the_etag_the_upload_returned(self) -> None:
-        uploaded = await self.storage.upload_file(self.file_with(b"one\n"), "chat/alice/a.jsonl")
-        self.assertEqual(uploaded.key, "chat/alice/a.jsonl")
-        self.assertIsNotNone(uploaded.etag)
-        self.assertEqual(await self.storage.list_objects(), [uploaded])
+    async def downloaded(self, key: str) -> bytes:
+        target = self.folder / "downloaded.jsonl"
+        await self.storage.download_file(key, target)
+        return target.read_bytes()
 
-    async def test_lists_every_object_in_every_folder(self) -> None:
+    async def test_an_uploaded_file_is_listed_under_its_key_and_downloads_with_the_same_content(self) -> None:
+        await self.storage.upload_file(self.file_with(b"one\ntwo\n"), "chat/alice/a.jsonl")
+        self.assertEqual(await self.storage.list_keys(), ["chat/alice/a.jsonl"])
+        self.assertEqual(await self.downloaded("chat/alice/a.jsonl"), b"one\ntwo\n")
+
+    async def test_lists_every_key_in_every_folder(self) -> None:
         keys = [f"chat/alice/{number:03}.jsonl" for number in range(120)] + ["answers/2026-12-19.jsonl"]
         for key in keys:
             await self.storage.upload_file(self.file_with(b"one\n"), key)
-        self.assertEqual(sorted(listed.key for listed in await self.storage.list_objects()), sorted(keys))
+        self.assertEqual(sorted(await self.storage.list_keys()), sorted(keys))
 
-    async def test_uploading_to_the_same_key_again_changes_the_etag(self) -> None:
-        first = await self.storage.upload_file(self.file_with(b"one\n"), "a.jsonl")
-        second = await self.storage.upload_file(self.file_with(b"one\ntwo\n"), "a.jsonl")
-        self.assertNotEqual(first.etag, second.etag)
-        self.assertEqual(await self.storage.list_objects(), [second])
+    async def test_uploading_to_the_same_key_again_replaces_the_object(self) -> None:
+        await self.storage.upload_file(self.file_with(b"one\n"), "a.jsonl")
+        await self.storage.upload_file(self.file_with(b"one\ntwo\n"), "a.jsonl")
+        self.assertEqual(await self.storage.list_keys(), ["a.jsonl"])
+        self.assertEqual(await self.downloaded("a.jsonl"), b"one\ntwo\n")
 
-    async def test_a_downloaded_file_has_the_uploaded_content_and_etag(self) -> None:
-        uploaded = await self.storage.upload_file(self.file_with(b"one\ntwo\n"), "chat/alice/a.jsonl")
-        target = self.folder / "downloaded.jsonl"
-        target.write_bytes(b"something older and longer than the object\n")
-        downloaded = await self.storage.download_file("chat/alice/a.jsonl", target)
-        self.assertEqual(target.read_bytes(), b"one\ntwo\n")
-        self.assertEqual(downloaded, uploaded)
+    async def test_downloading_replaces_what_the_file_held(self) -> None:
+        await self.storage.upload_file(self.file_with(b"one\n"), "a.jsonl")
+        (self.folder / "downloaded.jsonl").write_bytes(b"something older and longer than the object\n")
+        self.assertEqual(await self.downloaded("a.jsonl"), b"one\n")
 
     async def test_downloading_a_missing_object_is_raised(self) -> None:
         with self.assertRaisesRegex(ObjectStorageError, "chat/missing.jsonl"):
@@ -80,7 +81,7 @@ class ObjectStorageTests(unittest.IsolatedAsyncioTestCase):
     async def test_every_failed_request_is_raised_with_a_one_line_message(self) -> None:
         storage = _storage_nothing_listens_to()
         requests = {
-            "list": storage.list_objects(),
+            "list": storage.list_keys(),
             "upload": storage.upload_file(self.file_with(b"one\n"), "a.jsonl"),
             "download": storage.download_file("a.jsonl", self.folder / "downloaded.jsonl"),
         }

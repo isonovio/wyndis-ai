@@ -1,4 +1,3 @@
-import os
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -10,18 +9,13 @@ import obstore
 from obstore.exceptions import BaseError
 from obstore.store import ObjectStore, S3Store
 
+from wyndis_ai.client.environment import read_environment_variables
+
 _REGION = "auto"
 
 
 class ObjectStorageError(Exception):
     pass
-
-
-def _environment_variables(*names: str) -> list[str]:
-    missing = [name for name in names if not os.environ.get(name)]
-    if missing:
-        raise ObjectStorageError(f"missing environment variables: {', '.join(missing)}")
-    return [os.environ[name] for name in names]
 
 
 def _endpoint_of_the_bucket(endpoint: str, bucket: str) -> str:
@@ -44,7 +38,7 @@ class ObjectStorage:
 
     @classmethod
     def from_environment(cls) -> Self:
-        bucket, endpoint, access_key_id, secret_access_key = _environment_variables(
+        bucket, endpoint, access_key_id, secret_access_key = read_environment_variables(
             "BUCKET_NAME", "AWS_ENDPOINT_URL_S3", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"
         )
         with _obstore_errors_as_object_storage_errors():

@@ -117,5 +117,5 @@ class FromEnvironmentTests(unittest.TestCase):
     def test_names_the_variables_that_are_missing_or_empty(self) -> None:
         environment = {"BUCKET_NAME": "test-bucket", "AWS_ACCESS_KEY_ID": ""}
         message = "missing environment variables: AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY"
-        with patch.dict(os.environ, environment, clear=True), self.assertRaisesRegex(ObjectStorageError, message):
+        with patch.dict(os.environ, environment, clear=True), self.assertRaisesRegex(ValueError, message):
             ObjectStorage.from_environment()

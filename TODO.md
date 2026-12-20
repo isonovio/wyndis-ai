@@ -4,12 +4,12 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Memory
 
-- [ ] `forget` command: remove a viewer's notes on disk and in the bucket
+- [ ] `wyndis-ai memory import`: under a lock that filing and uploads also take, refuse the whole push when any file changed since its pulled fingerprint; otherwise replace each file in one rename and delete removed files on disk and in the bucket
 
 ## Release
 
 - [ ] Deploy: the app's bucket and its four secrets from `fly storage create -a <app>`, the Cloudflare account ID and token as secrets, Dockerfile, `fly.toml` with a `kill_timeout` that leaves time for the upload at shutdown and a restart policy that keeps restarting a start the backup refused, CI that tests then deploys; remove `capture-test/`
-- [ ] `mise` tasks to review memory: fetch the notes and the digest into a local git folder; push one file back under a hidden temporary name, refusing when it changed on the machine since the fetch
+- [ ] `mise` tasks `memory:pull` and `memory:push` over `fly ssh`: pull `notes/` and the digests into a local git folder; push the changed and deleted files with their pulled fingerprints into a holding folder and run the import
 - [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards to `POST /ask` and returns a single space; end-to-end test on the test channel; forward the asker's Twitch ID so their notes are found by account
 
 ## Backlog

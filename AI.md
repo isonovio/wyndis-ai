@@ -683,8 +683,9 @@ every question.
 - A hand edit is made on the disk, through `fly ssh console` or `fly ssh sftp`. The next upload
   carries it to the bucket, and because digests and segments are read at question time it takes
   effect on the next question. The open segment should not be edited: chat-downloader holds it
-  open. Fly has no web UI for a volume's files, and the Tigris console uploads and manages
-  objects without editing them.
+  open. For the notes and digests, the review in the Memory section makes the edit safely. Fly
+  has no web UI for a volume's files, and the Tigris console uploads and manages objects without
+  editing them.
 - The restore runs once, at start; only uploads run on the timer. No retry loop is planned:
   the next start is the retry.
 - The service does not start on a disk that may lack what the bucket has. It would carry on
@@ -710,8 +711,7 @@ every question.
 
 Built so far: the one digest file per channel, the privacy rule in the answer and digest
 instructions, the filter on answers, digest entries and statements, notes written when a
-segment closes, and notes in the answer prompt. Not built: retention, forgetting and the
-review tasks.
+segment closes, and notes in the answer prompt. Not built: retention and the review tasks.
 
 - Three layers per channel. Live chat is the open segment, read word for word. The digest is one
   file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
@@ -775,12 +775,27 @@ review tasks.
   deletion happens on disk and in the bucket, and is always an explicit act of the code that
   owns the file. The backup never infers one from a missing file, so a folder removed by
   accident cannot empty the bucket.
-- Forgetting a viewer is a command that removes their notes file on disk and in the bucket.
-  Their raw chat ages out with the segments.
-- Review is optional. `mise` tasks on the operator's machine fetch the notes and the digest into
-  a local folder that is a git repository and is never pushed anywhere, so each fetch shows what
-  changed. A push uploads one file under a hidden temporary name and renames it on the machine,
-  and refuses when that file changed there since the fetch. The tasks need the deployed app.
+- There is no command to forget a viewer: their notes file is removed by hand, in a review. Their
+  raw chat ages out with the segments.
+- Review is optional and goes over `fly ssh`, so the disk stays the one source of truth. A pull
+  copies `notes/` and every channel's two digests off the machine into a local folder that is a git
+  repository and is never pushed anywhere, so each pull shows what changed. Lines can then be edited
+  and a viewer's whole file deleted.
+- A push copies the changed and deleted paths, with a fingerprint of each as it was pulled, into a
+  holding folder on the machine, and runs an import from the service's own image. The import takes
+  the lock that the service holds while it files digests and notes and while it uploads. It refuses
+  the whole push if any of those files changed since the pull; otherwise it replaces each file in
+  one rename and deletes removed files on disk and in the bucket. The next upload carries the edited
+  files to the bucket. After a refusal a new pull brings the service's new lines, which git merges
+  with the local edits, since the service only appends.
+- The lock covers uploads because an upload in flight could recreate an object the import has just
+  deleted, and the next start would restore it. It covers filing because the service rewrites a
+  notes file whole to append to it, which would undo an edit made between its read and its rename.
+- Carrying edits through the bucket was considered and dropped: each push would restart the service,
+  the restore would need a rule for when the bucket's copy wins, and the backup has no way to say
+  that a file was removed. Dropping the volume, so that every start restores from the bucket, was
+  dropped too: a hard crash would lose up to an upload interval, and Fly does not document whether
+  files outside a volume survive a stop and start.
 - Not yet confirmed by the user, and so the assistant's defaults: both 30-day figures, and that
   the bot may use what it knows about a viewer to be friendly and relevant but does not recite
   it when another viewer asks. The second is in the answer instructions, under Private

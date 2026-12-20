@@ -7,11 +7,15 @@ from wyndis_ai.backup.config import BackupConfig
 from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.config import Config, load_config
+from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
 
 _LAYERS = """
 [chat]
 digest_instructions_file = "prompts/digest.md"
+
+[notes]
+instructions_file = "prompts/notes.md"
 
 [answer]
 instructions_file = "prompts/instructions.md"
@@ -46,6 +50,7 @@ class LoadConfigTests(unittest.TestCase):
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
         self.assertEqual(config.data_dir, str(self.folder / "data"))
         self.assertEqual(config.chat.digest_instructions_file, str(self.folder / "prompts/digest.md"))
+        self.assertEqual(config.notes.instructions_file, str(self.folder / "prompts/notes.md"))
         self.assertEqual(config.answer.instructions_file, str(self.folder / "prompts/instructions.md"))
         expected = [str(self.folder / "prompts/shared.md"), str(self.folder / "prompts/alice.md")]
         self.assertEqual(config.channels[0].knowledge_files, expected)
@@ -67,6 +72,9 @@ digest_instructions_file = "digest.md"
 minutes_between_checks = 30
 quiet_minutes = 2.5
 
+[notes]
+instructions_file = "notes.md"
+
 [answer]
 instructions_file = "instructions.md"
 max_digest_characters = 5000
@@ -81,6 +89,7 @@ effort = "medium"
 """
         config = self.load(tables + _ALICE)
         self.assertEqual(config.chat, ChatConfig(str(self.folder / "digest.md"), 30, 2.5))
+        self.assertEqual(config.notes, NotesConfig(str(self.folder / "notes.md")))
         self.assertEqual(config.answer, AnswerConfig(str(self.folder / "instructions.md"), 5000, 20))
         self.assertEqual(config.server, ServerConfig(9000))
         self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
@@ -93,6 +102,7 @@ effort = "medium"
     def test_data_folders_are_under_the_data_dir(self) -> None:
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
         self.assertEqual(config.chat_folder(config.channels[0]), self.folder / "data/chat/alice")
+        self.assertEqual(config.notes_folder(config.channels[0]), self.folder / "data/notes/alice")
         self.assertEqual(config.answers_folder, self.folder / "data/answers")
         self.assertEqual(config.backup_manifest_file, self.folder / "data/.backup-manifest.json")
 
@@ -106,7 +116,11 @@ effort = "medium"
         self.assertEqual(self.load(_ONE_CHANNEL).channels[0].twitch_login, "alice_tv")
 
     def test_rejects_a_configuration_without_a_required_table(self) -> None:
-        for table in ('[chat]\ndigest_instructions_file = "prompts/digest.md"\n', "[answer]\n", _ALICE):
+        chat, notes = (
+            '[chat]\ndigest_instructions_file = "prompts/digest.md"\n',
+            '[notes]\ninstructions_file = "prompts/notes.md"\n',
+        )
+        for table in (chat, notes, "[answer]\n", _ALICE):
             with self.subTest(table=table), self.assertRaises(ValueError):
                 self.load(_ONE_CHANNEL.replace(table, ""))
 
@@ -156,5 +170,10 @@ effort = "medium"
     def test_the_files_named_by_the_repository_config_exist(self) -> None:
         config = load_config(Path(__file__).parent.parent / "config.toml")
         knowledge_files = [file for channel in config.channels for file in channel.knowledge_files]
-        files = [config.chat.digest_instructions_file, config.answer.instructions_file, *knowledge_files]
+        instructions = [
+            config.chat.digest_instructions_file,
+            config.notes.instructions_file,
+            config.answer.instructions_file,
+        ]
+        files = [*instructions, *knowledge_files]
         self.assertEqual([file for file in files if not Path(file).is_file()], [])

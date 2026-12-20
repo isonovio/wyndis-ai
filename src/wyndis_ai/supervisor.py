@@ -16,11 +16,14 @@ from wyndis_ai.channel import Channel
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.consolidation import ChatConsolidator
 from wyndis_ai.chat.digest import DigestComposer
+from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.chat.segments import Segments
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.nightbot import Nightbot
 from wyndis_ai.client.object_storage import ObjectStorage
 from wyndis_ai.config import Config
+from wyndis_ai.notes.extraction import StatementExtractor
+from wyndis_ai.notes.store import Notes
 from wyndis_ai.server import create_app, keep_serving
 
 _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD = 15
@@ -84,19 +87,26 @@ def _chat_capture(config: Config, channel: Channel) -> ChatCapture:
 
 
 def _chat_consolidator(config: Config, channel: Channel, capture: ChatCapture, claude: Claude) -> ChatConsolidator:
-    digest_composer = DigestComposer(
-        instructions=Path(config.chat.digest_instructions_file).read_text("utf-8").strip(),
-        knowledge=channel.read_knowledge(),
-        timezone=channel.zone_info,
-    )
     return ChatConsolidator(
         channel_url=channel.url,
         segments=capture.segments,
         capture=capture,
-        claude=claude,
-        digest_composer=digest_composer,
+        memory=_chat_memory(config, channel, capture.segments, claude),
         seconds_between_checks=config.chat.minutes_between_checks * 60,
         quiet_period=timedelta(minutes=config.chat.quiet_minutes),
+    )
+
+
+def _chat_memory(config: Config, channel: Channel, segments: Segments, claude: Claude) -> ChatMemory:
+    digest_instructions = Path(config.chat.digest_instructions_file).read_text("utf-8").strip()
+    notes_instructions = Path(config.notes.instructions_file).read_text("utf-8").strip()
+    knowledge = channel.read_knowledge()
+    return ChatMemory(
+        segments=segments,
+        notes=Notes(config.notes_folder(channel), channel.zone_info),
+        claude=claude,
+        digest_composer=DigestComposer(digest_instructions, knowledge, channel.zone_info),
+        statement_extractor=StatementExtractor(notes_instructions, knowledge, channel.zone_info),
     )
 
 

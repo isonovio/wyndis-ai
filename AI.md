@@ -103,7 +103,7 @@ They know nothing of segments, channels or prompts.
 
 ### `notes`: dated statements per subject
 
-Nothing uses this layer yet; `chat` will call it when a segment closes.
+`chat.memory` writes to it when a segment closes. Nothing reads it for answers yet.
 
 - `statements`: a subject is a `Topic(name)` or a `Viewer(id, name)`, where `id` is the Twitch
   account ID and `name` the login. Each raises `ValueError` unless it could be part of a plain
@@ -127,6 +127,7 @@ Nothing uses this layer yet; `chat` will call it when a segment closes.
   warning that never quotes what the model wrote, when the line has another shape, the topic
   name is not valid, the viewer is not among the speakers, the time is outside the stretch or
   the text is over 300 characters. Email addresses and long numbers are removed from the text.
+- `config`: `NotesConfig` is the `[notes]` table: `instructions_file` (required).
 
 ### `chat`: what was said, stored and digested
 
@@ -136,7 +137,8 @@ Nothing uses this layer yet; `chat` will call it when a segment closes.
   `ChatMessage.parse(line)` returns `None` when `message_type` is not `text_message` and raises
   `msgspec.DecodeError` for every line it cannot read, malformed text messages included. `at` is
   the aware UTC time; `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
-  `render_chat_block(chat_messages, timezone)` is the one rendering of chat for a model.
+  `render_chat_block(chat_messages, timezone)` is the one rendering of chat for a model: a
+  `<chat_messages date="...">` tag per local date, so chat that runs past midnight gets two.
 - `segments`: `Segments(root)` is one channel's chat folder: the chat files in `segments/`, the
   one `digest_file` (`digest.md`) and `digested-until.txt`, which names the last digested
   segment. `Segment(chat)` is one chat file. `Segments.before(moment)` lists the segments
@@ -162,12 +164,18 @@ Nothing uses this layer yet; `chat` will call it when a segment closes.
   reply is empty or `NOTHING`. That text is one digest entry. Email addresses and long numbers
   are removed from the reply unless the instructions or notes contain them, and so are blank
   lines, which would split the entry in two.
-- `consolidation`: `ChatConsolidator` holds one channel's URL, segments, capture, Claude client,
-  digest composer, `seconds_between_checks` and `quiet_period`. `keep_consolidating()` sleeps and
-  calls `consolidate_once()`, which switches to a new segment when the newest one can be closed
-  and then digests the closed segments awaiting one, oldest first. It logs and carries on when
-  Streamlink fails. When Claude fails it logs and ends the pass, so a later segment is never
-  digested before an earlier one.
+- `memory`: `ChatMemory` holds one channel's segments, notes, Claude client, digest composer and
+  statement extractor. `remember(segment)` records new names of the viewers who wrote, asks
+  the model for the digest entry and then for the statements, and only when both replies are
+  in files the statements, adds the entry and marks the segment as digested. A segment
+  without chat is marked without asking the model. A Claude failure is raised, with nothing
+  filed.
+- `consolidation`: `ChatConsolidator` holds one channel's URL, segments, capture, memory,
+  `seconds_between_checks` and `quiet_period`. `keep_consolidating()` sleeps and calls
+  `consolidate_once()`, which switches to a new segment when the newest one can be closed and
+  then has the memory remember the closed segments awaiting a digest, oldest first. It logs
+  and carries on when Streamlink fails. When Claude fails it logs and ends the pass, so a
+  later segment is never digested before an earlier one.
 - `config`: `ChatConfig` is the `[chat]` table: `digest_instructions_file` (required),
   `minutes_between_checks` (default 60) and `quiet_minutes` (default 5).
 
@@ -228,12 +236,13 @@ Nothing uses this layer yet; `chat` will call it when a segment closes.
   cancelled, and then lets requests and answers in progress finish, for up to Hypercorn's
   3 seconds. `ServerConfig` is the `[server]` table: `port` (default 8080).
 - `config`: `Config` is the whole file, decoded by `msgspec.toml.decode(..., type=Config)`:
-  `data_dir` (default `.`), the required `[chat]` and `[answer]` tables, the optional `[server]`,
-  `[claude]` and `[backup]` tables, and `[[channels]]`, whose names and URLs must be unique
-  ignoring case.
+  `data_dir` (default `.`), the required `[chat]`, `[notes]` and `[answer]` tables, the optional
+  `[server]`, `[claude]` and `[backup]` tables, and `[[channels]]`, whose names and URLs must be
+  unique ignoring case.
   `load_config(path)` resolves every path against the folder of the config file.
   `Config.channel(name)` finds a channel or raises `ValueError`; `Config.chat_folder(channel)` is
-  `<data_dir>/chat/<name>`, `Config.answers_folder` is `<data_dir>/answers` and
+  `<data_dir>/chat/<name>`, `Config.notes_folder(channel)` is `<data_dir>/notes/<name>`,
+  `Config.answers_folder` is `<data_dir>/answers` and
   `Config.backup_manifest_file` is `<data_dir>/.backup-manifest.json`.
 - `supervisor`: `run_service(config)` gathers the service's jobs in one list and runs them until
   a stop signal. A job is a function that returns a coroutine which runs until cancelled: each
@@ -289,7 +298,8 @@ Nothing uses this layer yet; `chat` will call it when a segment closes.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
 - Files on the volume are the only state kept across restarts: chat segments and the digest under
-  `<data_dir>/chat/<channel>`, and the answer log under `<data_dir>/answers`. No database. With
+  `<data_dir>/chat/<channel>`, the notes under `<data_dir>/notes/<channel>`, and the answer
+  log under `<data_dir>/answers`. No database. With
   `[backup]` they are mirrored to a bucket. Chat block ends live in memory, so a restart costs
   one cache miss.
 
@@ -331,12 +341,15 @@ Nothing uses this layer yet; `chat` will call it when a segment closes.
 - chat-downloader holds its output file open, so closing means restarting it; the second or two
   of chat lost falls only in quiet, offline time.
 - Every closed segment gets digested once, from that segment's chat only, and its entry is never
-  rewritten by the model. A failed model call ends the pass, and the segment and those after it
-  wait for the next check. A closed segment without chat, or a reply of `NOTHING`, adds no
-  entry and is marked as digested all the same. A reply that did not end normally is saved as
-  it is, with a warning.
-- The digest request is a one-off, so its chat is sent uncached; only the digest instructions and
-  notes sit behind a cache breakpoint.
+  rewritten by the model. The same step asks for the statements that go into the notes. A
+  failed model call, for either, ends the pass with nothing filed, and the segment and those
+  after it wait for the next check. A closed segment without chat, or a reply of `NOTHING`,
+  adds nothing and is marked as digested all the same. A reply that did not end normally is
+  used as it is, with a warning.
+- The statements are filed first and the segment is marked last. A crash in between repeats
+  the step, and the model is then shown the statements already filed.
+- Both requests are one-offs, so their chat is sent uncached; only the instructions and the
+  channel notes sit behind a cache breakpoint.
 - The Memory section below holds the rest of the agreed design: notes, retention and review.
 
 ### Prompt
@@ -349,7 +362,7 @@ Nothing uses this layer yet; `chat` will call it when a segment closes.
   first, inside `<chat_digests>`. A character budget stands in for a token budget.
 - Live chat is the closed segments still awaiting a digest plus the open segment, in arrival order.
   Each chat block is `<chat_messages date="...">` around `time name: message` lines, with the date
-  and times in the channel's timezone.
+  and times in the channel's timezone; a block that runs past midnight holds a tag per date.
 - Vendor caching matches at content-block boundaries, so chat is split into blocks that are never
   rewritten. `chat_block_ends` are the message counts at which earlier requests ended; each
   interval renders as one block and whatever arrived since forms the newest block. Splitting by
@@ -435,9 +448,9 @@ Nothing uses this layer yet; `chat` will call it when a segment closes.
 ### Memory (agreed, partly built)
 
 Built so far: the one digest file per channel, the privacy rule in the answer and digest
-instructions, the filter on answers and digest entries, and the `notes` layer with its prompt.
-Not built: extracting notes when a segment closes, notes in the answer prompt, retention,
-forgetting and the review tasks.
+instructions, the filter on answers, digest entries and statements, and notes written when a
+segment closes. Not built: notes in the answer prompt, retention, forgetting and the review
+tasks.
 
 - Three layers per channel. Live chat is the open segment, read word for word. The digest is one
   file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
@@ -588,6 +601,12 @@ forgetting and the review tasks.
   with a pyright ignore and passes the app through a cast. Given a `logging.Logger` as
   `errorlog` it logs each line once; with the default it also writes to stderr itself, and with
   `None` it logs nothing.
+- Real run with notes, on a test channel with a 15-second check and made-up chat. The first
+  stretch closed its segment and produced a digest entry, one topic file and one viewer file.
+  The second, in which that account wrote under a new name, added `now goes by` and a new
+  statement to the same viewer file and made a file for a newcomer, while its digest reply
+  was `NOTHING` and added no entry. A claim one viewer made about another was not filed. The
+  service made four model calls, two per segment, and exited with code 0 on SIGTERM.
 - Live check of a rename in the notes. An account wrote under one name, then eighteen days
   later under another. Code added `now goes by` to its file, the model was shown the old notes
   under the new chat name, and its new statement landed in the same file without repeating the

@@ -9,6 +9,7 @@ from wyndis_ai.backup.config import BackupConfig
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
+from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
 
 
@@ -16,6 +17,7 @@ from wyndis_ai.server import ServerConfig
 class Config:
     channels: Annotated[list[Channel], msgspec.Meta(min_length=1)]
     chat: ChatConfig
+    notes: NotesConfig
     answer: AnswerConfig
     data_dir: str = "."
     server: ServerConfig = ServerConfig()
@@ -39,6 +41,9 @@ class Config:
     def chat_folder(self, channel: Channel) -> Path:
         return Path(self.data_dir) / "chat" / channel.name
 
+    def notes_folder(self, channel: Channel) -> Path:
+        return Path(self.data_dir) / "notes" / channel.name
+
     @property
     def answers_folder(self) -> Path:
         return Path(self.data_dir) / "answers"
@@ -59,6 +64,7 @@ def load_config(path: Path) -> Config:
         config,
         data_dir=str(folder / config.data_dir),
         chat=replace(config.chat, digest_instructions_file=str(folder / config.chat.digest_instructions_file)),
+        notes=replace(config.notes, instructions_file=str(folder / config.notes.instructions_file)),
         answer=replace(config.answer, instructions_file=str(folder / config.answer.instructions_file)),
         channels=[_resolve_knowledge_files(channel, folder) for channel in config.channels],
     )

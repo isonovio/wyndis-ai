@@ -20,6 +20,7 @@ from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.client.object_storage import ObjectStorage
 from wyndis_ai.config import Config
+from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
 from wyndis_ai.supervisor import run_service
 
@@ -35,14 +36,15 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         folder = Path(temp.name)
-        for name in ("instructions.md", "digest.md", "alice.md", "bob.md"):
+        for name in ("instructions.md", "digest.md", "notes.md", "alice.md", "bob.md"):
             (folder / name).write_text(name, "utf-8")
         channels = [
             Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")]),
             Channel("bob", "https://www.twitch.tv/bob_tv", [str(folder / "bob.md")]),
         ]
-        chat, answer = ChatConfig(str(folder / "digest.md")), AnswerConfig(str(folder / "instructions.md"))
-        self.config = Config(channels, chat, answer, str(folder / "data"), ServerConfig(unused_port()))
+        chat, notes = ChatConfig(str(folder / "digest.md")), NotesConfig(str(folder / "notes.md"))
+        answer = AnswerConfig(str(folder / "instructions.md"))
+        self.config = Config(channels, chat, notes, answer, str(folder / "data"), ServerConfig(unused_port()))
         self.data = folder / "data"
         self.storage = ObjectStorage(MemoryStore())
         self.started: list[str] = []

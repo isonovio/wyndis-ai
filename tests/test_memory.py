@@ -1,0 +1,153 @@
+import tempfile
+import unittest
+from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
+from unittest.mock import AsyncMock
+
+import msgspec
+
+from chat_samples import START, chat_line, minute_after_start
+from wyndis_ai.chat.digest import DigestComposer
+from wyndis_ai.chat.memory import ChatMemory
+from wyndis_ai.chat.messages import Author, ChatMessage
+from wyndis_ai.chat.segments import Segment, Segments
+from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
+from wyndis_ai.notes.extraction import StatementExtractor
+from wyndis_ai.notes.statements import Topic, Viewer
+from wyndis_ai.notes.store import Notes
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_LOGGER = "wyndis_ai.chat.memory"
+_JOHN = Author("48213377", "john123", "John123")
+_JOHN_RENAMED = Author("48213377", "john246", "John246")
+_ALICE = Author("51000002", "alice", "Alice")
+
+
+def _reply(text: str, stop_reason: str = "end_turn") -> ClaudeResponse:
+    return ClaudeResponse(text, "claude-opus-5-5", stop_reason, 40, 0, 0, 25)
+
+
+def _message(minute: int, author: Author, text: str) -> ChatMessage:
+    return ChatMessage((minute_after_start(minute) - _EPOCH) // timedelta(microseconds=1), author, text)
+
+
+class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.segments = Segments(Path(temp.name) / "chat" / "demo")
+        self.notes = Notes(Path(temp.name) / "notes" / "demo", UTC)
+        self.send_message = AsyncMock(side_effect=[_reply("SUMMARY"), _reply("NOTHING")])
+        self.memory = ChatMemory(
+            segments=self.segments,
+            notes=self.notes,
+            claude=cast(Claude, SimpleNamespace(send_message=self.send_message)),
+            digest_composer=DigestComposer("DIGEST INSTRUCTIONS", ["CHANNEL NOTES"], UTC),
+            statement_extractor=StatementExtractor("NOTES INSTRUCTIONS", ["CHANNEL NOTES"], UTC),
+        )
+
+    def closed_segment(self, minute: int, *chat_messages: ChatMessage) -> Segment:
+        segment = self.segments.start_segment(minute_after_start(minute))
+        segment.chat.write_bytes(b"".join(chat_line(message) for message in chat_messages))
+        return segment
+
+    def sent(self, call: int) -> Mapping[str, object]:
+        return self.send_message.await_args_list[call].kwargs
+
+    def awaiting_digest(self) -> list[Segment]:
+        self.segments.start_segment(START + timedelta(days=1))
+        return self.segments.closed_segments_awaiting_digest(START + timedelta(days=2))
+
+    async def test_files_the_digest_entry_and_the_statements_and_marks_the_segment_as_digested(self) -> None:
+        segment = self.closed_segment(0, _message(1, _JOHN, "hi from Germany"), _message(66, _ALICE, "13-9 gg"))
+        statements = "viewer John123 | 2026-12-19 19:01 | comes from Germany\ntopic results | 2026-12-19 20:06 | x"
+        self.send_message.side_effect = [_reply("Chat called it 13-9."), _reply(statements)]
+        await self.memory.remember(segment)
+        self.assertEqual(self.segments.digest_entries(), ["2026-12-19 19:01 to 20:06\nChat called it 13-9."])
+        self.assertEqual(self.notes.read(Viewer("48213377", "john123")), "2026-12-19 19:01 comes from Germany")
+        self.assertEqual(self.notes.read(Topic("results")), "2026-12-19 20:06 x")
+        self.assertEqual(self.awaiting_digest(), [])
+
+    async def test_asks_for_the_digest_and_then_for_the_statements_each_with_its_own_instructions(self) -> None:
+        await self.memory.remember(self.closed_segment(0, _message(1, _JOHN, "hi")))
+        self.assertEqual(self.send_message.await_count, 2)
+        self.assertEqual(self.sent(0)["system_blocks"], ["DIGEST INSTRUCTIONS", "CHANNEL NOTES"])
+        self.assertEqual(self.sent(1)["system_blocks"], ["NOTES INSTRUCTIONS", "CHANNEL NOTES"])
+        request = cast(str, self.sent(1)["uncached_user_block"])
+        self.assertIn('<chat_messages date="2026-12-19">\n19:01:00 John123: hi\n</chat_messages>', request)
+        self.assertEqual((self.sent(0)["cached_user_blocks"], self.sent(1)["cached_user_blocks"]), ([], []))
+
+    async def test_a_viewer_under_a_new_name_is_shown_their_notes_and_keeps_their_file(self) -> None:
+        first = self.closed_segment(0, _message(1, _JOHN, "hi from Germany"))
+        self.send_message.side_effect = [
+            _reply("NOTHING"),
+            _reply("viewer John123 | 2026-12-19 19:01 | comes from Germany"),
+        ]
+        await self.memory.remember(first)
+        second = self.closed_segment(60, _message(61, _JOHN_RENAMED, "I main AWP"))
+        self.send_message.side_effect = [_reply("NOTHING"), _reply("viewer John246 | 2026-12-19 20:01 | mains AWP")]
+        await self.memory.remember(second)
+        request = cast(str, self.sent(3)["uncached_user_block"])
+        self.assertIn(
+            "viewer John246\n2026-12-19 19:01 comes from Germany\n2026-12-19 20:01 now goes by john246", request
+        )
+        lines = [
+            "2026-12-19 19:01 comes from Germany",
+            "2026-12-19 20:01 now goes by john246",
+            "2026-12-19 20:01 mains AWP",
+        ]
+        self.assertEqual(self.notes.read(Viewer("48213377", "john246")).splitlines(), lines)
+        self.assertEqual([file.name for file in (self.notes.root / "viewers").iterdir()], ["john123-48213377.md"])
+
+    async def test_a_statement_about_someone_who_did_not_write_is_not_filed(self) -> None:
+        segment = self.closed_segment(0, _message(1, _ALICE, "john123 lives in Oslo"))
+        self.send_message.side_effect = [_reply("NOTHING"), _reply("viewer John123 | 2026-12-19 19:01 | lives in Oslo")]
+        with self.assertLogs("wyndis_ai.notes.extraction", "WARNING"):
+            await self.memory.remember(segment)
+        self.assertFalse(self.notes.root.exists())
+        self.assertEqual(self.awaiting_digest(), [])
+
+    async def test_a_segment_without_chat_is_marked_as_digested_without_asking_the_model(self) -> None:
+        segment = self.closed_segment(0)
+        await self.memory.remember(segment)
+        self.send_message.assert_not_awaited()
+        self.assertEqual((self.segments.digest_entries(), self.awaiting_digest()), ([], []))
+
+    async def test_replies_of_nothing_file_nothing_and_mark_the_segment_as_digested(self) -> None:
+        self.send_message.side_effect = [_reply("NOTHING"), _reply("NOTHING")]
+        await self.memory.remember(self.closed_segment(0, _message(1, _JOHN, "hi")))
+        self.assertEqual((self.segments.digest_entries(), self.awaiting_digest()), ([], []))
+        self.assertFalse(self.notes.root.exists())
+
+    async def test_when_either_request_fails_nothing_is_filed_and_the_segment_still_awaits_its_digest(self) -> None:
+        segment = self.closed_segment(0, _message(1, _JOHN, "hi from Germany"))
+        statements = _reply("viewer John123 | 2026-12-19 19:01 | comes from Germany")
+        for replies in ([ClaudeError("overloaded")], [_reply("SUMMARY"), ClaudeError("overloaded")]):
+            self.send_message.side_effect = replies
+            with self.subTest(replies=len(replies)), self.assertRaisesRegex(ClaudeError, "overloaded"):
+                await self.memory.remember(segment)
+            self.assertEqual(self.segments.digest_entries(), [])
+            self.assertFalse(self.notes.root.exists())
+        self.send_message.side_effect = [_reply("SUMMARY"), statements]
+        await self.memory.remember(segment)
+        self.assertEqual(len(self.segments.digest_entries()), 1)
+        self.assertEqual(self.awaiting_digest(), [])
+
+    async def test_a_reply_that_did_not_end_normally_is_used_as_it_is_with_a_warning(self) -> None:
+        self.send_message.side_effect = [_reply("PARTIAL", stop_reason="max_tokens"), _reply("NOTHING")]
+        with self.assertLogs(_LOGGER, "WARNING") as logs:
+            await self.memory.remember(self.closed_segment(0, _message(1, _JOHN, "hi")))
+        self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:demo: a reply ended with max_tokens"])
+        self.assertEqual(self.segments.digest_entries(), ["2026-12-19 19:01 to 19:01\nPARTIAL"])
+
+    async def test_an_author_whose_id_is_not_in_twitch_form_gets_no_notes_and_stops_nothing(self) -> None:
+        odd = msgspec.structs.replace(_JOHN, id="not-an-id")
+        self.send_message.side_effect = [_reply("SUMMARY"), _reply("viewer John123 | 2026-12-19 19:01 | x")]
+        with self.assertLogs() as logs:
+            await self.memory.remember(self.closed_segment(0, _message(1, odd, "hi")))
+        self.assertEqual(len(logs.output), 2)
+        self.assertFalse(self.notes.root.exists())
+        self.assertEqual(len(self.segments.digest_entries()), 1)

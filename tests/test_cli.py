@@ -17,6 +17,9 @@ data_dir = "data"
 [chat]
 digest_instructions_file = "digest.md"
 
+[notes]
+instructions_file = "notes.md"
+
 [answer]
 instructions_file = "instructions.md"
 
@@ -103,7 +106,7 @@ class RunTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         config = Path(temp.name) / "config.toml"
         config.write_text(_CONFIG + "[backup]\n", "utf-8")
-        for name in ("instructions.md", "digest.md", "alice.md"):
+        for name in ("instructions.md", "digest.md", "notes.md", "alice.md"):
             (config.parent / name).write_text(name, "utf-8")
         with (
             patch("wyndis_ai.cli.logging.basicConfig"),

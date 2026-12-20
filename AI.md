@@ -37,9 +37,9 @@ code.
 
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from layers
 listed before its own: `client`, `channel`, `partial_files`, `redaction` and `tags`, then
-`notes`, then `chat` and `backup`, which never import each other, then `answer`, then `server`,
-then `config`, then `supervisor`, then `cli`. Each layer owns the config class for its own
-table.
+`notes` and `web_mirror`, then `chat` and `backup`, which never import each other, then
+`answer`, then `server`, then `config`, then `supervisor`, then `cli`. Each layer owns the
+config class for its own table.
 
 ### `client`: external programs and services
 
@@ -144,6 +144,22 @@ every question.
   text is empty, over 300 characters or more than one line. Warnings never quote what the
   model wrote. Email addresses and long numbers are removed from the text.
 - `config`: `NotesConfig` is the `[notes]` table: `instructions_file` (required).
+
+### `web_mirror`: local copies of web pages
+
+Not wired in yet: nothing lists addresses or starts the service.
+
+- `store`: `WebMirror(root)` is one folder of copies, a file per address, named by the whole
+  address percent-encoded so it is always one path component. `save(url, text)` writes the
+  text without the blank lines around it, in one rename, and `read(url)` returns it, or an
+  empty text for an address that was never saved.
+- `service`: `WebMirrorService` holds a `Web` client, the mirror, the addresses and
+  `seconds_between_refreshes`. `refresh()` fetches each address in turn and saves a text that
+  differs from the copy, logging that it did. A failed fetch is logged as a warning and
+  leaves the copy as it was, so the last good text stays. `keep_refreshing()` sleeps and
+  refreshes.
+- `config`: `WebMirrorConfig` is to be the optional `[web_mirror]` table:
+  `minutes_between_refreshes` (default 60).
 
 ### `chat`: what was said, stored and digested
 
@@ -303,10 +319,12 @@ every question.
   `<notes>` tag and explains the four parts of a statement, whose shape is fixed by the reply
   type in `notes.extraction`, so change them together.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
-  `test_answer_service`, the three `test_backup_*` files and the three `test_notes_*` files.
+  `test_answer_service`, the three `test_backup_*` files, the three `test_notes_*` files
+  and the two `test_web_mirror_*` files.
   `test_process` uses real child processes, `test_chat_downloader` pins the command line,
   `test_capture` replaces `download_chat` with an in-process fake, `test_claude` hands `Claude`
-  a fake SDK object, `test_nightbot` and `test_web` give the HTTP client a mock transport,
+  a fake SDK object, `test_nightbot`, `test_web` and `test_web_mirror_service` give the HTTP
+  client a mock transport,
   `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an
   address nothing listens to, and `test_streamlink` and `test_consolidation` replace the
   process reader, the streaming check and the Claude client, so no test reaches the network.
@@ -610,19 +628,26 @@ review tasks.
   details would stay in history and nobody could be forgotten; and consolidating on the
   operator's machine as the normal path, which would make review mandatory.
 
-### Archive answers (agreed, not built)
+### Archive answers (agreed, partly built)
 
 - The archive site (`archive-repo`) stays a static site. Its prerendered route `/summary.txt`
   returns plain text: a first line with the date it was built, then every entry of its
   timeline, matches and news, one per line, newest first. It is rendered there because the
   site already resolves team shorthands, rosters and name references, and its data shape is
-  still changing. That route is written and not yet deployed.
+  still changing. The site serves that route.
 - A match line reads `date Officials: event > stage > match [tags]: team (players) score team;
   map results`, with the players of a line-up when the archive knows them and maps as the
   site's short codes, such as `mrg 7:13`. A news line is `date News: headline`.
 - A knowledge entry in the config may be an `https://` address instead of a path. Such an entry
-  is mirrored to a file under the data folder, and prompts read the mirror like any other file.
-  A job fetches it at start and then on a timer, and keeps the last good copy when a fetch fails.
+  is mirrored to a file under the data folder, and the prompt reads the mirror. A job fetches
+  it at start and then on a timer, and keeps the last good copy when a fetch fails.
+- Built: the client that fetches a page and the mirror with its refresh. Not built: addresses
+  in the config, the mirror in the prompt and the job in the supervisor.
+- The mirror is to live in `<data_dir>/.web-mirror`. The dot keeps it out of the backup: a
+  copy can always be fetched again.
+- A refresh that brings a new text changes the prompt, so the next question writes the cache
+  again. The summary's first line holds its build date, so that happens once per deploy of
+  the site, not once per refresh.
 - Writing the summary into this repository with a command was considered and dropped: the
   archive changes more often than this service is deployed, the command would depend on where
   the two repositories sit on disk, and every archive update would need a commit and a push here.
@@ -838,6 +863,9 @@ review tasks.
   is empty. Through `client.web`, a plain-text file on a public site was returned, and an
   HTML page, a redirect, a file over 500,000 bytes and an unknown host were each refused in
   one line.
+- Real refresh of a scratch mirror from the archive site: the summary, 68,000 characters in
+  400 lines, was saved as one file; an address the site does not have gave a 404 warning
+  and no file; a second refresh found the same text and wrote nothing.
 - Prices per million tokens (docs, December 2026). `claude-opus-5-5`: input $4, 5-minute cache
   write $5, 1-hour write $8, cache read $0.20, output $20. `claude-sonnet-5-5`: half of each.
   `claude-haiku-5-5`: $0.10, $0.125, $0.20, $0.01 and $0.50, and five times those for a

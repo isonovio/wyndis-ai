@@ -123,7 +123,8 @@ They know nothing of segments, channels or prompts.
   notes, headed by the chat names they use now, inside `<notes>`, then the chat and a one-line
   request. `parse_statements(model_reply, speakers, start, end)` reads lines of
   `viewer|topic NAME | YYYY-MM-DD HH:MM | text` and returns the statements, or none for
-  `NOTHING`; a viewer's name is matched to a speaker whatever its case. It drops a line, with a
+  `NOTHING`. Each line is first read into its four parts (kind, name, time, text) and then
+  checked; a viewer's name is matched to a speaker whatever its case. It drops a line, with a
   warning that never quotes what the model wrote, when the line has another shape, the topic
   name is not valid, the viewer is not among the speakers, the time is outside the stretch or
   the text is over 300 characters. Email addresses and long numbers are removed from the text.
@@ -685,6 +686,8 @@ tasks.
 - Ruff: line length 120, `skip-magic-trailing-comma`; shorten long calls with constants or helpers
   rather than `# fmt: skip`.
 - Pyright runs in strict mode; module-internal names carry a leading underscore.
+- Where code tells the variants of a type apart, such as a topic from a viewer, it uses `match`
+  with one case per variant. Pyright reports a `match` that misses a variant.
 - Inputs are typed at boundaries with msgspec.
 - Default to no comments.
 - `capture-test/` holds the config used to prove capture works on Fly; it goes away when the real

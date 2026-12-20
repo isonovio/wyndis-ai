@@ -44,12 +44,15 @@ class Notes:
         write_in_one_rename(file, "".join(f"{line}\n" for line in lines).encode())
 
     def _file_of(self, subject: Subject) -> Path:
-        if isinstance(subject, Topic):
-            return self.root / "topics" / f"{subject.name}.md"
-        files_with_this_id = sorted((self.root / "viewers").glob(f"*-{subject.id}.md"))
-        return (
-            files_with_this_id[0] if files_with_this_id else self.root / "viewers" / f"{subject.name}-{subject.id}.md"
-        )
+        match subject:
+            case Topic(name=name):
+                return self.root / "topics" / f"{name}.md"
+            case Viewer(id=viewer_id, name=name):
+                return self._viewer_file_with(viewer_id) or self.root / "viewers" / f"{name}-{viewer_id}.md"
+
+    def _viewer_file_with(self, viewer_id: str) -> Path | None:
+        files = sorted((self.root / "viewers").glob(f"*-{viewer_id}.md"))
+        return files[0] if files else None
 
     def _names_recorded_for(self, viewer: Viewer) -> set[str]:
         name_at_first_sight = self._file_of(viewer).stem.rsplit("-", 1)[0]

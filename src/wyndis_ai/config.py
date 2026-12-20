@@ -7,8 +7,8 @@ import msgspec
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.backup.config import BackupConfig
 from wyndis_ai.channel import Channel
-from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
+from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
 from wyndis_ai.web_mirror.config import WebMirrorConfig
@@ -17,7 +17,8 @@ from wyndis_ai.web_mirror.config import WebMirrorConfig
 @dataclass(frozen=True)
 class Config:
     channels: Annotated[list[Channel], msgspec.Meta(min_length=1)]
-    chat: ChatConfig
+    chat: JournalConfig
+    speech: JournalConfig
     notes: NotesConfig
     answer: AnswerConfig
     data_dir: str = "."
@@ -66,6 +67,10 @@ class Config:
         return list(dict.fromkeys(url for channel in self.channels for url in channel.web_pages))
 
 
+def _resolve_digest_instructions(journal: JournalConfig, folder: Path) -> JournalConfig:
+    return replace(journal, digest_instructions_file=str(folder / journal.digest_instructions_file))
+
+
 def _resolve_knowledge_files(channel: Channel, folder: Path) -> Channel:
     return replace(channel, knowledge_files=[str(folder / file) for file in channel.knowledge_files])
 
@@ -76,7 +81,8 @@ def load_config(path: Path) -> Config:
     return replace(
         config,
         data_dir=str(folder / config.data_dir),
-        chat=replace(config.chat, digest_instructions_file=str(folder / config.chat.digest_instructions_file)),
+        chat=_resolve_digest_instructions(config.chat, folder),
+        speech=_resolve_digest_instructions(config.speech, folder),
         notes=replace(config.notes, instructions_file=str(folder / config.notes.instructions_file)),
         answer=replace(config.answer, instructions_file=str(folder / config.answer.instructions_file)),
         channels=[_resolve_knowledge_files(channel, folder) for channel in config.channels],

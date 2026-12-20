@@ -18,16 +18,17 @@ from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.backup.config import BackupConfig
 from wyndis_ai.channel import Channel
-from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.chat.messages import Author, ChatMessage
-from wyndis_ai.client.claude import ClaudeConfig
+from wyndis_ai.client.claude import ClaudeConfig, ClaudeResponse
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
 from wyndis_ai.config import Config
+from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
 from wyndis_ai.speech.capture import SpeechCapture
+from wyndis_ai.speech.entries import SpeechEntry
 from wyndis_ai.supervisor import run_service
 from wyndis_ai.web_mirror.store import WebMirror
 
@@ -50,15 +51,15 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         folder = Path(temp.name)
-        for name in ("instructions.md", "digest.md", "notes.md", "alice.md", "bob.md"):
+        for name in ("instructions.md", "chat-digest.md", "speech-digest.md", "notes.md", "alice.md", "bob.md"):
             (folder / name).write_text(name, "utf-8")
         channels = [
             Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")]),
             Channel("bob", "https://www.twitch.tv/bob_tv", [str(folder / "bob.md")]),
         ]
-        chat, notes = ChatConfig(str(folder / "digest.md")), NotesConfig(str(folder / "notes.md"))
-        answer = AnswerConfig(str(folder / "instructions.md"))
-        self.config = Config(channels, chat, notes, answer, str(folder / "data"), ServerConfig(unused_port()))
+        chat, speech = JournalConfig(str(folder / "chat-digest.md")), JournalConfig(str(folder / "speech-digest.md"))
+        notes, answer = NotesConfig(str(folder / "notes.md")), AnswerConfig(str(folder / "instructions.md"))
+        self.config = Config(channels, chat, speech, notes, answer, str(folder / "data"), ServerConfig(unused_port()))
         self.data = folder / "data"
         self.storage = ObjectStorage(MemoryStore())
         self.started: list[str] = []
@@ -106,9 +107,17 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             response = await http.post(f"http://[::1]:{self.config.server.port}/ask", json=question)
         self.assertEqual(response.status_code, 202)
         self.answer.assert_awaited_once_with("bob", "Viewer9", "hi?", _RESPONSE_URL)
-        self.assertEqual(sorted(self.started), ["chat", "chat", "consolidation", "consolidation", "speech", "speech"])
+        self.assertEqual(sorted(self.started), ["chat"] * 2 + ["consolidation"] * 4 + ["speech"] * 2)
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
+
+    def consolidate_while_only_bob_is_live(self) -> None:
+        async def capture_speech_of_bob_only(capture: SpeechCapture) -> None:
+            capture.is_live = capture.channel_url == self.config.channels[1].url
+            await asyncio.Event().wait()
+
+        self.replace("wyndis_ai.supervisor.SpeechCapture.keep_capturing", capture_speech_of_bob_only)
+        self.replace("wyndis_ai.supervisor.Consolidator.keep_consolidating", _KEEP_CONSOLIDATING)
 
     def quiet_chat_of(self, channel: Channel) -> Segments[ChatMessage]:
         segments = Segments(self.config.chat_folder(channel), ChatMessage.parse)
@@ -125,13 +134,8 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         async def remember(_: object, segment: Segment[ChatMessage]) -> None:
             remembered.append(segment)
 
-        async def capture_speech_of_bob_only(capture: SpeechCapture) -> None:
-            capture.is_live = capture.channel_url == self.config.channels[1].url
-            await asyncio.Event().wait()
-
         self.replace("wyndis_ai.supervisor.ChatMemory.remember", remember)
-        self.replace("wyndis_ai.supervisor.SpeechCapture.keep_capturing", capture_speech_of_bob_only)
-        self.replace("wyndis_ai.supervisor.Consolidator.keep_consolidating", _KEEP_CONSOLIDATING)
+        self.consolidate_while_only_bob_is_live()
         service = await self.start()
         async with asyncio.timeout(10):
             while not remembered:
@@ -140,6 +144,36 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         now = datetime.now(UTC)
         self.assertEqual((len(alice.before(now)), len(bob.before(now))), (2, 1))
         self.assertEqual({segment.file.parent.parent.name for segment in remembered}, {"alice"})
+        service.cancel()
+        await asyncio.gather(service, return_exceptions=True)
+
+    def quiet_speech_of(self, channel: Channel) -> Segments[SpeechEntry]:
+        segments = Segments(self.config.speech_folder(channel), SpeechEntry.parse)
+        entry = SpeechEntry(datetime.now(UTC) - timedelta(hours=1), "That was the last game, good night.")
+        segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(entry.to_line())
+        return segments
+
+    async def test_a_channel_s_quiet_speech_is_closed_and_digested_while_its_capture_is_not_live(self) -> None:
+        alice, bob = (self.quiet_speech_of(channel) for channel in self.config.channels)
+        self.config = replace(self.config, speech=replace(self.config.speech, minutes_between_checks=0.0001))
+        send_message = AsyncMock(return_value=ClaudeResponse("Said good night.", "stand-in", "end_turn", 0, 0, 0, 0))
+
+        def claude_that_replies(config: ClaudeConfig) -> SimpleNamespace:
+            return SimpleNamespace(config=config, send_message=send_message)
+
+        self.replace("wyndis_ai.supervisor.Claude.from_environment", claude_that_replies)
+        self.consolidate_while_only_bob_is_live()
+        service = await self.start()
+        async with asyncio.timeout(10):
+            while not alice.digest_entries():
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        now = datetime.now(UTC)
+        self.assertEqual((len(alice.before(now)), len(bob.before(now))), (2, 1))
+        self.assertEqual(alice.digest_entries()[0].splitlines()[1:], ["Said good night."])
+        self.assertEqual(bob.digest_entries(), [])
+        send_message.assert_awaited_once()
+        self.assertEqual(send_message.await_args_list[0].kwargs["system_blocks"], ["speech-digest.md", "alice.md"])
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
 

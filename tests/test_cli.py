@@ -22,7 +22,10 @@ _CONFIG = """
 data_dir = "data"
 
 [chat]
-digest_instructions_file = "digest.md"
+digest_instructions_file = "chat-digest.md"
+
+[speech]
+digest_instructions_file = "speech-digest.md"
 
 [notes]
 instructions_file = "notes.md"
@@ -132,7 +135,7 @@ class RunTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.config = Path(temp.name) / "config.toml"
         self.config.write_text(_CONFIG + "[backup]\n", "utf-8")
-        for name in ("instructions.md", "digest.md", "notes.md", "alice.md"):
+        for name in ("instructions.md", "chat-digest.md", "speech-digest.md", "notes.md", "alice.md"):
             (self.config.parent / name).write_text(name, "utf-8")
 
     def run_with(self, environment: dict[str, str]) -> Result:

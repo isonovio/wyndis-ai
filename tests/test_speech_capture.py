@@ -126,6 +126,20 @@ class SpeechCaptureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([entry.text for entry in newest.entries(datetime.now(UTC))], ["gg"])
         self.assertEqual(self.all_segments(), [older, newest])
 
+    async def test_after_switching_to_a_new_segment_what_is_said_next_goes_there(self) -> None:
+        earlier = self.segments.start_segment(datetime.now(UTC) - timedelta(hours=1))
+        self.said[b"audio 0"] = [Utterance(0, "That was the last game, good night.")]
+        self.said[b"audio 1"] = [Utterance(0, "Welcome in.")]
+        await self.start_capturing()
+        self.streams[0].chunks.put_nowait(_chunk(0))
+        await _until(lambda: len(self.entries()) == 1)
+        await self.capture.switch_to_new_segment()
+        self.streams[0].chunks.put_nowait(_chunk(1))
+        await _until(lambda: len(self.entries()) == 2)
+        texts = [[entry.text for entry in segment.entries(datetime.now(UTC))] for segment in self.all_segments()]
+        self.assertEqual(texts, [["That was the last game, good night."], ["Welcome in."]])
+        self.assertEqual(self.all_segments()[0], earlier)
+
     async def test_audio_without_speech_adds_nothing_and_starts_no_segment(self) -> None:
         await self.start_capturing()
         await self.capture_chunks(2)

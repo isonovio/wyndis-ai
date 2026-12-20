@@ -22,8 +22,10 @@ and the bot answers from it, which has run against the archive site with a real 
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
 interface that names no provider, with settings chosen on a sample of eight minutes, and a
 capture turns a channel's audio into timestamped entries. The service runs the capture for
-every channel and stores the entries. It does not close or digest them yet, and the answer
-prompt does not read them.
+every channel and, once a stream has ended, closes its speech and writes one digest entry
+for it into the channel's speech digest, as it does for chat. The digest instructions have
+been tried with a real model on two transcripts of the channels. The answer prompt does not
+read speech or its digest yet.
 `TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
@@ -54,7 +56,8 @@ code.
 listed before its own: `client`, `channel`, `partial_files`, `redaction` and `tags`, then
 `notes`, `web_mirror` and `journal`, then `chat`, `speech` and `backup`, which never import
 each other, then `answer`, then `server`, then `config`, then `supervisor`, then `cli`. Each
-layer owns the config class for its own table.
+layer owns the config class for its own table; `journal` owns the one that `[chat]` and
+`[speech]` share.
 
 ### `client`: external programs and services
 
@@ -233,6 +236,12 @@ every question.
   `remember(segment)` each closed segment awaiting a digest, oldest first. A newest segment
   without entries stays open and the rule is not asked. When Claude fails it logs and ends
   the pass, so a later segment is never digested before an earlier one.
+- `closing`: `QuietOfflineClosingRule(quiet_period, channel_is_live)` is the closing rule of both
+  sources: a segment may be closed when its last entry is at least the quiet period old and the
+  channel is not live. `channel_is_live` is a function the supervisor hands in.
+- `config`: `JournalConfig` is the shape of the `[chat]` and the `[speech]` table:
+  `digest_instructions_file` (required), `minutes_between_checks` (default 60) and `quiet_minutes`
+  (default 5).
 
 ### `chat`: what was said, stored and digested
 
@@ -261,31 +270,31 @@ every question.
   replies are in does it file the statements, add the entry and mark the segment as
   digested. A segment without chat is marked without asking the model. A Claude failure is
   raised, with nothing filed.
-- `closing`: `ChatClosingRule(quiet_period, channel_is_live)` is when a chat segment may be
-  closed: its last message is at least the quiet period old and the channel is not live.
-  `channel_is_live` is a function the supervisor hands in, so `chat` does not import
-  `speech`.
-- `config`: `ChatConfig` is the `[chat]` table: `digest_instructions_file` (required),
-  `minutes_between_checks` (default 60) and `quiet_minutes` (default 5).
 
-### `speech`: what was said on stream, as entries
+### `speech`: what was said on stream, stored and digested
 
 - `entries`: `SpeechEntry(at, text)` is a msgspec struct and one line of a speech segment:
-  `{"at":"2026-12-19T19:00:03Z","text":"..."}`. `at` must carry an offset. `parse(line)`
-  raises `msgspec.DecodeError` for a line it cannot read, and `to_line()` writes one. A
-  channel's speech is a `Segments[SpeechEntry]`, built with `SpeechEntry.parse` as its
-  parser.
+  `{"at":"2026-12-19T19:00:03Z","text":"..."}`. `at` must carry an offset. `parse(line)` raises
+  `msgspec.DecodeError` for a line it cannot read, and `to_line()` writes one. A channel's speech is
+  a `Segments[SpeechEntry]`, built with `SpeechEntry.parse` as its parser.
+  `render_speech_block(entries, timezone)` is the one rendering of speech for a model: a
+  `<speech date="...">` tag per local date, holding one `HH:MM text` line for each minute in
+  which something was said, with that minute's utterances joined by spaces.
 - `capture`: `SpeechCapture(channel_url, segments, transcriber, seconds_per_chunk,
-  seconds_before_restart)`. `keep_capturing()` opens the channel's audio stream, which
-  waits for the channel to stream, and takes it a chunk at a time. A chunk is written to a
-  temporary `.ts` file for the transcriber. Each utterance becomes an entry at the chunk's
-  start plus the utterance's start, cut to the whole second, and the entries are appended
-  to the newest segment; the first segment is started when there is something to append. A
-  chunk without speech adds nothing, and one whose transcription fails is lost with a
-  warning. A chunk is transcribed before the next is read, so audio that arrives meanwhile
-  waits and opens the next chunk. `is_live` is true from the first chunk of a stream until
-  the stream ends or the capture is cancelled. After a stream ends the capture waits
-  `seconds_before_restart` and opens the audio stream again.
+  seconds_before_restart)`. `keep_capturing()` opens the channel's audio stream, which waits for the
+  channel to stream, and takes it a chunk at a time. A chunk is written to a temporary `.ts` file
+  for the transcriber. Each utterance becomes an entry at the chunk's start plus the utterance's
+  start, cut to the whole second, and the entries are appended to the newest segment; the first
+  segment is started when there is something to append. A chunk without speech adds nothing, and one
+  whose transcription fails is lost with a warning. A chunk is transcribed before the next is read,
+  so audio that arrives meanwhile waits and opens the next chunk. `is_live` is true from the first
+  chunk of a stream until the stream ends or the capture is cancelled. After a stream ends the
+  capture waits `seconds_before_restart` and opens the audio stream again. `switch_to_new_segment()`
+  starts a segment named after the current time, and what is transcribed next is appended there.
+- `memory`: `SpeechMemory(segments, claude, digest_composer)`. `remember(segment)` asks the model
+  for the digest entry as text, sending the speech block followed by a one-line request, then adds
+  the entry and marks the segment as digested. Speech adds nothing to the notes. A segment without
+  speech is marked without asking the model. A Claude failure is raised, with nothing filed.
 
 ### `backup`: the data folder mirrored to a bucket
 
@@ -357,7 +366,8 @@ every question.
   cancelled, and then lets requests and answers in progress finish, for up to Hypercorn's
   3 seconds. `ServerConfig` is the `[server]` table: `port` (default 8080).
 - `config`: `Config` is the whole file, decoded by `msgspec.toml.decode(..., type=Config)`:
-  `data_dir` (default `.`), the required `[chat]`, `[notes]` and `[answer]` tables, the optional
+  `data_dir` (default `.`), the required `[chat]`, `[speech]`, `[notes]` and `[answer]` tables,
+  the optional
   `[server]`, `[claude]`, `[web_mirror]` and `[backup]` tables, and `[[channels]]`, whose names
   and URLs must be unique ignoring case.
   `load_config(path)` resolves every path against the folder of the config file.
@@ -370,10 +380,11 @@ every question.
   channel's web pages, each address once.
 - `supervisor`: `run_service(config)` gathers the service's jobs in one list and runs them until a
   stop signal. A job is a function that returns a coroutine which runs until cancelled: each
-  channel's chat `keep_downloading`, speech `keep_capturing` and `keep_consolidating`, and one that
-  answers questions (an HTTP client for Nightbot, the `AnswerService` and `keep_serving`). The
-  consolidator is the journal's `Consolidator`, given chat's segments, closing rule, capture and
-  memory; the rule's `channel_is_live` reads `is_live` of the same channel's speech capture. The
+  channel's chat `keep_downloading`, its speech `keep_capturing`, a `keep_consolidating` for its
+  chat and one for its speech, and one job that answers questions (an HTTP client for Nightbot,
+  the `AnswerService` and `keep_serving`). A consolidator is the journal's `Consolidator`, given
+  the source's segments, capture and memory and a closing rule with the quiet period of the
+  source's table; both rules' `channel_is_live` reads `is_live` of the channel's speech capture. The
   speech captures share one transcriber, which `_transcriber(http)` builds from the environment on
   an HTTP client that waits up to 60 s and stays open while the service runs; without the
   transcriber's variables `run_service` ends before anything else is set up. A speech chunk is 30 s,
@@ -408,15 +419,18 @@ every question.
   change them together with the code. They also set the bot's voice: a little humour, aimed
   at situations and never at people. Their Private details section holds the privacy rule
   from the Memory design. Whatever is in the notes can end up in chat.
-- `prompts/digest.md` instructs the model that writes digests. It names the `NOTHING` reply that
-  `chat.digest` turns into an empty digest, so change them together. It keeps no personal
-  details about viewers and never writes down the kinds the privacy rule forbids.
+- `prompts/chat-digest.md` and `prompts/speech-digest.md` instruct the model that writes the digest
+  entries of chat and of speech. Both name the `NOTHING` reply that `journal.digest` turns into an
+  empty digest, so change them together. Both keep no personal details about viewers and never write
+  down the kinds the privacy rule forbids. The speech one also says what a transcript cannot tell:
+  who spoke, and anything nobody said in words, such as the map or the score. It asks for at most
+  ten lines and no title, since the entry's first line is the period.
 - `prompts/notes.md` instructs the model that extracts statements for the notes. It names the
   `<notes>` tag and explains the four parts of a statement, whose shape is fixed by the reply
   type in `notes.extraction`, so change them together.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_service`, the three `test_backup_*` files, the three `test_notes_*` files,
-  the two `test_speech_*` files and the two `test_web_mirror_*` files.
+  the three `test_speech_*` files and the two `test_web_mirror_*` files.
   `test_process` uses real child processes, `test_chat_downloader` pins the command line,
   `test_capture` replaces `download_chat` with an in-process fake, `test_claude` hands `Claude`
   a fake SDK object, `test_nightbot`, `test_web` and `test_web_mirror_service` give the HTTP
@@ -595,11 +609,11 @@ every question.
 
 ### Cost (estimated, December 2026)
 
-- For the full prompt as planned, with the archive summary and speech in it, neither of which
-  is wired in yet. Assumed: a 4-hour stream a day, one chat message a minute, a month of
-  digests (100 words per stream for chat and 100 per stream hour for speech, a guess, since
-  the speech digest is not written) and 350 statements in the notes. The sizes are measured;
-  see External API evidence.
+- For the full prompt as planned, with speech in it, which the prompt does not read yet.
+  Assumed: a 4-hour stream a day, one chat message a minute, a month of digests (100 words
+  per stream for chat, a guess, and 100 per stream hour for speech, which the first speech
+  digests bear out) and 350 statements in the notes. The sizes are measured; see External
+  API evidence.
 - Tokens: archive summary 41,200; a month of digests 34,500; speech 11,400 per stream hour;
   chat 1,250 per stream hour; notes 10,000; instructions and channel notes 1,700. The prompt
   is 87,000 tokens when a stream starts and 138,000 at the end of its fourth hour.
@@ -790,12 +804,12 @@ review tasks.
   run time, so the model gets it as facts and not as instructions. For what a reply may
   contain it counts as trusted, see Reply.
 
-### Speech (proposed)
+### Speech (partly built)
 
 - The `journal` layer holds what is not about chat: segments of timestamped entries, the
-  digest entry of a closed segment and the loop that closes and digests. `chat` keeps its
-  line format, its capture, its closing rule and its memory; `speech` adds its own. The two
-  never import each other.
+  digest entry of a closed segment, the loop that closes and digests, and the closing rule,
+  which is the same for both sources. `chat` keeps its line format, its capture and its
+  memory; `speech` adds its own. The two never import each other.
 - Capture: Streamlink `audio_only`, cut into chunks of about 30 s, transcribed by hosted
   Whisper and appended as entries. Audio is not kept: a chunk lives in memory and in a
   temporary file for the length of its request. Cloudflare takes the stream's own MPEG-TS,
@@ -829,14 +843,21 @@ review tasks.
   is a word or two lost at the edge of some chunks. `compression_ratio_threshold`, the
   nearest thing to `-et 2.8`, stays at its default: no segment came near it, and lowering
   it only added retries.
-- A speech segment closes by age, about an hour, or when the stream ends, because speech runs
-  about 11,000 tokens per stream hour. The last closed hour stays verbatim in the prompt.
-- The speech capture knows whether the channel is live. Chat's closing rule asks it, through
-  the supervisor, instead of running its own Streamlink check.
-- Open: closing a speech segment every hour works against the cache. Each close changes the
-  digest block and so rewrites the digests and the live part after it, about 37 cents an
-  hour. Keeping the whole stream verbatim and closing at its end, as chat does, only ever
-  appends.
+- A speech segment closes the way a chat segment does: once its last entry is at least the quiet
+  period old and the channel is not live, checked every `minutes_between_checks`. So a stream is one
+  segment and one digest entry, and its speech stays verbatim until it has ended, about 11,000
+  tokens per stream hour. Closing every hour as well was rejected: each close changes the digest
+  block and so rewrites the digests and the live part after it, about 37 cents an hour, while
+  closing at the end only ever appends.
+- The speech capture knows whether the channel is live. Both closing rules ask it, through the
+  supervisor, instead of running a Streamlink check of their own.
+- Speech has its own digest file, `<data_dir>/speech/<channel>/digest.md`, and adds nothing to the
+  notes: a transcript does not say who spoke, and the notes are filed by who said what.
+- The speech digest instructions were shaped on two transcripts of the channels. The model wrote
+  about 300 words for a stream of two or three hours whatever word count the instructions named, so
+  they limit the lines instead. It also named a map for matches in which no map was said, a
+  different one on each run, until the instructions told it not to work out what nobody said in
+  words.
 - Rendering: one `HH:MM text` line per minute. A line per Whisper segment, with seconds,
   takes half as many tokens again for the same words.
 - Speech is untrusted like chat: it carries teammates, videos and donation text-to-speech.
@@ -889,6 +910,18 @@ review tasks.
   entries were stored under `speech/<channel>/segments`. Neither run left a child process.
   `run` without the two Cloudflare variables printed the message naming them and created
   no data folder.
+- The service closing and digesting speech (December 2026, the same scratch setup, with a prepared
+  quiet speech segment beside the chat one): on an offline channel, checked every 3 s, both segments
+  were closed and each digest entry was filed in its own `digest.md`; the model was asked three
+  times, for the speech digest and the chat digest under their own instructions and for the
+  statements. On a live channel, with checks at 45 and 90 s, the speech segment stayed open and grew
+  by 16 entries, and the model was not asked. Neither run left a child process.
+- Speech digests by `claude-opus-5-5` at low effort (December 2026, six requests through
+  `SpeechMemory` with the real instructions and channel notes, on two existing transcripts of the
+  channels made with `large-v3`): a stream of 2 h 22 min was 143 minute lines, 63,000 characters and
+  23,600 input tokens; one of 3 h 5 min was 185 lines, 93,500 characters and 36,600 tokens. A
+  request took 7 to 14 s, wrote 600 to 1,300 output tokens and cost 12 and 17 cents. Every reply
+  ended normally. The entries were 280 to 340 words in 9 to 10 lines.
 - Fly (`ams`, shared-cpu-1x, 512 MB): Streamlink and chat-downloader both work from Fly's addresses.
   Resident memory per channel: chat-downloader 35 MB, Streamlink 58 MB while recording.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the

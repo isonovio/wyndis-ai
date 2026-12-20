@@ -14,7 +14,6 @@ from wyndis_ai.backup.manifest import Manifest
 from wyndis_ai.backup.service import BackupService
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.capture import ChatCapture
-from wyndis_ai.chat.closing import ChatClosingRule
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.client.claude import Claude
@@ -24,6 +23,8 @@ from wyndis_ai.client.object_storage import ObjectStorage
 from wyndis_ai.client.transcription import Transcriber, Utterance
 from wyndis_ai.client.web import Web
 from wyndis_ai.config import Config
+from wyndis_ai.journal.closing import QuietOfflineClosingRule
+from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segments
@@ -32,6 +33,7 @@ from wyndis_ai.notes.store import Notes
 from wyndis_ai.server import create_app, keep_serving
 from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.speech.entries import SpeechEntry
+from wyndis_ai.speech.memory import SpeechMemory
 from wyndis_ai.web_mirror.service import WebMirrorService
 from wyndis_ai.web_mirror.store import WebMirror
 
@@ -83,10 +85,14 @@ def _capture_and_answer_jobs(config: Config, claude: Claude, transcriber: Transc
         _chat_consolidator(config, channel, chat_captures[channel.name], speech_captures[channel.name], claude)
         for channel in config.channels
     ]
+    speech_consolidators = [
+        _speech_consolidator(config, channel, speech_captures[channel.name], claude) for channel in config.channels
+    ]
     return [
         *(capture.keep_downloading for capture in chat_captures.values()),
         *(capture.keep_capturing for capture in speech_captures.values()),
         *(consolidator.keep_consolidating for consolidator in chat_consolidators),
+        *(consolidator.keep_consolidating for consolidator in speech_consolidators),
         partial(_answer_questions, config, chat_captures, claude),
     ]
 
@@ -146,11 +152,27 @@ def _chat_consolidator(
 ) -> Consolidator[ChatMessage]:
     return Consolidator(
         segments=chat_capture.segments,
-        closing_rule=ChatClosingRule(timedelta(minutes=config.chat.quiet_minutes), lambda: speech_capture.is_live),
+        closing_rule=_closing_rule(config.chat, speech_capture),
         capture=chat_capture,
         memory=_chat_memory(config, channel, chat_capture.segments, claude),
         seconds_between_checks=config.chat.minutes_between_checks * 60,
     )
+
+
+def _speech_consolidator(
+    config: Config, channel: Channel, speech_capture: SpeechCapture, claude: Claude
+) -> Consolidator[SpeechEntry]:
+    return Consolidator(
+        segments=speech_capture.segments,
+        closing_rule=_closing_rule(config.speech, speech_capture),
+        capture=speech_capture,
+        memory=_speech_memory(config, channel, speech_capture.segments, claude),
+        seconds_between_checks=config.speech.minutes_between_checks * 60,
+    )
+
+
+def _closing_rule(journal: JournalConfig, speech_capture: SpeechCapture) -> QuietOfflineClosingRule:
+    return QuietOfflineClosingRule(timedelta(minutes=journal.quiet_minutes), lambda: speech_capture.is_live)
 
 
 def _chat_memory(config: Config, channel: Channel, segments: Segments[ChatMessage], claude: Claude) -> ChatMemory:
@@ -164,6 +186,12 @@ def _chat_memory(config: Config, channel: Channel, segments: Segments[ChatMessag
         digest_composer=DigestComposer(digest_instructions, knowledge, channel.zone_info),
         statement_extractor=StatementExtractor(notes_instructions, knowledge, channel.zone_info),
     )
+
+
+def _speech_memory(config: Config, channel: Channel, segments: Segments[SpeechEntry], claude: Claude) -> SpeechMemory:
+    digest_instructions = Path(config.speech.digest_instructions_file).read_text("utf-8").strip()
+    digest_composer = DigestComposer(digest_instructions, channel.read_knowledge(), channel.zone_info)
+    return SpeechMemory(segments, claude, digest_composer)
 
 
 def _answer_service(

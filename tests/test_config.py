@@ -4,16 +4,19 @@ from pathlib import Path
 
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.backup.config import BackupConfig
-from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.config import Config, load_config
+from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
 from wyndis_ai.web_mirror.config import WebMirrorConfig
 
 _LAYERS = """
 [chat]
-digest_instructions_file = "prompts/digest.md"
+digest_instructions_file = "prompts/chat-digest.md"
+
+[speech]
+digest_instructions_file = "prompts/speech-digest.md"
 
 [notes]
 instructions_file = "prompts/notes.md"
@@ -52,7 +55,8 @@ class LoadConfigTests(unittest.TestCase):
     def test_paths_are_resolved_against_the_folder_of_the_config_file(self) -> None:
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
         self.assertEqual(config.data_dir, str(self.folder / "data"))
-        self.assertEqual(config.chat.digest_instructions_file, str(self.folder / "prompts/digest.md"))
+        self.assertEqual(config.chat.digest_instructions_file, str(self.folder / "prompts/chat-digest.md"))
+        self.assertEqual(config.speech.digest_instructions_file, str(self.folder / "prompts/speech-digest.md"))
         self.assertEqual(config.notes.instructions_file, str(self.folder / "prompts/notes.md"))
         self.assertEqual(config.answer.instructions_file, str(self.folder / "prompts/instructions.md"))
         expected = [str(self.folder / "prompts/shared.md"), str(self.folder / "prompts/alice.md")]
@@ -61,7 +65,8 @@ class LoadConfigTests(unittest.TestCase):
     def test_defaults(self) -> None:
         config = self.load(_ONE_CHANNEL)
         self.assertEqual(config.data_dir, str(self.folder))
-        self.assertEqual(config.chat, ChatConfig(str(self.folder / "prompts/digest.md"), 60, 5))
+        self.assertEqual(config.chat, JournalConfig(str(self.folder / "prompts/chat-digest.md"), 60, 5))
+        self.assertEqual(config.speech, JournalConfig(str(self.folder / "prompts/speech-digest.md"), 60, 5))
         self.assertEqual(config.answer, AnswerConfig(str(self.folder / "prompts/instructions.md"), 100_000, 200))
         self.assertEqual(config.server, ServerConfig(8080))
         self.assertEqual(config.claude, ClaudeConfig("claude-opus-5-5", "low"))
@@ -73,9 +78,14 @@ class LoadConfigTests(unittest.TestCase):
     def test_reads_every_layer_table(self) -> None:
         tables = """
 [chat]
-digest_instructions_file = "digest.md"
+digest_instructions_file = "chat-digest.md"
 minutes_between_checks = 30
 quiet_minutes = 2.5
+
+[speech]
+digest_instructions_file = "speech-digest.md"
+minutes_between_checks = 15
+quiet_minutes = 10
 
 [notes]
 instructions_file = "notes.md"
@@ -96,7 +106,8 @@ effort = "medium"
 minutes_between_refreshes = 1440
 """
         config = self.load(tables + _ALICE)
-        self.assertEqual(config.chat, ChatConfig(str(self.folder / "digest.md"), 30, 2.5))
+        self.assertEqual(config.chat, JournalConfig(str(self.folder / "chat-digest.md"), 30, 2.5))
+        self.assertEqual(config.speech, JournalConfig(str(self.folder / "speech-digest.md"), 15, 10))
         self.assertEqual(config.notes, NotesConfig(str(self.folder / "notes.md")))
         self.assertEqual(config.answer, AnswerConfig(str(self.folder / "instructions.md"), 5000, 20))
         self.assertEqual(config.server, ServerConfig(9000))
@@ -144,11 +155,12 @@ minutes_between_refreshes = 1440
         self.assertEqual(self.load(_ONE_CHANNEL).channels[0].twitch_login, "alice_tv")
 
     def test_rejects_a_configuration_without_a_required_table(self) -> None:
-        chat, notes = (
-            '[chat]\ndigest_instructions_file = "prompts/digest.md"\n',
+        chat, speech, notes = (
+            '[chat]\ndigest_instructions_file = "prompts/chat-digest.md"\n',
+            '[speech]\ndigest_instructions_file = "prompts/speech-digest.md"\n',
             '[notes]\ninstructions_file = "prompts/notes.md"\n',
         )
-        for table in (chat, notes, "[answer]\n", _ALICE):
+        for table in (chat, speech, notes, "[answer]\n", _ALICE):
             with self.subTest(table=table), self.assertRaises(ValueError):
                 self.load(_ONE_CHANNEL.replace(table, ""))
 
@@ -156,6 +168,8 @@ minutes_between_refreshes = 1440
         for table, setting in (
             ("[chat]", "minutes_between_checks = 0"),
             ("[chat]", "quiet_minutes = -1"),
+            ("[speech]", "minutes_between_checks = 0"),
+            ("[speech]", "quiet_minutes = -1"),
             ("[answer]", "max_digest_characters = 0"),
             ("[answer]", "max_answers_per_day = -1"),
         ):

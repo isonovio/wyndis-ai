@@ -35,6 +35,9 @@ class SpeechCapture:
                 await self._capture_until_the_stream_ends(audio)
             await asyncio.sleep(self.seconds_before_restart)
 
+    async def switch_to_new_segment(self) -> None:
+        self.segments.start_segment(datetime.now(UTC))
+
     async def _capture_until_the_stream_ends(self, audio: AudioStream) -> None:
         try:
             while chunk := await audio.read_chunk(self.seconds_per_chunk):

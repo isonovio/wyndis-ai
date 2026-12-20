@@ -78,7 +78,9 @@ They know nothing of segments, channels or prompts.
 - `object_storage`: the only module that imports obstore. `ObjectStorage.from_environment()`
   builds an S3 client for Tigris from the four variables that `fly storage create` sets on an
   app (`BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), with
-  region `auto`. `list_keys()` returns the key of every object in the bucket, and
+  region `auto`. It addresses the bucket by its own host, the bucket name put in front of
+  the endpoint's host, because Tigris refuses a request that names the bucket in the path.
+  `list_keys()` returns the key of every object in the bucket, and
   `upload_file(file, key)` and `download_file(key, file)` move one file. A download writes
   straight into the file it is given, so a failed one leaves that file partial: give it a
   temporary path. Every storage failure, a missing object and missing variables included, is
@@ -865,9 +867,19 @@ review tasks.
   variables itself, and `AWS_ALLOW_HTTP=true` is what lets it use an `http://` endpoint; its
   `config` property shows only what was passed to it. Pyright cannot fully type `obstore.list`,
   whose Arrow overloads need a package that is not installed, hence the ignore.
-- `ObjectStorage.from_environment()` against a local S3 server (moto): requests are path-style
-  (`/<bucket>/<key>`), a 12 MB file went up in three parts, and downloads were byte-identical.
-  A missing object and a missing bucket were raised as `ObjectStorageError`. Not yet run
+- obstore and the bucket's address, seen in the addresses of refused requests. By default a
+  request names the bucket in the path, `<endpoint>/<bucket>/<key>`. With
+  `virtual_hosted_style_request` it goes to the endpoint as given, `<endpoint>/<key>`, so the
+  endpoint must already have the bucket in its host. The `aws_endpoint_url_s3` setting
+  outranks `endpoint`, and the `AWS_ENDPOINT_URL_S3` variable fills it: with that variable
+  set, an `endpoint` passed in code is ignored, while `aws_endpoint_url_s3` passed in code
+  wins over the variable.
+- `BackupService` on `ObjectStorage.from_environment()` against a local S3 server (moto) at
+  `http://localhost:<port>`, with the variables named as Fly names them: every request went
+  to `<bucket>.localhost` with the key as its whole path. Three files were uploaded, a 12 MB
+  one in three parts and one again after it grew, restored byte for byte on an empty folder,
+  and deleted. With the client's earlier requests, which named the bucket in the path, a
+  missing object and a missing bucket were raised as `ObjectStorageError`. Not yet run
   against Tigris.
 - Run of the whole service with `[backup]` against a local S3 server (moto). With a
   three-second interval the open segment was in the bucket within seconds and the manifest was
@@ -880,7 +892,12 @@ review tasks.
 - Tigris on Fly (docs): `fly storage create` sets `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`
   (`https://fly.storage.tigris.dev`), `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` on the app
   and no region; the region to use is `auto`. `https://t3.storage.dev` is the newer endpoint for
-  the same buckets. `fly storage dashboard <bucket>` opens the web console. Pricing: 5 GB free,
+  the same buckets. Without an app the command only prints the four values, once. A bucket
+  created after 19 February 2025 takes only requests at its own host,
+  `https://<bucket>.fly.storage.tigris.dev/<key>`, and answers 403 to one that names the
+  bucket in the path (Tigris blog and Fly community post of that date). A bucket name with a
+  dot cannot be addressed that way, since the certificate covers one label.
+  `fly storage dashboard <bucket>` opens the web console. Pricing: 5 GB free,
   then $0.02 per GB a month, no egress fee; writes and listings are free up to 10,000 a month,
   then $0.005 per 1,000; reads are free up to 100,000 a month.
 - Claude prompt caching: at most 4 breakpoints; the prefix must be byte-identical up to a

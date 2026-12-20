@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
+from urllib.parse import urlsplit
 
 import obstore
 from obstore.exceptions import BaseError
@@ -21,6 +22,12 @@ def _environment_variables(*names: str) -> list[str]:
     if missing:
         raise ObjectStorageError(f"missing environment variables: {', '.join(missing)}")
     return [os.environ[name] for name in names]
+
+
+def _endpoint_of_the_bucket(endpoint: str, bucket: str) -> str:
+    """obstore sends a request for a bucket's own host to the endpoint as given, without adding the bucket."""
+    parts = urlsplit(endpoint)
+    return parts._replace(netloc=f"{bucket}.{parts.netloc}").geturl()
 
 
 @contextmanager
@@ -43,7 +50,8 @@ class ObjectStorage:
         with _obstore_errors_as_object_storage_errors():
             store = S3Store(
                 bucket,
-                endpoint=endpoint,
+                aws_endpoint_url_s3=_endpoint_of_the_bucket(endpoint, bucket),
+                virtual_hosted_style_request=True,
                 access_key_id=access_key_id,
                 secret_access_key=secret_access_key,
                 region=_REGION,

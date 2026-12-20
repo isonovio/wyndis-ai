@@ -92,19 +92,27 @@ class ObjectStorageTests(unittest.IsolatedAsyncioTestCase):
 
 
 class FromEnvironmentTests(unittest.TestCase):
-    def test_builds_an_s3_store_from_the_variables_fly_sets(self) -> None:
+    def test_builds_an_s3_store_at_the_bucket_s_own_host_from_the_environment(self) -> None:
         with patch.dict(os.environ, _ENVIRONMENT, clear=True):
             store = ObjectStorage.from_environment().store
         assert isinstance(store, S3Store)
         config = dict(store.config)
         expected = {
             "bucket": "test-bucket",
-            "endpoint": "https://storage.example",
+            "endpoint_url_s3": "https://test-bucket.storage.example",
+            "virtual_hosted_style_request": "true",
             "access_key_id": "test-key-id",
             "secret_access_key": "test-secret",
             "region": "auto",
         }
         self.assertEqual(config, expected)
+
+    def test_the_bucket_goes_in_front_of_the_host_and_the_rest_of_the_endpoint_is_kept(self) -> None:
+        environment = _ENVIRONMENT | {"AWS_ENDPOINT_URL_S3": "http://localhost:5000/"}
+        with patch.dict(os.environ, environment, clear=True):
+            store = ObjectStorage.from_environment().store
+        assert isinstance(store, S3Store)
+        self.assertEqual(dict(store.config)["endpoint_url_s3"], "http://test-bucket.localhost:5000/")
 
     def test_names_the_variables_that_are_missing_or_empty(self) -> None:
         environment = {"BUCKET_NAME": "test-bucket", "AWS_ACCESS_KEY_ID": ""}

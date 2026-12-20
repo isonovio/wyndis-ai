@@ -52,12 +52,13 @@ class ChatMemory:
     ) -> list[Statement]:
         extractor = self.statement_extractor
         chat_block = render_chat_block(chat_messages, extractor.timezone)
-        reply = await self._ask(extractor.system_blocks, extractor.compose_request(self.notes, speakers, chat_block))
+        request = extractor.compose_request(self.notes, speakers, chat_block)
+        reply = await self._ask(extractor.system_blocks, request, extractor.reply_schema)
         return extractor.parse_statements(reply, speakers, chat_messages[0].at, chat_messages[-1].at)
 
-    async def _ask(self, system_blocks: list[str], request: str) -> str:
+    async def _ask(self, system_blocks: list[str], request: str, reply_schema: dict[str, object] | None = None) -> str:
         response = await self.claude.send_message(
-            system_blocks=system_blocks, cached_user_blocks=[], uncached_user_block=request
+            system_blocks=system_blocks, cached_user_blocks=[], uncached_user_block=request, reply_schema=reply_schema
         )
         if response.stop_reason != "end_turn":
             _LOG.warning("%s: a reply ended with %s", self.segments.root.name, response.stop_reason)

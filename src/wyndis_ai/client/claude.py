@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Literal, Self
 
 from anthropic import AnthropicError, AsyncAnthropic
-from anthropic.types.beta import BetaMessage, BetaTextBlockParam
+from anthropic.types.beta import BetaMessage, BetaOutputConfigParam, BetaTextBlockParam
 
 type _Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
@@ -38,6 +38,12 @@ def _text_blocks_cached_up_to_the_last(texts: list[str]) -> list[BetaTextBlockPa
     return blocks
 
 
+def _output_config(effort: _Effort, reply_schema: dict[str, object] | None) -> BetaOutputConfigParam:
+    if reply_schema is None:
+        return {"effort": effort}
+    return {"effort": effort, "format": {"type": "json_schema", "schema": reply_schema}}
+
+
 def _response_from(message: BetaMessage) -> ClaudeResponse:
     return ClaudeResponse(
         text="".join(block.text for block in message.content if block.type == "text"),
@@ -63,7 +69,11 @@ class Claude:
             raise ClaudeError(str(error)) from error
 
     async def send_message(
-        self, system_blocks: list[str], cached_user_blocks: list[str], uncached_user_block: str
+        self,
+        system_blocks: list[str],
+        cached_user_blocks: list[str],
+        uncached_user_block: str,
+        reply_schema: dict[str, object] | None = None,
     ) -> ClaudeResponse:
         cached = _text_blocks_cached_up_to_the_last(cached_user_blocks)
         uncached = BetaTextBlockParam(type="text", text=uncached_user_block)
@@ -71,7 +81,7 @@ class Claude:
             message = await self.sdk.beta.messages.create(
                 model=self.config.model,
                 max_tokens=_MAX_TOKENS,
-                output_config={"effort": self.config.effort},
+                output_config=_output_config(self.config.effort, reply_schema),
                 betas=[_REFUSAL_FALLBACK_BETA],
                 fallbacks="default",
                 system=_text_blocks_cached_up_to_the_last(system_blocks),

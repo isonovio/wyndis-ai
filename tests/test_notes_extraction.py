@@ -3,6 +3,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import msgspec
+
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
@@ -18,6 +20,14 @@ _SPEAKERS = {"John246": _JOHN, "Alice_99": _ALICE}
 
 def _at(hour: int, minute: int) -> datetime:
     return datetime(2026, 12, 19, hour, minute, tzinfo=_ONE_HOUR_AHEAD)
+
+
+def _written(kind: str, name: str, statement: str, time: str = "2026-12-19 20:05") -> dict[str, str]:
+    return {"kind": kind, "name": name, "time": time, "statement": statement}
+
+
+def _reply(*statements: dict[str, str]) -> str:
+    return msgspec.json.encode({"statements": statements}).decode()
 
 
 class StatementExtractorTests(unittest.TestCase):
@@ -56,66 +66,99 @@ class StatementExtractorTests(unittest.TestCase):
         )
         self.assertEqual(request, expected)
 
-    def test_each_line_becomes_a_statement_about_the_account_behind_the_chat_name(self) -> None:
-        about_john = "viewer john246 | 2026-12-19 20:05 | comes from Germany"
-        reply = f"{about_john}\n\n topic running-jokes | 2026-12-19 21:06 | a | b \n"
+    def test_the_reply_schema_is_an_object_holding_a_list_of_four_part_statements(self) -> None:
+        schema = self.extractor.reply_schema
+        statement = {
+            "title": "_WrittenStatement",
+            "type": "object",
+            "properties": {
+                "kind": {"enum": ["topic", "viewer"]},
+                "name": {"type": "string"},
+                "time": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$"},
+                "statement": {"type": "string"},
+            },
+            "required": ["kind", "name", "time", "statement"],
+            "additionalProperties": False,
+        }
+        expected = {
+            "title": "_Reply",
+            "type": "object",
+            "properties": {"statements": {"type": "array", "items": {"$ref": "#/$defs/_WrittenStatement"}}},
+            "required": ["statements"],
+            "additionalProperties": False,
+            "$defs": {"_WrittenStatement": statement},
+        }
+        self.assertEqual(schema, expected)
+
+    def test_each_written_statement_becomes_a_statement_about_the_account_behind_the_chat_name(self) -> None:
+        reply = _reply(
+            _written("viewer", "john246", " comes from Germany "),
+            _written("topic", "running-jokes", 'chat calls it "the tradition"', time="2026-12-19 21:06"),
+        )
         expected = [
             Statement(_JOHN, _at(20, 5), "comes from Germany"),
-            Statement(Topic("running-jokes"), _at(21, 6), "a | b"),
+            Statement(Topic("running-jokes"), _at(21, 6), 'chat calls it "the tradition"'),
         ]
         self.assertEqual(self.parse(reply), expected)
 
-    def test_a_reply_of_nothing_gives_no_statements(self) -> None:
-        for reply in ("NOTHING", " nothing.\n", ""):
-            with self.subTest(reply=reply):
-                self.assertEqual(self.parse(reply), [])
+    def test_an_empty_list_gives_no_statements(self) -> None:
+        self.assertEqual(self.parse(_reply()), [])
 
-    def test_a_line_that_is_not_a_statement_is_dropped_with_a_warning_and_the_rest_kept(self) -> None:
-        reply = (
-            "Here are the statements:\nviewer John246 | 2026-12-19 20:05 | plays AWP\nviewer John246 | yesterday | old"
-        )
+    def test_a_reply_that_does_not_follow_the_schema_is_dropped_whole_with_a_warning(self) -> None:
+        cut_off = _reply(_written("viewer", "John246", "lives at 42 Imaginary Lane"))[:-9]
+        of_another_kind = _reply(_written("streamer", "Demo", "x"))
+        badly_timed = _reply(_written("viewer", "John246", "x", time="yesterday"))
+        for reply in ("", "NOTHING", cut_off, of_another_kind, badly_timed, '{"statements": [{"kind": "topic"}]}'):
+            with self.subTest(reply=reply), self.assertLogs(_LOGGER, "WARNING") as logs:
+                self.assertEqual(self.parse(reply), [])
+            self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:dropped a reply that does not follow the reply schema"])
+
+    def test_a_statement_that_fails_a_check_is_dropped_with_a_warning_and_the_rest_kept(self) -> None:
+        reply = _reply(_written("viewer", "bob", "old"), _written("viewer", "John246", "plays AWP"))
         with self.assertLogs(_LOGGER, "WARNING") as logs:
             self.assertEqual(self.parse(reply), [Statement(_JOHN, _at(20, 5), "plays AWP")])
-        self.assertEqual(len(logs.output), 2)
+        self.assertEqual(len(logs.output), 1)
 
     def test_a_topic_that_could_not_name_a_file_is_dropped(self) -> None:
         for topic in ("../jokes", "Running_Jokes", "bob lives at 42 Imaginary Lane"):
             with self.subTest(topic=topic), self.assertLogs(_LOGGER, "WARNING") as logs:
-                self.assertEqual(self.parse(f"topic {topic} | 2026-12-19 20:05 | x"), [])
+                self.assertEqual(self.parse(_reply(_written("topic", topic, "x"))), [])
             self.assertIn("cannot be a file name", logs.output[0])
 
     def test_a_statement_about_a_viewer_who_did_not_write_is_dropped(self) -> None:
         with self.assertLogs(_LOGGER, "WARNING") as logs:
-            self.assertEqual(self.parse("viewer bob | 2026-12-19 20:05 | lives in Oslo"), [])
+            self.assertEqual(self.parse(_reply(_written("viewer", "bob", "lives in Oslo"))), [])
         self.assertIn("a viewer who did not write in this stretch", logs.output[0])
 
     def test_a_warning_never_quotes_what_the_model_wrote(self) -> None:
-        lines = (
-            "bob lives at 42 Imaginary Lane",
-            "viewer bob | 2026-12-19 20:05 | lives at 42 Imaginary Lane",
-            "topic bob lives at 42 Imaginary Lane | 2026-12-19 20:05 | x",
-            "viewer John246 | 2026-12-18 20:05 | lives at 42 Imaginary Lane",
+        reply = _reply(
+            _written("viewer", "bob", "lives at 42 Imaginary Lane"),
+            _written("topic", "bob lives at 42 Imaginary Lane", "x"),
+            _written("viewer", "John246", "lives at 42 Imaginary Lane", time="2026-12-18 20:05"),
         )
         with self.assertLogs(_LOGGER, "WARNING") as logs:
-            self.assertEqual(self.parse("\n".join(lines)), [])
-        self.assertEqual(len(logs.output), 4)
+            self.assertEqual(self.parse(reply), [])
+        self.assertEqual(len(logs.output), 3)
         self.assertNotIn("Imaginary", "".join(logs.output))
         self.assertNotIn("bob", "".join(logs.output))
 
     def test_a_statement_timed_outside_the_stretch_is_dropped(self) -> None:
         for time in ("2026-12-19 20:00", "2026-12-19 21:07", "2026-12-18 20:30", "2026-13-40 20:30"):
             with self.subTest(time=time), self.assertLogs(_LOGGER, "WARNING"):
-                self.assertEqual(self.parse(f"viewer John246 | {time} | plays AWP"), [])
-        self.assertEqual(len(self.parse("viewer John246 | 2026-12-19 20:01 | plays AWP")), 1)
+                self.assertEqual(self.parse(_reply(_written("viewer", "John246", "plays AWP", time=time))), [])
+        self.assertEqual(
+            len(self.parse(_reply(_written("viewer", "John246", "plays AWP", time="2026-12-19 20:01")))), 1
+        )
 
-    def test_a_statement_that_is_too_long_is_dropped(self) -> None:
-        with self.assertLogs(_LOGGER, "WARNING"):
-            self.assertEqual(self.parse(f"viewer John246 | 2026-12-19 20:05 | {'x' * 301}"), [])
+    def test_a_statement_that_is_empty_too_long_or_more_than_one_line_is_dropped(self) -> None:
+        for statement in ("  ", "x" * 301, "plays AWP\nand rifles"):
+            with self.subTest(statement=statement[:20]), self.assertLogs(_LOGGER, "WARNING"):
+                self.assertEqual(self.parse(_reply(_written("viewer", "John246", statement))), [])
 
     def test_email_addresses_and_long_numbers_are_removed_unless_the_notes_contain_them(self) -> None:
-        reply = (
-            "viewer John246 | 2026-12-19 20:05 | can be reached at john@mail.example or +31 6 5550 0142\n"
-            "topic business | 2026-12-19 20:06 | business enquiries go to contact@agency.example"
+        reply = _reply(
+            _written("viewer", "John246", "can be reached at john@mail.example or +31 6 5550 0142"),
+            _written("topic", "business", "business enquiries go to contact@agency.example"),
         )
         texts = [statement.text for statement in self.parse(reply)]
         expected = ["can be reached at [removed] or [removed]", "business enquiries go to contact@agency.example"]

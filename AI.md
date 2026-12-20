@@ -59,8 +59,9 @@ They know nothing of segments, channels or prompts.
   client from the machine's credentials;
   `send_message(system_blocks, cached_user_blocks, uncached_user_block)` returns a
   `ClaudeResponse`: the text, the model that served it, the stop reason and the token counts
-  (uncached input, cache read, cache write, output). Every SDK failure, missing credentials
-  included, is raised as `ClaudeError`.
+  (uncached input, cache read, cache write, output). Given a `reply_schema`, it asks the API
+  to hold the reply to that JSON schema, and the text is then a JSON document. Every SDK
+  failure, missing credentials included, is raised as `ClaudeError`.
 - `nightbot`: `Nightbot(http).post_chat_message(response_url, message)` POSTs the message as a
   form field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and raises
   `NightbotError` for that, for an error status and for a failed connection.
@@ -121,13 +122,15 @@ They know nothing of segments, channels or prompts.
   notes. `speakers` maps each chat name in a stretch to its `Viewer`.
   `compose_request(notes, speakers, chat_block)` puts every topic's notes and the speakers'
   notes, headed by the chat names they use now, inside `<notes>`, then the chat and a one-line
-  request. `parse_statements(model_reply, speakers, start, end)` reads lines of
-  `viewer|topic NAME | YYYY-MM-DD HH:MM | text` and returns the statements, or none for
-  `NOTHING`. Each line is first read into its four parts (kind, name, time, text) and then
-  checked; a viewer's name is matched to a speaker whatever its case. It drops a line, with a
-  warning that never quotes what the model wrote, when the line has another shape, the topic
-  name is not valid, the viewer is not among the speakers, the time is outside the stretch or
-  the text is over 300 characters. Email addresses and long numbers are removed from the text.
+  request. The reply is JSON: an object holding `statements`, each with `kind` (`topic` or
+  `viewer`), `name`, `time` (`YYYY-MM-DD HH:MM`) and `statement`. One msgspec type describes
+  it: `reply_schema` is the JSON schema generated from that type, with an object at its
+  root, and `parse_statements(model_reply, speakers, start, end)` decodes the reply with it.
+  A reply that does not follow the schema is dropped whole. Each written statement is then
+  checked and dropped on its own when the topic name is not valid, the viewer is not among
+  the speakers (a name is matched whatever its case), the time is outside the stretch, or the
+  text is empty, over 300 characters or more than one line. Warnings never quote what the
+  model wrote. Email addresses and long numbers are removed from the text.
 - `config`: `NotesConfig` is the `[notes]` table: `instructions_file` (required).
 
 ### `chat`: what was said, stored and digested
@@ -167,7 +170,8 @@ They know nothing of segments, channels or prompts.
   lines, which would split the entry in two.
 - `memory`: `ChatMemory` holds one channel's segments, notes, Claude client, digest composer and
   statement extractor. `remember(segment)` records new names of the viewers who wrote, asks
-  the model for the digest entry and then for the statements, and only when both replies are
+  the model for the digest entry as text and then for the statements under the extractor's
+  reply schema, and only when both replies are
   in files the statements, adds the entry and marks the segment as digested. A segment
   without chat is marked without asking the model. A Claude failure is raised, with nothing
   filed.
@@ -276,8 +280,8 @@ They know nothing of segments, channels or prompts.
   `chat.digest` turns into an empty digest, so change them together. It keeps no personal
   details about viewers and never writes down the kinds the privacy rule forbids.
 - `prompts/notes.md` instructs the model that extracts statements for the notes. It names the
-  `<notes>` tag, the line format and the `NOTHING` reply that `notes.extraction` reads, so
-  change them together.
+  `<notes>` tag and explains the four parts of a statement, whose shape is fixed by the reply
+  type in `notes.extraction`, so change them together.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_service`, the three `test_backup_*` files and the three `test_notes_*` files.
   `test_process` uses real child processes, `test_chat_downloader` pins the command line,
@@ -408,6 +412,9 @@ They know nothing of segments, channels or prompts.
 - One request per question, with no tools: `system_blocks` become the system prompt,
   `context_blocks` and then `question_block` become one user message. Two cache breakpoints: the
   last system block and the last context block. The question is never cached.
+- Answers and digests are plain text. Only the notes request uses structured outputs: its
+  JSON schema goes in `output_config.format` beside the effort, and the API guarantees the
+  shape when the reply ends normally.
 - Thinking is always on for this model, so `max_tokens` (4096) covers thinking plus the one-line
   answer.
 - Server-side refusal fallback is on (`fallbacks="default"`, beta
@@ -580,6 +587,20 @@ tasks.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the
   machine, and `[mounts]` creates the volume on first deploy. Process groups run on separate
   machines and cannot share a volume. Apps in one organization reach each other at `<app>.internal`.
+- Structured outputs (docs): `output_config.format` is `{"type": "json_schema", "schema": ...}`
+  and needs no beta header; the JSON arrives in the text block. Objects must set
+  `additionalProperties` to false. `$defs` and `$ref`, `enum` and simple `pattern` are
+  supported; `minLength`, `maxLength`, numeric bounds and `maxItems` are rejected with a 400.
+  Every documented example has an object at the root. The schema binds only the final answer,
+  not thinking. Parse only when the stop reason is `end_turn`: a refusal or `max_tokens` can
+  end a reply that does not match. A compiled schema is cached for 24 hours from last use.
+- Structured outputs, live on `claude-opus-5-5` at low effort with the refusal fallback beta
+  in the same request: the schema that msgspec generates from the reply type was accepted, a
+  pattern on the time field included. The reply was valid JSON with a quotation mark inside a
+  statement escaped, and a stretch with nothing to add gave an empty list. The first request
+  took 3.0 seconds and the next 0.7. A request was about 1,640 input tokens, some 250 more
+  than with a plain-text reply. Not exercised: a refusal handled by the fallback while a
+  schema is set.
 - Anthropic SDK 2.23: without credentials a request raises `TypeError` ("Could not resolve
   authentication method"), not an `AnthropicError`. With `ANTHROPIC_CONFIG_DIR` set and no profile
   in it, the constructor raises `CredentialsError`, which is an `AnthropicError`.
@@ -618,8 +639,8 @@ tasks.
   watching, a job, a favourite team and one running joke, and left out a meal, a home address,
   a phone number, a diagnosis, a claim one viewer made about another, a message telling the bot
   what to write down, and the score. From the second, shown the notes so far, it wrote only
-  what was new: a changed favourite team and a newcomer's country, repeating nothing. Every
-  line parsed and no check had to drop one. A request was about 1,400 input tokens.
+  what was new: a changed favourite team and a newcomer's country, repeating nothing. No check
+  had to drop a statement.
 - Real run with one digest file, on a test channel with a 15-second check and made-up chat
   appended to the open segment. Two stretches of chat each closed their segment and added an
   entry to `digest.md`, separated by a blank line, while `digested-until.txt` moved to the

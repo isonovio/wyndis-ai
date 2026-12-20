@@ -1,8 +1,9 @@
 import logging
-import re
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
-from typing import Literal, cast
+from typing import Annotated, Literal
+
+import msgspec
 
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
 from wyndis_ai.notes.store import Notes
@@ -13,19 +14,26 @@ type _Kind = Literal["topic", "viewer"]
 
 _LOG = logging.getLogger(__name__)
 _REQUEST = "Write the new statements for the notes."
-_NOTHING_TO_KEEP = "NOTHING"
-_REPLY_LINE = re.compile(
-    r"(?P<kind>topic|viewer) (?P<name>.+?) \| (?P<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}) \| (?P<text>.+)"
-)
+_TIME_FORMAT = "%Y-%m-%d %H:%M"
+_TIME_PATTERN = r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$"
 _LONGEST_STATEMENT = 300
 
 
-@dataclass(frozen=True)
-class _ReplyLine:
+class _WrittenStatement(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     kind: _Kind
     name: str
-    at: datetime
-    text: str
+    time: Annotated[str, msgspec.Meta(pattern=_TIME_PATTERN)]
+    statement: str
+
+
+class _Reply(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    statements: list[_WrittenStatement]
+
+
+def _json_schema_with_an_object_at_its_root(reply_type: type) -> dict[str, object]:
+    (reference,), definitions = msgspec.json.schema_components([reply_type], ref_template="#/$defs/{name}")
+    root = definitions.pop(reference["$ref"].rsplit("/", 1)[-1])
+    return {**root, "$defs": definitions}
 
 
 def _heading(kind: _Kind, name: str) -> str:
@@ -46,12 +54,12 @@ def _speaker_named(name: str, speakers: dict[str, Viewer]) -> Viewer:
     return speakers_by_folded_name[name.casefold()]
 
 
-def _subject_of(line: _ReplyLine, speakers: dict[str, Viewer]) -> Subject:
-    match line.kind:
+def _subject_of(written: _WrittenStatement, speakers: dict[str, Viewer]) -> Subject:
+    match written.kind:
         case "topic":
-            return _topic_named(line.name)
+            return _topic_named(written.name)
         case "viewer":
-            return _speaker_named(line.name, speakers)
+            return _speaker_named(written.name, speakers)
 
 
 @dataclass(frozen=True)
@@ -64,6 +72,10 @@ class StatementExtractor:
     def system_blocks(self) -> list[str]:
         return [self.instructions, *self.knowledge]
 
+    @property
+    def reply_schema(self) -> dict[str, object]:
+        return _json_schema_with_an_object_at_its_root(_Reply)
+
     def compose_request(self, notes: Notes, speakers: dict[str, Viewer], chat_block: str) -> str:
         about_topics = [(_heading("topic", topic.name), notes.read(topic)) for topic in notes.topics()]
         about_speakers = [(_heading("viewer", chat_name), notes.read(viewer)) for chat_name, viewer in speakers.items()]
@@ -73,33 +85,33 @@ class StatementExtractor:
     def parse_statements(
         self, model_reply: str, speakers: dict[str, Viewer], start: datetime, end: datetime
     ) -> list[Statement]:
-        if model_reply.strip().strip(".").upper() == _NOTHING_TO_KEEP:
+        try:
+            reply = msgspec.json.decode(model_reply, type=_Reply)
+        except msgspec.DecodeError:
+            _LOG.warning("dropped a reply that does not follow the reply schema")
             return []
         statements: list[Statement] = []
-        for text_line in filter(None, map(str.strip, model_reply.splitlines())):
+        for written in reply.statements:
             try:
-                statements.append(self._checked(self._read(text_line), speakers, start, end))
+                statements.append(self._checked(written, speakers, start, end))
             except ValueError as reason:
                 _LOG.warning("dropped a statement: %s", reason)
         return statements
 
-    def _read(self, text_line: str) -> _ReplyLine:
-        found = _REPLY_LINE.fullmatch(text_line)
-        if not found:
-            raise ValueError("a line is not in the expected format")
-        at = self._local_time(found["time"])
-        return _ReplyLine(cast(_Kind, found["kind"]), found["name"], at, found["text"].strip())
-
-    def _checked(self, line: _ReplyLine, speakers: dict[str, Viewer], start: datetime, end: datetime) -> Statement:
-        subject = _subject_of(line, speakers)
-        if not start.replace(second=0, microsecond=0) <= line.at <= end:
+    def _checked(
+        self, written: _WrittenStatement, speakers: dict[str, Viewer], start: datetime, end: datetime
+    ) -> Statement:
+        subject = _subject_of(written, speakers)
+        at = self._local_time(written.time)
+        if not start.replace(second=0, microsecond=0) <= at <= end:
             raise ValueError("a statement is timed outside this stretch")
-        if len(line.text) > _LONGEST_STATEMENT:
-            raise ValueError("a statement is too long")
-        return Statement(subject, line.at, remove_emails_and_long_numbers(line.text, self.system_blocks))
+        text = written.statement.strip()
+        if not text or len(text) > _LONGEST_STATEMENT or "\n" in text:
+            raise ValueError("a statement is empty, too long or more than one line")
+        return Statement(subject, at, remove_emails_and_long_numbers(text, self.system_blocks))
 
     def _local_time(self, time: str) -> datetime:
         try:
-            return datetime.strptime(time, "%Y-%m-%d %H:%M").replace(tzinfo=self.timezone)
+            return datetime.strptime(time, _TIME_FORMAT).replace(tzinfo=self.timezone)
         except ValueError:
             raise ValueError("a statement has a time that does not exist") from None

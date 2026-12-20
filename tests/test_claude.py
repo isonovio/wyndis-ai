@@ -61,6 +61,14 @@ class ClaudeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request["fallbacks"], "default")
         self.assertEqual(request["betas"], ["server-side-fallback-2026-07-01"])
 
+    async def test_a_reply_schema_is_sent_as_the_json_format_beside_the_effort(self) -> None:
+        schema: dict[str, object] = {"type": "object", "properties": {}, "additionalProperties": False}
+        create = AsyncMock(return_value=_message(_text("{}")))
+        await _claude(create).send_message(["SYSTEM"], [], "UNCACHED", reply_schema=schema)
+        assert create.await_args
+        expected = {"effort": "low", "format": {"type": "json_schema", "schema": schema}}
+        self.assertEqual(create.await_args.kwargs["output_config"], expected)
+
     async def test_response_joins_text_blocks_and_reports_token_usage(self) -> None:
         thinking = SimpleNamespace(type="thinking", thinking="")
         response, _ = await self.send(_message(thinking, _text("Mir"), _text("age")))

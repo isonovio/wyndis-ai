@@ -20,8 +20,8 @@ The bot's memory is built: one digest file per channel and notes per subject, bo
 a segment closes. A channel's web pages are built too: the service keeps a local copy of each
 and the bot answers from it, which has run against the archive site with a real model call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
-interface that names no provider. Only the `transcribe` command uses it so far, and it has
-transcribed no real audio.
+interface that names no provider. Only the `transcribe` command uses it so far. It has
+transcribed real stream audio, and its settings were chosen on a sample of eight minutes.
 `TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
@@ -107,8 +107,9 @@ They know nothing of segments, channels or prompts.
 - `cloudflare_whisper`: `CloudflareWhisper(http, account_id, api_token)` is the `Transcriber`
   for `whisper-large-v3-turbo` on Cloudflare Workers AI; `from_environment(http)` reads
   `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. It posts the file in base64 with its
-  decoding settings: English, and no conditioning on previous text, which is whisper.cpp's
-  `-mc 0`. An utterance is a segment of the reply with its text trimmed, blank ones left
+  decoding settings: English, no conditioning on previous text, which is whisper.cpp's
+  `-mc 0`, and the voice-activity filter, so that silence, noise and music give no
+  utterances. An utterance is a segment of the reply with its text trimmed, blank ones left
   out; a reply with text and no segments gives one utterance at the start. A reply that
   reports failure, an error status, an unreadable reply and a failed connection are each
   raised on one line, with the status first where there is one. The token is left out of
@@ -752,16 +753,26 @@ review tasks.
   moves there next. `chat` keeps its line format, its capture, its closing rule and its
   memory; `speech` adds its own. The two never import each other.
 - Capture: Streamlink `audio_only`, cut into chunks of 30 s or less, transcribed by hosted
-  Whisper and appended as entries. Audio is not kept.
+  Whisper and appended as entries. Audio is not kept. Cloudflare takes the stream's own
+  MPEG-TS, so a chunk needs no re-encoding. Open for the capture step: where to cut, since
+  the voice-activity filter can drop a word or two at the edge of a chunk.
 - The provider is Cloudflare Workers AI, tried first because it is the only fast one that
   takes both whisper.cpp settings as request parameters, and it adds a voice-activity filter.
   It has `large-v3-turbo` only, while the existing transcripts were made with `large-v3`
-  (`-l en -mc 0 -et 2.8` on 16 kHz mono audio). Groq is the alternative with `large-v3`;
-  there a repetitive segment can only be dropped after the fact. The rest of the service
-  sees a `Transcriber`, so the provider is one module to replace.
-- Still to be found on real chunks: the `compression_ratio_threshold` that stands in for
-  `-et 2.8`, whether the voice-activity filter helps on music, and which audio formats and
-  sizes Cloudflare takes, which its docs do not say.
+  (`-l en -mc 0 -et 2.8` on 16 kHz mono audio). On six minutes of stream speech the two
+  differed in about one word in six, with neither plainly the better: names and game terms
+  went wrong in both, and turbo wrote 15 s of what reads as teammates' callouts where
+  `large-v3` wrote nothing. That sample was not of the two channels, and nobody listened to
+  it. Groq is the alternative with `large-v3`; there a repetitive segment can only be
+  dropped after the fact. The rest of the service sees a `Transcriber`, so the provider is
+  one module to replace.
+- Decoding settings: the voice-activity filter is on. Without it Whisper writes "Thank you."
+  for silence and noise and invents a line for instrumental music, and it retries a doubtful
+  segment at a higher temperature, so the same audio gives different text each time. With
+  it those chunks come back empty, nothing was retried and a request is faster; the price
+  is a word or two lost at the edge of some chunks. `compression_ratio_threshold`, the
+  nearest thing to `-et 2.8`, stays at its default: no segment came near it, and lowering
+  it only added retries.
 - A speech segment closes by age, about an hour, or when the stream ends, because speech runs
   about 11,000 tokens per stream hour. The last closed hour stays verbatim in the prompt.
 - The speech capture knows whether the channel is live. Chat's closing rule asks it, through
@@ -980,6 +991,42 @@ review tasks.
   `401: Authentication error`; an ID in another form gets a 404 "Could not route". The
   `transcribe` command, given such a token and 6 s of synthetic speech as a 125 KB FLAC file,
   printed `wyndis-ai: 401: Authentication error` and left with exit code 1.
+- Cloudflare Whisper on real audio (December 2026, through the `transcribe` command and a
+  scratch script): three minutes each of a streamer playing Counter-Strike with teammates
+  and of a tournament broadcast with two casters, one minute of instrumental music, 30 s of
+  digital silence and 30 s of pink noise, in chunks of 30 s. About 185 requests and 100
+  audio minutes, which is 5 cents or half of the free daily allowance.
+  - Formats: the same 30 s was accepted as FLAC, WAV, MP3, Ogg Opus, WebM Opus, M4A, ADTS AAC
+    and MPEG-TS holding the stream's own AAC (48 kHz stereo, about 195 kbit/s, 0.9 MB). Bytes
+    straight from Streamlink, cut at a multiple of 188 so that the first program table came
+    83 packets in, were accepted too, and the duration in the reply matched ffprobe's.
+  - Size: three minutes in one request worked as 5.5 MB of MPEG-TS and as 34.6 MB of WAV,
+    each answered in about 20 s.
+  - The reply holds more than the docs list: `usage` with `neurons`, and a `word_count` in
+    each segment. `neurons` was 23.33 for 30 s, the documented 46.63 a minute, with the
+    voice-activity filter as without it: the whole duration is billed.
+  - With the filter the timings of the segments are still those of the file as sent, and
+    `transcription_info.duration_after_vad` tells how much of it was taken for speech.
+  - A chunk of 30 s took a median of 3.7 s without the filter (90th percentile 6.7 s,
+    longest 10.4 s) and 2.8 s with it (4.3 s, 8.9 s), four requests at a time.
+  - Without the filter one file gave a different text on each of three tries in a row,
+    because its first segment was decoded at temperature 0.6; one try wrote "no" 28 times
+    with a compression ratio of 1.86. Of the speech segments, 20 of 273 were decoded above
+    temperature zero without the filter and none of 268 with it.
+  - Silence, noise and music without the filter: "Thank you." for the silence, the noise
+    and one music chunk and "I'm going to show you how to do it." for the other, each with
+    a `no_speech_prob` of 0, so that field cannot sort them out. whisper.cpp `large-v3`
+    wrote "Thank you." for the silence and the noise as well. With the filter three of the
+    four came back empty and one music chunk kept a "Thank you." from 1.1 s taken for
+    speech. `hallucination_silence_threshold` 2 emptied one reply of eight.
+  - Against whisper.cpp `large-v3 -mc 0 -et 2.8` on the same twelve speech chunks, counted
+    in words without case and punctuation, the median difference was 16% without the filter
+    and 18% with it. A `compression_ratio_threshold` of 2.0 or 1.8 changed the text only on
+    the two chunks where the default's own two runs differed; the highest ratio of any
+    segment in those runs was 1.75.
+  - With the filter the twelve chunks came to 866 words against 878 without it. It dropped
+    an exclamation at the start of one chunk, two words at the start of another and the
+    last second or two of three, and in one chunk it wrote 36 words against 24.
 - Other hosted Whisper (provider pages, December 2026), per audio hour: Groq
   `large-v3-turbo` $0.04 and `large-v3` $0.111, at least 10 s billed per request; DeepInfra
   $0.012 and $0.027; OVHcloud, in the EU, $0.051 and $0.163. None of the three takes a

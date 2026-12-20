@@ -10,7 +10,12 @@ from wyndis_ai.client.environment import read_environment_variables
 from wyndis_ai.client.transcription import TranscriptionError, Utterance
 
 _URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/openai/whisper-large-v3-turbo"
-_DECODING_SETTINGS: dict[str, object] = {"task": "transcribe", "language": "en", "condition_on_previous_text": False}
+_DECODING_SETTINGS: dict[str, object] = {
+    "task": "transcribe",
+    "language": "en",
+    "condition_on_previous_text": False,
+    "vad_filter": True,
+}
 
 
 class _Segment(msgspec.Struct):

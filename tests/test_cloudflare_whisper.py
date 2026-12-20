@@ -60,6 +60,7 @@ class CloudflareWhisperTests(unittest.IsolatedAsyncioTestCase):
             "task": "transcribe",
             "language": "en",
             "condition_on_previous_text": False,
+            "vad_filter": True,
         }
         self.assertEqual(msgspec.json.decode(request.content), expected)
 

@@ -67,6 +67,11 @@ They know nothing of segments, channels or prompts.
 - `nightbot`: `Nightbot(http).post_chat_message(response_url, message)` POSTs the message as a
   form field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and raises
   `NightbotError` for that, for an error status and for a failed connection.
+- `web`: `Web(http).fetch_text(url)` returns the text of a page. It asks only for `https://`
+  addresses, follows no redirect, and takes any `text/` type but `text/html`, so a site's
+  error or fallback page is not mistaken for the text. The page must be UTF-8, not blank
+  and at most 500,000 bytes, which it stops reading beyond. Every refusal and failure is
+  raised as `WebError` with one line that starts with the address.
 - `object_storage`: the only module that imports obstore. `ObjectStorage.from_environment()`
   builds an S3 client for Tigris from the four variables that `fly storage create` sets on an
   app (`BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`), with
@@ -301,7 +306,7 @@ every question.
   `test_answer_service`, the three `test_backup_*` files and the three `test_notes_*` files.
   `test_process` uses real child processes, `test_chat_downloader` pins the command line,
   `test_capture` replaces `download_chat` with an in-process fake, `test_claude` hands `Claude`
-  a fake SDK object, `test_nightbot` gives the HTTP client a mock transport,
+  a fake SDK object, `test_nightbot` and `test_web` give the HTTP client a mock transport,
   `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an
   address nothing listens to, and `test_streamlink` and `test_consolidation` replace the
   process reader, the streaming check and the Claude client, so no test reaches the network.
@@ -828,6 +833,11 @@ review tasks.
   the refusal fallback beta in the same request. The first request wrote 1,783 tokens, all
   under the one-hour lifetime. The same context with another question read all 1,783 and
   wrote nothing. One more chat block read the 1,783 and wrote only its own 41.
+- httpx2 2.18: a client follows no redirect unless told to, `raise_for_status` raises for a
+  redirect as for an error status, with a message of several lines, and a timeout's message
+  is empty. Through `client.web`, a plain-text file on a public site was returned, and an
+  HTML page, a redirect, a file over 500,000 bytes and an unknown host were each refused in
+  one line.
 - Prices per million tokens (docs, December 2026). `claude-opus-5-5`: input $4, 5-minute cache
   write $5, 1-hour write $8, cache read $0.20, output $20. `claude-sonnet-5-5`: half of each.
   `claude-haiku-5-5`: $0.10, $0.125, $0.20, $0.01 and $0.50, and five times those for a

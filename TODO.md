@@ -13,7 +13,8 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Archive answers
 
-- [ ] Knowledge from the web: an `https://` entry is mirrored to a file under the data folder, refreshed at start and on a timer, keeping the last good copy; the archive summary listed that way for both channels
+- [ ] Web mirror: each listed `https://` address is fetched into a file under the data folder at start and on a timer, written in one rename; a failed fetch keeps the last good copy
+- [ ] A knowledge entry may be an `https://` address: its mirror goes into the answer prompt as reference material, not as instructions, and its links may not be posted; the mirror job in the supervisor; the archive summary listed for both channels
 
 ## Speech
 

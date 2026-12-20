@@ -6,10 +6,6 @@ Steps in order; each is one reviewable change with its own check.
 
 - [ ] `forget` command: remove a viewer's notes on disk and in the bucket
 
-## Speech
-
-- [ ] Run on a live channel, and read its speech against what was said, since turbo was only compared on other channels
-
 ## Release
 
 - [ ] Deploy: the app's bucket and its four secrets from `fly storage create -a <app>`, the Cloudflare account ID and token as secrets, Dockerfile, `fly.toml` with a `kill_timeout` that leaves time for the upload at shutdown and a restart policy that keeps restarting a start the backup refused, CI that tests then deploys; remove `capture-test/`

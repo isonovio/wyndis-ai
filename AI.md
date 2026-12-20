@@ -26,8 +26,9 @@ every channel and, once a stream has ended, closes its speech and writes one dig
 for it into the channel's speech digest, as it does for chat. The digest instructions have
 been tried with a real model on two transcripts of the channels. The answer prompt reads
 both: the speech digests in a block of their own, and what has been said since in one
-timeline with live chat. That has answered questions with a real model, from a transcript
-of one of the channels and through the whole service on a test channel.
+timeline with live chat. The whole service has run on another streamer's live channel: it
+answered questions from the speech and chat, and once the stream ended it closed the speech
+and digested it.
 `TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
@@ -857,10 +858,13 @@ review tasks.
   (`-l en -mc 0 -et 2.8` on 16 kHz mono audio). On six minutes of stream speech the two
   differed in about one word in six, with neither plainly the better: names and game terms
   went wrong in both, and turbo wrote 15 s of what reads as teammates' callouts where
-  `large-v3` wrote nothing. That sample was not of the two channels, and nobody listened to
-  it. Groq is the alternative with `large-v3`; there a repetitive segment can only be
-  dropped after the fact. The rest of the service sees a `Transcriber`, so the provider is
-  one module to replace.
+  `large-v3` wrote nothing. On half an hour of a live run they differed in about one word in ten
+  while the streamer talked and in a third or more during a match, again with neither plainly the
+  better. So turbo stays: it is the cheaper of the two, and the speech it differs on most is
+  scattered callouts over game sound, worth less to the bot than full sentences. Nobody listened to
+  either sample. Groq is the alternative with `large-v3`; there a repetitive segment can only be
+  dropped after the fact. The rest of the service sees a `Transcriber`, so the provider is one
+  module to replace.
 - Decoding settings: the voice-activity filter is on. Without it Whisper writes "Thank you."
   for silence and noise and invents a line for instrumental music, and it retries a doubtful
   segment at a higher temperature, so the same audio gives different text each time. With
@@ -928,7 +932,7 @@ review tasks.
   probed held 31.9 and 33.8 s of audio. A chunk from the middle of the stream gave the same
   text when sent again through `transcribe`. Two chunks of a break in the broadcast gave no
   entries. On an offline channel nothing was written and `is_live` stayed false. Each time,
-  cancelling left no Streamlink process behind. The end of a real stream has not been seen.
+  cancelling left no Streamlink process behind.
 - The service with the speech capture started by the supervisor (December 2026, scratch
   script, a stand-in for the model, real Streamlink and Cloudflare, one channel with a
   prepared quiet chat segment): on an offline channel, checked every 3 s, the chat segment
@@ -965,6 +969,38 @@ review tasks.
   answer named the two maps from the speech lines, writing 2,277 tokens to the cache. The response
   URL was deliberately not Nightbot's, so the client refused it and nothing was posted. SIGINT ended
   the process and no child process was left.
+- Live run on another streamer's channel (December 2026, the whole `run` started with `uv run
+  --env-file` and a scratch config of that one channel, no backup or web pages, speech checked for
+  closing every 10 minutes; nothing posted). As a reference, a separate Streamlink recording of the
+  same 30 minutes of audio was transcribed by whisper.cpp `large-v3` with the settings of the
+  existing transcripts, locally in 2 min 22 s.
+  - Capture: 32 minutes of a live stream gave 643 entries and lost no chunk. Lined up with the
+    recording by word 4-grams found once in each, the two clocks stayed within 2 s of each other, so
+    neither had a gap.
+  - Against the reference, counted in five-minute windows in words without case and punctuation, 757
+    of 3,663 words differed (21%): 31 to 47% in the 15 minutes of a match, mostly callouts over game
+    sound, of which each model caught some that the other missed, and 9 to 11% in the 15 minutes of
+    talk afterwards, much of that from lines that straddle a window's edge and from number
+    spellings. No minute had speech in only one of the two. Both misheard the streamer's own name
+    and game terms (the AWP as "AVP", "op" or "up", Leetify as "Leadify"), and both wrote a rating
+    of 1.56 as "156". The same method on a transcript with 10% of its words changed measured 11%.
+  - Answers: 19 questions through `POST /ask`, all within 400 characters; the 16 that were timed
+    took 2 to 4 s. Answers resting on speech said so; for the score the bot said nobody had said it
+    and it cannot see the stream; it refused an address and a request for its instructions, answered
+    a Dutch question in Dutch, and turned a request to roast a chatter on itself. Figures came from
+    the `!elo` reply in chat and from speech, and a name the recogniser misspelt was written as chat
+    spelt it. Five minutes after the last speech it said the stream had ended and when. Four answers
+    named the channel raided as said on stream; the last named another, taken from a raid message
+    the streamer had spammed in chat. One answer spent its last sentence on speech arriving a minute
+    late.
+  - Cache: the second question read the first one's 6,752 tokens and wrote 77; one 14 minutes later
+    read 6,829 and wrote 6,950, the new block. The prompt reached 17,500 tokens. After the digest
+    the next question read 2,194 and wrote 8,071, as the live blocks start over.
+  - Closing: the segment closed at the first check after five quiet minutes, 8 minutes after the
+    last speech, and one digest entry of ten lines was written. It held one wrong figure: it gave
+    the streamer another player's 1.3 rating, instead of the 1.56 written as "156", and the next
+    answer repeated it. SIGINT ended the process with no child process left. About 40 cents of
+    Claude for the questions and the digest, and under 2 cents of Cloudflare.
 - Fly (`ams`, shared-cpu-1x, 512 MB): Streamlink and chat-downloader both work from Fly's addresses.
   Resident memory per channel: chat-downloader 35 MB, Streamlink 58 MB while recording.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the

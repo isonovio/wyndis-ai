@@ -8,6 +8,8 @@ from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import Prompt, Question
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.segments import Segment, Segments
+from wyndis_ai.notes.statements import Statement, Topic, Viewer
+from wyndis_ai.notes.store import Notes
 
 
 class ChannelPromptComposerTests(unittest.TestCase):
@@ -22,7 +24,8 @@ class ChannelPromptComposerTests(unittest.TestCase):
         channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam")
         self.segments = Segments(folder / "chat")
         config = AnswerConfig(str(folder / "instructions.md"))
-        self.composer = ChannelPromptComposer(config, channel, self.segments)
+        self.notes = Notes(folder / "notes", channel.zone_info)
+        self.composer = ChannelPromptComposer(config, channel, self.segments, self.notes)
 
     def compose_at(self, minute: int) -> Prompt:
         return self.composer.compose(Question("Viewer9", "what map is this?", minute_after_start(minute)))
@@ -89,3 +92,30 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.assertEqual(self.compose_at(5).context_blocks, [])
         self.append_chat(segment, 6, "one")
         self.assertEqual(len(self.compose_at(10).context_blocks), 1)
+
+    def test_notes_about_the_topics_and_the_people_in_chat_go_before_the_question(self) -> None:
+        segment = self.segments.start_segment(minute_after_start(0))
+        self.append_chat(segment, 1, "hi")
+        at = minute_after_start(-600)
+        self.notes.append(
+            [
+                Statement(Viewer("200000001", "viewer1"), at, "comes from Germany"),
+                Statement(Viewer("300000009", "someone_else"), at, "comes from Peru"),
+                Statement(Topic("running-jokes"), at, "gg after every round"),
+            ]
+        )
+        prompt = self.compose_at(5)
+        expected = (
+            "<community_notes>\n"
+            "topic running-jokes\n2026-12-19 10:00 gg after every round\n\n"
+            "viewer Viewer1\n2026-12-19 10:00 comes from Germany\n\n"
+            "viewer someone_else\n2026-12-19 10:00 comes from Peru\n"
+            "</community_notes>"
+        )
+        self.assertEqual(prompt.notes_block, expected)
+        self.assertTrue(prompt.uncached_block.startswith(expected) and prompt.uncached_block.endswith("</question>"))
+        self.assertEqual(len(prompt.context_blocks), 1)
+
+    def test_without_notes_the_prompt_has_no_notes_block(self) -> None:
+        self.segments.start_segment(minute_after_start(0))
+        self.assertEqual(self.compose_at(5).notes_block, "")

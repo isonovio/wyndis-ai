@@ -12,6 +12,7 @@ from wyndis_ai.chat.segments import Segments
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.object_storage import ObjectStorageError
 from wyndis_ai.config import Config, load_config
+from wyndis_ai.notes.store import Notes
 from wyndis_ai.supervisor import run_service
 
 app = typer.Typer(add_completion=False)
@@ -31,7 +32,8 @@ def _format_blocks(title: str, blocks: list[str]) -> list[str]:
 def _format_prompt(prompt: Prompt) -> str:
     system = _format_blocks("system", prompt.system_blocks)
     context = _format_blocks("context", prompt.context_blocks)
-    return "\n".join([*system, *context, f"=== question\n{prompt.question_block}"])
+    notes = [f"=== notes\n{prompt.notes_block}"] if prompt.notes_block else []
+    return "\n".join([*system, *context, *notes, f"=== question\n{prompt.question_block}"])
 
 
 def _format_claude_response(response: ClaudeResponse) -> str:
@@ -49,7 +51,7 @@ def _send_to_claude(config: Config, prompt: Prompt) -> ClaudeResponse:
         claude.send_message(
             system_blocks=prompt.system_blocks,
             cached_user_blocks=prompt.context_blocks,
-            uncached_user_block=prompt.question_block,
+            uncached_user_block=prompt.uncached_block,
         )
     )
 
@@ -74,7 +76,8 @@ def replay(
         channel = config.channel(channel_name)
         asked = Question(asker, question, _parse_moment(at, channel.zone_info))
         segments = Segments(config.chat_folder(channel))
-        prompt = ChannelPromptComposer(config.answer, channel, segments).compose(asked)
+        notes = Notes(config.notes_folder(channel), channel.zone_info)
+        prompt = ChannelPromptComposer(config.answer, channel, segments, notes).compose(asked)
         typer.echo(_format_prompt(prompt))
         if send:
             typer.echo(_format_claude_response(_send_to_claude(config, prompt)))

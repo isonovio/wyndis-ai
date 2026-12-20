@@ -18,6 +18,7 @@ from wyndis_ai.chat.messages import Author, ChatMessage
 from wyndis_ai.chat.segments import Segments
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
+from wyndis_ai.notes.store import Notes
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
@@ -37,7 +38,8 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         channel = Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")])
         segments = Segments(folder / "chat")
         self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).chat
-        prompt_composer = ChannelPromptComposer(AnswerConfig(str(folder / "instructions.md")), channel, segments)
+        notes = Notes(folder / "notes", UTC)
+        prompt_composer = ChannelPromptComposer(AnswerConfig(str(folder / "instructions.md")), channel, segments, notes)
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))
         self.post_chat_message = AsyncMock()
         self.log = AnswerLog(folder / "answers")

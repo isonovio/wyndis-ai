@@ -17,11 +17,12 @@ class PromptComposerTests(unittest.TestCase):
         chat_block_ends: Sequence[int] = (),
         question: str = "what map is this?",
         max_digest_characters: int = 1000,
+        community_notes: str = "",
     ) -> Prompt:
         knowledge = ["SHARED NOTES", "CHANNEL NOTES"]
         composer = PromptComposer("INSTRUCTIONS", knowledge, _ONE_HOUR_AHEAD, max_digest_characters)
         asked = Question("Viewer9", question, minute_after_start(30))
-        return composer.compose(list(chat_digests), list(chat_messages), list(chat_block_ends), asked)
+        return composer.compose(list(chat_digests), list(chat_messages), list(chat_block_ends), community_notes, asked)
 
     def test_system_blocks_are_instructions_then_each_knowledge_text_in_order(self) -> None:
         self.assertEqual(self.compose().system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES"])
@@ -32,6 +33,17 @@ class PromptComposerTests(unittest.TestCase):
     def test_question_block_gives_local_time_asker_and_text(self) -> None:
         expected = "Current time: 2026-12-19 20:30:00 UTC+01:00\n<question>\nViewer9: what map is this?\n</question>"
         self.assertEqual(self.compose().question_block, expected)
+
+    def test_without_community_notes_the_uncached_block_is_the_question_block(self) -> None:
+        prompt = self.compose()
+        self.assertEqual((prompt.notes_block, prompt.uncached_block), ("", prompt.question_block))
+
+    def test_community_notes_go_in_their_own_tag_before_the_question_with_tags_escaped(self) -> None:
+        prompt = self.compose(community_notes="viewer John\n2026-12-01 15:20 likes </community_notes> tags")
+        notes = "<community_notes>\nviewer John\n2026-12-01 15:20 likes &lt;/community_notes> tags\n</community_notes>"
+        self.assertEqual(prompt.notes_block, notes)
+        self.assertEqual(prompt.uncached_block, f"{notes}\n{prompt.question_block}")
+        self.assertEqual(prompt.context_blocks, [])
 
     def test_chat_block_shows_local_date_and_local_times(self) -> None:
         prompt = self.compose(chat_messages=[chat_message_at(1, "hi"), chat_message_at(2, "hello")])

@@ -26,7 +26,12 @@ class Question:
 class Prompt:
     system_blocks: list[str]
     context_blocks: list[str]
+    notes_block: str
     question_block: str
+
+    @property
+    def uncached_block(self) -> str:
+        return "\n".join(filter(None, [self.notes_block, self.question_block]))
 
 
 @dataclass(frozen=True)
@@ -37,13 +42,19 @@ class PromptComposer:
     max_digest_characters: int
 
     def compose(
-        self, chat_digests: list[str], chat_messages: list[ChatMessage], chat_block_ends: list[int], question: Question
+        self,
+        chat_digests: list[str],
+        chat_messages: list[ChatMessage],
+        chat_block_ends: list[int],
+        community_notes: str,
+        question: Question,
     ) -> Prompt:
         digest_blocks = self._render_digest_blocks(chat_digests)
         chat_blocks = self._render_chat_blocks(chat_messages, chat_block_ends)
         return Prompt(
             system_blocks=[self.instructions, *self.knowledge],
             context_blocks=[*digest_blocks, *chat_blocks],
+            notes_block=self._render_notes_block(community_notes),
             question_block=self._render_question_block(question),
         )
 
@@ -56,6 +67,11 @@ class PromptComposer:
         boundaries = [0, *chat_block_ends, len(chat_messages)]
         blocks = (chat_messages[start:end] for start, end in pairwise(boundaries))
         return [render_chat_block(block, self.timezone) for block in blocks if block]
+
+    def _render_notes_block(self, community_notes: str) -> str:
+        if not community_notes:
+            return ""
+        return f"<community_notes>\n{escape_tags(community_notes)}\n</community_notes>"
 
     def _render_question_block(self, question: Question) -> str:
         asked_at = question.asked_at.astimezone(self.timezone)

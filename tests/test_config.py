@@ -59,7 +59,9 @@ class LoadConfigTests(unittest.TestCase):
         config = self.load(_ONE_CHANNEL)
         self.assertEqual(config.data_dir, str(self.folder))
         self.assertEqual(config.chat, ChatConfig(str(self.folder / "prompts/digest.md"), 60, 5))
-        self.assertEqual(config.answer, AnswerConfig(str(self.folder / "prompts/instructions.md"), 100_000, 200))
+        self.assertEqual(
+            config.answer, AnswerConfig(str(self.folder / "prompts/instructions.md"), 100_000, 20_000, 200)
+        )
         self.assertEqual(config.server, ServerConfig(8080))
         self.assertEqual(config.claude, ClaudeConfig("claude-opus-5-5", "low"))
         self.assertEqual(config.channels[0].timezone, "UTC")
@@ -78,6 +80,7 @@ instructions_file = "notes.md"
 [answer]
 instructions_file = "instructions.md"
 max_digest_characters = 5000
+max_notes_characters = 300
 max_answers_per_day = 20
 
 [server]
@@ -90,7 +93,7 @@ effort = "medium"
         config = self.load(tables + _ALICE)
         self.assertEqual(config.chat, ChatConfig(str(self.folder / "digest.md"), 30, 2.5))
         self.assertEqual(config.notes, NotesConfig(str(self.folder / "notes.md")))
-        self.assertEqual(config.answer, AnswerConfig(str(self.folder / "instructions.md"), 5000, 20))
+        self.assertEqual(config.answer, AnswerConfig(str(self.folder / "instructions.md"), 5000, 300, 20))
         self.assertEqual(config.server, ServerConfig(9000))
         self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
 
@@ -129,6 +132,7 @@ effort = "medium"
             ("[chat]", "minutes_between_checks = 0"),
             ("[chat]", "quiet_minutes = -1"),
             ("[answer]", "max_digest_characters = 0"),
+            ("[answer]", "max_notes_characters = 0"),
             ("[answer]", "max_answers_per_day = -1"),
         ):
             with self.subTest(setting=setting), self.assertRaises(ValueError):

@@ -39,7 +39,7 @@ class AnswerService:
             response = await self.claude.send_message(
                 system_blocks=prompt.system_blocks,
                 cached_user_blocks=prompt.context_blocks,
-                uncached_user_block=prompt.question_block,
+                uncached_user_block=prompt.uncached_block,
             )
             chat_message = sanitise_for_chat(response.text, prompt.system_blocks)
             if chat_message:

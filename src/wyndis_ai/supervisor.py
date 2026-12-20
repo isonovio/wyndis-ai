@@ -114,7 +114,12 @@ def _answer_service(
     config: Config, captures: dict[str, ChatCapture], claude: Claude, nightbot: Nightbot
 ) -> AnswerService:
     prompt_composers = {
-        channel.name: ChannelPromptComposer(config.answer, channel, captures[channel.name].segments)
+        channel.name: ChannelPromptComposer(
+            config.answer,
+            channel,
+            captures[channel.name].segments,
+            Notes(config.notes_folder(channel), channel.zone_info),
+        )
         for channel in config.channels
     }
     return AnswerService(

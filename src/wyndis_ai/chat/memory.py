@@ -5,22 +5,13 @@ from datetime import UTC, datetime
 from wyndis_ai.chat.digest import DigestComposer
 from wyndis_ai.chat.messages import ChatMessage, render_chat_block
 from wyndis_ai.chat.segments import Segment, Segments
+from wyndis_ai.chat.viewers import viewers_by_chat_name
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.statements import Statement, Viewer
 from wyndis_ai.notes.store import Notes
 
 _LOG = logging.getLogger(__name__)
-
-
-def _viewers_by_chat_name(chat_messages: list[ChatMessage]) -> dict[str, Viewer]:
-    viewers: dict[str, Viewer] = {}
-    for author in (message.author for message in chat_messages):
-        try:
-            viewers.setdefault(author.display_name, Viewer(author.id, author.name))
-        except ValueError:
-            _LOG.warning("no notes for an author whose id or login is not in Twitch's form")
-    return viewers
 
 
 @dataclass(frozen=True)
@@ -39,7 +30,7 @@ class ChatMemory:
         self.segments.record_digest_of(segment, entry)
 
     async def _digest_and_statements_of(self, chat_messages: list[ChatMessage]) -> tuple[str, list[Statement]]:
-        speakers = _viewers_by_chat_name(chat_messages)
+        speakers = viewers_by_chat_name(chat_messages)
         self.notes.record_names(speakers.values(), chat_messages[0].at)
         return await self._digest(chat_messages), await self._extract_statements(chat_messages, speakers)
 

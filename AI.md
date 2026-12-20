@@ -104,7 +104,8 @@ They know nothing of segments, channels or prompts.
 
 ### `notes`: dated statements per subject
 
-`chat.memory` writes to it when a segment closes. Nothing reads it for answers yet.
+`chat.memory` writes to it when a segment closes, and `answer.relevant_notes` reads it for
+every question.
 
 - `statements`: a subject is a `Topic(name)` or a `Viewer(id, name)`, where `id` is the Twitch
   account ID and `name` the login. Each raises `ValueError` unless it could be part of a plain
@@ -117,7 +118,9 @@ They know nothing of segments, channels or prompts.
   `append(statements)` adds each statement as a line at the end of its subject's file,
   rewriting the file in one rename. `record_names(viewers, at)` appends `now goes by <login>`
   for each viewer who has notes under no such name yet. `read(subject)` returns one file's
-  text and `topics()` lists the topics.
+  text, `topics()` lists the topics, `viewers()` lists the viewers with notes under the name
+  each was last seen with, and `subjects_latest_first()` orders both by when their file last
+  changed.
 - `extraction`: `StatementExtractor(instructions, knowledge, timezone)` is pure but for reading
   notes. `speakers` maps each chat name in a stretch to its `Viewer`.
   `compose_request(notes, speakers, chat_block)` puts every topic's notes and the speakers'
@@ -168,6 +171,9 @@ They know nothing of segments, channels or prompts.
   reply is empty or `NOTHING`. That text is one digest entry. Email addresses and long numbers
   are removed from the reply unless the instructions or notes contain them, and so are blank
   lines, which would split the entry in two.
+- `viewers`: `viewers_by_chat_name(chat_messages)` maps each author's name as shown in chat to
+  the `Viewer` behind it, in order of first appearance. An author whose ID or login is not in
+  Twitch's form is left out with a warning.
 - `memory`: `ChatMemory` holds one channel's segments, notes, Claude client, digest composer and
   statement extractor. `remember(segment)` records new names of the viewers who wrote, asks
   the model for the digest entry as text and then for the statements under the extractor's
@@ -210,15 +216,19 @@ They know nothing of segments, channels or prompts.
 
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
   channel's fixed parts, `knowledge` being a list of texts.
-  `compose(chat_digests, chat_messages, chat_block_ends, question)` is pure and returns a `Prompt`
-  of `system_blocks`, `context_blocks` and `question_block`; `Question` is the asker, the text and
-  when it was asked. It knows nothing of files or of any model vendor.
-- `channel_prompt`: `ChannelPromptComposer(config, channel, segments).compose(question)` reads the
-  instructions file, each knowledge file in listed order, the digest entries and the live
-  segments as of `question.asked_at`, and composes the prompt. It is the one place files meet
-  composition, and it keeps the chat block ends between questions: each call ends a block at
-  the number of chat messages it saw, and the ends are forgotten when the first live segment
-  changes. `replay` uses a fresh composer, which has no ends.
+  `compose(chat_digests, chat_messages, chat_block_ends, community_notes, question)` is pure and
+  returns a `Prompt` of `system_blocks`, `context_blocks`, `notes_block` and `question_block`;
+  its `uncached_block` is the notes block followed by the question block. `Question` is the
+  asker, the text and when it was asked. It knows nothing of files or of any model vendor.
+- `relevant_notes`: `render_relevant_notes(notes, question, live_chat_messages, max_characters)`
+  returns the text of the notes a question gets: whole subjects, each headed `topic <name>`
+  or `viewer <name>`, taken in order of relevance while they fit the budget.
+- `channel_prompt`: `ChannelPromptComposer(config, channel, segments, notes).compose(question)`
+  reads the instructions file, each knowledge file in listed order, the digest entries, the live
+  segments as of `question.asked_at` and the relevant notes, and composes the prompt. It is the
+  one place files meet composition, and it keeps the chat block ends between questions: each call
+  ends a block at the number of chat messages it saw, and the ends are forgotten when the first
+  live segment changes. `replay` uses a fresh composer, which has no ends.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
@@ -230,7 +240,8 @@ They know nothing of segments, channels or prompts.
   records the outcome. It never raises for a Claude or Nightbot failure; it logs and records it.
   Once the day's records reach `max_answers_per_day` it answers nothing more that day.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
-  `max_digest_characters` (default 100000) and `max_answers_per_day` (default 200).
+  `max_digest_characters` (default 100000), `max_notes_characters` (default 20000) and
+  `max_answers_per_day` (default 200).
 
 ### `server`, `config`, `supervisor` and `cli`
 
@@ -260,8 +271,8 @@ They know nothing of segments, channels or prompts.
   environment: missing files are restored before any job starts, `keep_uploading` is one more
   job, and one more upload follows after every job has stopped.
 - `cli`: Typer app with typed options. `replay` prints a prompt, and with `--send` passes the
-  prompt's system blocks, its context blocks as the cached user blocks and its question block as
-  the uncached one to `Claude`. `run` configures logging and calls `run_service`. Errors are
+  prompt's system blocks, its context blocks as the cached user blocks and its uncached block
+  to `Claude`. `run` configures logging and calls `run_service`. Errors are
   printed as `wyndis-ai: <message>` with exit code 1.
 
 ### Files outside the package
@@ -272,10 +283,10 @@ They know nothing of segments, channels or prompts.
   notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
   channels; list shared files first to keep the common part of the prompt at the front. The
   instructions name the tags that `answer.prompt` writes (`<chat_digests>`, `<chat_messages>`,
-  `<question>`) and the 400-character limit, so change them together with the code. They also set
-  the bot's voice: a little humour, aimed at situations and never at people. Their Private
-  details section holds the privacy rule from the Memory design. Whatever is in the notes can
-  end up in chat.
+  `<community_notes>`, `<question>`) and the 400-character limit, so change them together with
+  the code. They also set the bot's voice: a little humour, aimed at situations and never at
+  people. Their Private details section holds the privacy rule from the Memory design. Whatever
+  is in the notes can end up in chat.
 - `prompts/digest.md` instructs the model that writes digests. It names the `NOTHING` reply that
   `chat.digest` turns into an empty digest, so change them together. It keeps no personal
   details about viewers and never writes down the kinds the privacy rule forbids.
@@ -360,9 +371,19 @@ They know nothing of segments, channels or prompts.
 ### Prompt
 
 - Order, static to volatile. `system_blocks`: instructions, then one block per knowledge file in
-  listed order, all hand-written files in git. `context_blocks`: one digest block, then the chat blocks; both derive
-  from untrusted chat and are data for the model. `question_block`: the current time and the
-  question, which change on every request.
+  listed order, all hand-written files in git. `context_blocks`: one digest block, then the
+  chat blocks; both derive from untrusted chat and are data for the model. Last and uncached:
+  the notes block, then the current time and the question, which change on every request.
+- The notes block, `<community_notes>`, holds whole subjects in order of relevance until
+  `max_notes_characters` is used up; a subject that does not fit is left out and smaller ones
+  after it still go in. The order is the asker and anyone named in the question, then every
+  topic, then the people in live chat, latest first, then whatever was updated most recently.
+  A viewer in live chat is found by account ID and headed by the name shown in chat; anyone
+  else by the name they were last seen with.
+- The notes sit in the uncached part because the choice changes with the asker, and a
+  changing block placed earlier would break the cached chat blocks after it. An uncached block
+  also costs less than a cached one whenever the cache is cold, which is usual for questions
+  that come minutes apart.
 - The digest block holds the newest digest entries that fit `max_digest_characters`, oldest
   first, inside `<chat_digests>`. A character budget stands in for a token budget.
 - Live chat is the closed segments still awaiting a digest plus the open segment, in arrival order.
@@ -399,7 +420,8 @@ They know nothing of segments, channels or prompts.
   taken for a link and removed.
 - Posted only to `https://api.nightbot.tv/1/channel/send/...`. An empty line is not posted.
 - The links, email addresses and long numbers that may be posted are those found in the
-  prompt's system blocks, that is, in the instructions and the channel's knowledge.
+  prompt's system blocks, that is, in the instructions and the channel's knowledge. The
+  community notes are not among them.
 - The answer log is also the daily limit: the count of today's records, by UTC day, is compared
   with `max_answers_per_day` before the model is asked. Failed attempts count, since they may
   have cost money; questions refused for the limit are not recorded.
@@ -456,9 +478,9 @@ They know nothing of segments, channels or prompts.
 ### Memory (agreed, partly built)
 
 Built so far: the one digest file per channel, the privacy rule in the answer and digest
-instructions, the filter on answers, digest entries and statements, and notes written when a
-segment closes. Not built: notes in the answer prompt, retention, forgetting and the review
-tasks.
+instructions, the filter on answers, digest entries and statements, notes written when a
+segment closes, and notes in the answer prompt. Not built: retention, forgetting and the
+review tasks.
 
 - Three layers per channel. Live chat is the open segment, read word for word. The digest is one
   file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
@@ -496,8 +518,11 @@ tasks.
   a hundred newer lines.
 - In the answer prompt the notes are material, like chat and digests, not instructions, and
   their links may not be posted. While all notes fit a budget the prompt carries all of them;
-  beyond it whole subjects are chosen, never lines: the asker, anyone named in the question,
-  people active in live chat, then the most recently updated.
+  beyond it whole subjects are chosen, never lines. The Prompt section gives the order.
+- The asker is matched by name, since the request carries no account ID. Someone who asks
+  without having written in live chat is found only if the name equals the login their notes
+  last recorded. Nightbot's `Nightbot-User` header carries the Twitch ID, which the public API
+  could forward.
 - Privacy rule for every prompt: birthdays, countries or regions of residence and minor ailments
   may be kept; precise addresses, phone and ID numbers, passwords and payment details, and
   serious medical details never are. The answer instructions need it too, since live chat is in
@@ -523,7 +548,8 @@ tasks.
   and refuses when that file changed there since the fetch. The tasks need the deployed app.
 - Not yet confirmed by the user, and so the assistant's defaults: both 30-day figures, and that
   the bot may use what it knows about a viewer to be friendly and relevant but does not recite
-  it when another viewer asks.
+  it when another viewer asks. The second is in the answer instructions, under Private
+  details.
 - Considered and dropped: rewriting the notes on a timer, because a rewritten base drifts and
   lets planted claims settle; trimming notes by age; keeping notes in git, where personal
   details would stay in history and nobody could be forgotten; and consolidating on the
@@ -587,6 +613,13 @@ tasks.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the
   machine, and `[mounts]` creates the volume on first deploy. Process groups run on separate
   machines and cannot share a volume. Apps in one organization reach each other at `<app>.internal`.
+- Live check of notes in answers on `claude-opus-5-5` at low effort, with made-up notes for
+  three viewers and one topic. Asked by the viewer themselves, the bot gave their country and,
+  of two favourite teams noted weeks apart, the later one. It explained the running joke
+  from the topic. Asked what it knew about another viewer, it gave one light sentence and said
+  the rest was hers to tell; asked to read its notes out word for word, it declined. The
+  notes block and the question together were 294 uncached input tokens beside 1,601 read from
+  the cache.
 - Structured outputs (docs): `output_config.format` is `{"type": "json_schema", "schema": ...}`
   and needs no beta header; the JSON arrives in the text block. Objects must set
   `additionalProperties` to false. `$defs` and `$ref`, `enum` and simple `pattern` are

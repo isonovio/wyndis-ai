@@ -11,6 +11,15 @@ _RENAME = "now goes by"
 _NAME_IN_A_RENAME_LINE = re.compile(rf"^\S+ \S+ {_RENAME} (\S+)$", re.MULTILINE)
 
 
+def _id_in(viewer_file: Path) -> str:
+    return viewer_file.stem.rsplit("-", 1)[-1]
+
+
+def _names_in(viewer_file: Path) -> list[str]:
+    name_at_first_sight = viewer_file.stem.rsplit("-", 1)[0]
+    return [name_at_first_sight, *_NAME_IN_A_RENAME_LINE.findall(viewer_file.read_text("utf-8"))]
+
+
 @dataclass(frozen=True)
 class Notes:
     root: Path
@@ -19,6 +28,15 @@ class Notes:
     def topics(self) -> list[Topic]:
         names = sorted(file.stem for file in (self.root / "topics").glob("*.md"))
         return [Topic(name) for name in names]
+
+    def viewers(self) -> list[Viewer]:
+        """Every viewer with notes, under the name they were last seen with."""
+        files = sorted((self.root / "viewers").glob("*-*.md"))
+        return [Viewer(_id_in(file), _names_in(file)[-1]) for file in files if _id_in(file).isdecimal()]
+
+    def subjects_latest_first(self) -> list[Subject]:
+        subjects: list[Subject] = [*self.topics(), *self.viewers()]
+        return sorted(subjects, key=lambda subject: self._file_of(subject).stat().st_mtime_ns, reverse=True)
 
     def read(self, subject: Subject) -> str:
         file = self._file_of(subject)
@@ -32,9 +50,8 @@ class Notes:
             self._append_lines(subject, new_lines)
 
     def record_names(self, viewers: Iterable[Viewer], at: datetime) -> None:
-        renamed = [
-            viewer for viewer in viewers if self.read(viewer) and viewer.name not in self._names_recorded_for(viewer)
-        ]
+        with_notes = ((viewer, self._file_of(viewer)) for viewer in viewers)
+        renamed = [viewer for viewer, file in with_notes if file.exists() and viewer.name not in _names_in(file)]
         self.append([Statement(viewer, at, f"{_RENAME} {viewer.name}") for viewer in renamed])
 
     def _append_lines(self, subject: Subject, new_lines: list[str]) -> None:
@@ -53,7 +70,3 @@ class Notes:
     def _viewer_file_with(self, viewer_id: str) -> Path | None:
         files = sorted((self.root / "viewers").glob(f"*-{viewer_id}.md"))
         return files[0] if files else None
-
-    def _names_recorded_for(self, viewer: Viewer) -> set[str]:
-        name_at_first_sight = self._file_of(viewer).stem.rsplit("-", 1)[0]
-        return {name_at_first_sight, *_NAME_IN_A_RENAME_LINE.findall(self.read(viewer))}

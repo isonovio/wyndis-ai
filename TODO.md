@@ -9,7 +9,6 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Memory
 
-- [ ] Notes in the answer prompt: all of them within a budget, otherwise whole subjects by relevance; the instructions say a later statement wins where two contradict
 - [ ] Retention: delete a segment 30 days after its digest; move digest entries older than 30 days to an archive file and delete them 30 days later; every deletion on disk and in the bucket; decide what the answer log keeps and for how long
 - [ ] `forget` command: remove a viewer's notes on disk and in the bucket
 
@@ -31,7 +30,7 @@ Steps in order; each is one reviewable change with its own check.
 
 - [ ] Deploy: Dockerfile, `fly.toml` with a `kill_timeout` that leaves time for the upload at shutdown, CI that tests then deploys; remove `capture-test/`
 - [ ] `mise` tasks to review memory: fetch the notes and the digest into a local git folder; push one file back under a hidden temporary name, refusing when it changed on the machine since the fetch
-- [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards to `POST /ask` and returns a single space; end-to-end test on the test channel
+- [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards to `POST /ask` and returns a single space; end-to-end test on the test channel; forward the asker's Twitch ID so their notes are found by account
 
 ## Backlog
 

@@ -15,14 +15,15 @@ from wyndis_ai.backup.service import BackupService
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.consolidation import ChatConsolidator
-from wyndis_ai.chat.digest import DigestComposer
 from wyndis_ai.chat.memory import ChatMemory
-from wyndis_ai.chat.segments import Segments
+from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.nightbot import Nightbot
 from wyndis_ai.client.object_storage import ObjectStorage
 from wyndis_ai.client.web import Web
 from wyndis_ai.config import Config
+from wyndis_ai.journal.digest import DigestComposer
+from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.server import create_app, keep_serving
@@ -102,7 +103,7 @@ def _backup_service(config: Config) -> BackupService | None:
 
 
 def _chat_capture(config: Config, channel: Channel) -> ChatCapture:
-    segments = Segments(config.chat_folder(channel))
+    segments = Segments(config.chat_folder(channel), ChatMessage.parse)
     return ChatCapture(channel.url, segments, _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD)
 
 
@@ -117,7 +118,7 @@ def _chat_consolidator(config: Config, channel: Channel, capture: ChatCapture, c
     )
 
 
-def _chat_memory(config: Config, channel: Channel, segments: Segments, claude: Claude) -> ChatMemory:
+def _chat_memory(config: Config, channel: Channel, segments: Segments[ChatMessage], claude: Claude) -> ChatMemory:
     digest_instructions = Path(config.chat.digest_instructions_file).read_text("utf-8").strip()
     notes_instructions = Path(config.notes.instructions_file).read_text("utf-8").strip()
     knowledge = channel.read_knowledge()

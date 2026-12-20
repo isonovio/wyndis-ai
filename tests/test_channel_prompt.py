@@ -7,7 +7,8 @@ from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import Prompt, Question
 from wyndis_ai.channel import Channel
-from wyndis_ai.chat.segments import Segment, Segments
+from wyndis_ai.chat.messages import ChatMessage
+from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.web_mirror.store import WebMirror
@@ -25,7 +26,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         (folder / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
         knowledge_files = [str(folder / "shared.md"), str(folder / "alice.md")]
         channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam", [_ARCHIVE])
-        self.segments = Segments(folder / "chat")
+        self.segments = Segments(folder / "chat", ChatMessage.parse)
         config = AnswerConfig(str(folder / "instructions.md"))
         self.notes = Notes(folder / "notes", channel.zone_info)
         self.web_mirror = WebMirror(folder / "web-mirror")
@@ -34,8 +35,8 @@ class ChannelPromptComposerTests(unittest.TestCase):
     def compose_at(self, minute: int) -> Prompt:
         return self.composer.compose(Question("Viewer9", "what map is this?", minute_after_start(minute)))
 
-    def append_chat(self, segment: Segment, minute: int, text: str) -> None:
-        with segment.chat.open("ab") as chat:
+    def append_chat(self, segment: Segment[ChatMessage], minute: int, text: str) -> None:
+        with segment.file.open("ab") as chat:
             chat.write(chat_line(chat_message_at(minute, text)))
 
     def test_reads_the_channel_files_and_chat_up_to_the_time_of_the_question(self) -> None:

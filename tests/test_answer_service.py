@@ -15,9 +15,9 @@ from wyndis_ai.answer.log import AnswerLog, AnswerRecord
 from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.messages import Author, ChatMessage
-from wyndis_ai.chat.segments import Segments
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
+from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.web_mirror.store import WebMirror
 
@@ -38,8 +38,8 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "alice.md").write_text("Sister streams at twitch.tv/bob.", "utf-8")
         channel = Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")], web_pages=[_ARCHIVE])
-        segments = Segments(folder / "chat")
-        self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).chat
+        segments = Segments(folder / "chat", ChatMessage.parse)
+        self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).file
         notes = Notes(folder / "notes", UTC)
         self.web_mirror = WebMirror(folder / "web-mirror")
         config = AnswerConfig(str(folder / "instructions.md"))

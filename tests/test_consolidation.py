@@ -12,9 +12,9 @@ from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.consolidation import ChatConsolidator
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.chat.messages import Author, ChatMessage
-from wyndis_ai.chat.segments import Segment, Segments
 from wyndis_ai.client.claude import ClaudeError
 from wyndis_ai.client.streamlink import StreamlinkError
+from wyndis_ai.journal.segments import Segment, Segments
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _URL = "https://www.twitch.tv/alice"
@@ -35,15 +35,15 @@ class ChatConsolidatorTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(Path(temp.name) / "alice")
-        self.remembered: list[Segment] = []
+        self.segments = Segments(Path(temp.name) / "alice", ChatMessage.parse)
+        self.remembered: list[Segment[ChatMessage]] = []
         self.remember = AsyncMock(side_effect=self.mark_as_digested)
         self.is_streaming = AsyncMock(return_value=False)
         patcher = patch("wyndis_ai.chat.consolidation.streamlink.is_streaming", self.is_streaming)
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    async def mark_as_digested(self, segment: Segment) -> None:
+    async def mark_as_digested(self, segment: Segment[ChatMessage]) -> None:
         self.remembered.append(segment)
         self.segments.record_digest_of(segment, "")
 
@@ -57,13 +57,13 @@ class ChatConsolidatorTests(unittest.IsolatedAsyncioTestCase):
             quiet_period=timedelta(minutes=5),
         )
 
-    def segment(self, started_minutes_ago: float, *message_minutes_ago: float) -> Segment:
+    def segment(self, started_minutes_ago: float, *message_minutes_ago: float) -> Segment[ChatMessage]:
         segment = self.segments.start_segment(_minutes_ago(started_minutes_ago))
         lines = [chat_line(_message_from(minutes)) for minutes in message_minutes_ago]
-        segment.chat.write_bytes(_ROOM_STATE + b"".join(lines))
+        segment.file.write_bytes(_ROOM_STATE + b"".join(lines))
         return segment
 
-    def all_segments(self) -> list[Segment]:
+    def all_segments(self) -> list[Segment[ChatMessage]]:
         return self.segments.before(datetime.now(UTC))
 
     async def test_closes_and_remembers_a_segment_once_chat_is_quiet_and_the_channel_is_not_streaming(self) -> None:

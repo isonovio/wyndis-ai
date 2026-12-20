@@ -5,7 +5,7 @@ from pathlib import Path
 
 from chat_samples import START, chat_line, chat_message_at, minute_after_start
 from wyndis_ai.chat.messages import ChatMessage
-from wyndis_ai.chat.segments import Segment, Segments
+from wyndis_ai.journal.segments import Segment, Segments
 
 _ROOM_STATE = b'{"message_type": "room_state", "channel_id": "100000001"}\n'
 
@@ -14,11 +14,11 @@ class SegmentsTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(Path(temp.name) / "channel")
+        self.segments = Segments(Path(temp.name) / "channel", ChatMessage.parse)
 
-    def write(self, minute: int, *messages: ChatMessage, digest: str | None = None) -> Segment:
+    def write(self, minute: int, *messages: ChatMessage, digest: str | None = None) -> Segment[ChatMessage]:
         segment = self.segments.start_segment(minute_after_start(minute))
-        segment.chat.write_bytes(b"".join(chat_line(message) for message in messages))
+        segment.file.write_bytes(b"".join(chat_line(message) for message in messages))
         if digest is not None:
             self.segments.record_digest_of(segment, digest)
         return segment
@@ -31,7 +31,7 @@ class SegmentsTests(unittest.TestCase):
     def test_start_segment_names_the_file_by_its_utc_start(self) -> None:
         amsterdam = datetime(2026, 12, 19, 20, tzinfo=timezone(timedelta(hours=1)))
         segment = self.segments.start_segment(amsterdam)
-        self.assertEqual(segment.chat, self.segments.root / "segments" / "20261219T190000Z.jsonl")
+        self.assertEqual(segment.file, self.segments.root / "segments" / "20261219T190000Z.jsonl")
         with self.assertRaises(FileExistsError):
             self.segments.start_segment(START)
 
@@ -40,25 +40,25 @@ class SegmentsTests(unittest.TestCase):
         self.assertEqual(self.segments.before(minute_after_start(90)), [first, second])
         self.assertEqual(self.segments.before(minute_after_start(120)), [first, second, third])
 
-    def test_chat_messages_stop_at_the_moment_and_skip_other_line_types(self) -> None:
+    def test_entries_stop_at_the_moment_and_skip_lines_that_are_not_entries(self) -> None:
         early, late = chat_message_at(1, "early"), chat_message_at(3, "late")
         segment = self.write(0)
-        segment.chat.write_bytes(_ROOM_STATE + chat_line(early) + chat_line(late))
-        self.assertEqual(segment.chat_messages(minute_after_start(2)), [early])
-        self.assertEqual(segment.chat_messages(minute_after_start(3)), [early, late])
+        segment.file.write_bytes(_ROOM_STATE + chat_line(early) + chat_line(late))
+        self.assertEqual(segment.entries(minute_after_start(2)), [early])
+        self.assertEqual(segment.entries(minute_after_start(3)), [early, late])
 
-    def test_chat_messages_ignore_a_line_still_being_written(self) -> None:
+    def test_entries_ignore_a_line_still_being_written(self) -> None:
         done = chat_message_at(1, "done")
         segment = self.write(0)
-        segment.chat.write_bytes(chat_line(done) + chat_line(chat_message_at(2, "partial")).rstrip(b"\n"))
-        self.assertEqual(segment.chat_messages(minute_after_start(5)), [done])
+        segment.file.write_bytes(chat_line(done) + chat_line(chat_message_at(2, "partial")).rstrip(b"\n"))
+        self.assertEqual(segment.entries(minute_after_start(5)), [done])
 
-    def test_chat_messages_skip_an_unreadable_line_with_a_warning(self) -> None:
+    def test_entries_skip_an_unreadable_line_with_a_warning(self) -> None:
         before, after = chat_message_at(1, "before"), chat_message_at(2, "after")
         segment = self.write(0)
-        segment.chat.write_bytes(chat_line(before) + b'{"message_type": "text_mes\n' + chat_line(after))
-        with self.assertLogs("wyndis_ai.chat.segments", "WARNING") as logs:
-            self.assertEqual(segment.chat_messages(minute_after_start(5)), [before, after])
+        segment.file.write_bytes(chat_line(before) + b'{"message_type": "text_mes\n' + chat_line(after))
+        with self.assertLogs("wyndis_ai.journal.segments", "WARNING") as logs:
+            self.assertEqual(segment.entries(minute_after_start(5)), [before, after])
         self.assertEqual(len(logs.records), 1)
 
     def test_live_segments_are_those_awaiting_a_digest_and_the_newest(self) -> None:

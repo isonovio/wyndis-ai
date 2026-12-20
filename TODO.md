@@ -8,7 +8,7 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Speech
 
-- [ ] Move segments, digest and consolidation from `chat` into a `journal` layer, with no change in behaviour
+- [ ] Move the loop that closes and digests from `chat` into `journal`, leaving `chat` its closing rule, with no change in behaviour
 - [ ] Transcription client for hosted Whisper: choose the provider and find the equivalent of `-mc 0 -et 2.8` on a real chunk
 - [ ] Speech capture: Streamlink `audio_only` in chunks of 30 s or less, transcribed and appended as entries; it reports whether the channel is live
 - [ ] Speech closing rule and digest instructions; capture and consolidation in the supervisor

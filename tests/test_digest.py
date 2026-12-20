@@ -2,7 +2,7 @@ import unittest
 from datetime import timedelta, timezone
 
 from chat_samples import chat_message_at
-from wyndis_ai.chat.digest import DigestComposer
+from wyndis_ai.journal.digest import DigestComposer
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
 
@@ -14,16 +14,6 @@ class DigestComposerTests(unittest.TestCase):
 
     def test_system_blocks_are_the_instructions_then_each_knowledge_text(self) -> None:
         self.assertEqual(self.composer.system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES"])
-
-    def test_the_request_is_the_chat_followed_by_what_to_write(self) -> None:
-        expected = (
-            '<chat_messages date="2026-12-19">\n'
-            "20:01:00 Viewer1: gl today\n"
-            "21:06:00 Viewer1: 13-9 gg\n"
-            "</chat_messages>\n"
-            "Write the digest of the chat above."
-        )
-        self.assertEqual(self.composer.compose_request(self.chat_messages), expected)
 
     def test_digest_is_the_local_period_followed_by_the_model_reply(self) -> None:
         digest = self.composer.compose_digest(self.chat_messages, "\nPlayed FACEIT, chat called it 13-9.\n")

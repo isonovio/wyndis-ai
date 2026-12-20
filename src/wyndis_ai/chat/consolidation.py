@@ -6,10 +6,11 @@ from typing import NoReturn
 
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.memory import ChatMemory
-from wyndis_ai.chat.segments import Segments
+from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.client import streamlink
 from wyndis_ai.client.claude import ClaudeError
 from wyndis_ai.client.streamlink import StreamlinkError
+from wyndis_ai.journal.segments import Segments
 
 _LOG = logging.getLogger(__name__)
 
@@ -17,7 +18,7 @@ _LOG = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class ChatConsolidator:
     channel_url: str
-    segments: Segments
+    segments: Segments[ChatMessage]
     capture: ChatCapture
     memory: ChatMemory
     seconds_between_checks: float
@@ -36,7 +37,7 @@ class ChatConsolidator:
     async def _newest_segment_can_be_closed(self) -> bool:
         now = datetime.now(UTC)
         newest = self.segments.before(now)[-1:]
-        chat_messages = [message for segment in newest for message in segment.chat_messages(now)]
+        chat_messages = [message for segment in newest for message in segment.entries(now)]
         if not chat_messages or now - chat_messages[-1].at < self.quiet_period:
             return False
         return not await self._may_be_streaming()
@@ -53,5 +54,5 @@ class ChatConsolidator:
             try:
                 await self.memory.remember(segment)
             except ClaudeError as error:
-                _LOG.warning("%s: not digested yet and will be retried: %s", segment.chat.name, error)
+                _LOG.warning("%s: not digested yet and will be retried: %s", segment.file.name, error)
                 return

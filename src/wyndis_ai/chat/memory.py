@@ -2,29 +2,30 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from wyndis_ai.chat.digest import DigestComposer
 from wyndis_ai.chat.messages import ChatMessage, render_chat_block
-from wyndis_ai.chat.segments import Segment, Segments
 from wyndis_ai.chat.viewers import viewers_by_chat_name
 from wyndis_ai.client.claude import Claude
+from wyndis_ai.journal.digest import DigestComposer
+from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.statements import Statement, Viewer
 from wyndis_ai.notes.store import Notes
 
 _LOG = logging.getLogger(__name__)
+_DIGEST_REQUEST = "Write the digest of the chat above."
 
 
 @dataclass(frozen=True)
 class ChatMemory:
-    segments: Segments
+    segments: Segments[ChatMessage]
     notes: Notes
     claude: Claude
     digest_composer: DigestComposer
     statement_extractor: StatementExtractor
 
-    async def remember(self, segment: Segment) -> None:
+    async def remember(self, segment: Segment[ChatMessage]) -> None:
         """Files the segment's digest entry and its statements for the notes, then marks it as digested."""
-        chat_messages = segment.chat_messages(datetime.now(UTC))
+        chat_messages = segment.entries(datetime.now(UTC))
         entry, statements = await self._digest_and_statements_of(chat_messages) if chat_messages else ("", [])
         self.notes.append(statements)
         self.segments.record_digest_of(segment, entry)
@@ -35,8 +36,10 @@ class ChatMemory:
         return await self._digest(chat_messages), await self._extract_statements(chat_messages, speakers)
 
     async def _digest(self, chat_messages: list[ChatMessage]) -> str:
-        reply = await self._ask(self.digest_composer.system_blocks, self.digest_composer.compose_request(chat_messages))
-        return self.digest_composer.compose_digest(chat_messages, reply)
+        composer = self.digest_composer
+        request = f"{render_chat_block(chat_messages, composer.timezone)}\n{_DIGEST_REQUEST}"
+        reply = await self._ask(composer.system_blocks, request)
+        return composer.compose_digest(chat_messages, reply)
 
     async def _extract_statements(
         self, chat_messages: list[ChatMessage], speakers: dict[str, Viewer]

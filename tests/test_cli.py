@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock, patch
 from typer.testing import CliRunner, Result
 
 from chat_samples import chat_line, chat_message_at, minute_after_start
-from wyndis_ai.chat.segments import Segments
+from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.cli import app
 from wyndis_ai.client.claude import ClaudeResponse
+from wyndis_ai.journal.segments import Segments
 from wyndis_ai.web_mirror.store import WebMirror
 
 _CONFIG = """
@@ -42,7 +43,8 @@ class ReplayTests(unittest.TestCase):
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "alice.md").write_text("KNOWLEDGE", "utf-8")
         lines = chat_line(chat_message_at(1, "early")) + chat_line(chat_message_at(30, "late"))
-        Segments(folder / "data" / "chat" / "alice").start_segment(minute_after_start(0)).chat.write_bytes(lines)
+        segments = Segments(folder / "data" / "chat" / "alice", ChatMessage.parse)
+        segments.start_segment(minute_after_start(0)).file.write_bytes(lines)
 
     def replay(self, *arguments: str, channel: str = "alice") -> Result:
         command = ["replay", "--config", str(self.config), "--channel", channel, *arguments, "what map is this?"]

@@ -10,11 +10,11 @@ from unittest.mock import AsyncMock
 import msgspec
 
 from chat_samples import START, chat_line, minute_after_start
-from wyndis_ai.chat.digest import DigestComposer
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.chat.messages import Author, ChatMessage
-from wyndis_ai.chat.segments import Segment, Segments
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
+from wyndis_ai.journal.digest import DigestComposer
+from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.statements import Topic, Viewer
 from wyndis_ai.notes.store import Notes
@@ -43,7 +43,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(Path(temp.name) / "chat" / "demo")
+        self.segments = Segments(Path(temp.name) / "chat" / "demo", ChatMessage.parse)
         self.notes = Notes(Path(temp.name) / "notes" / "demo", UTC)
         self.send_message = AsyncMock(side_effect=[_reply("SUMMARY"), _statements()])
         self.memory = ChatMemory(
@@ -54,15 +54,15 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
             statement_extractor=StatementExtractor("NOTES INSTRUCTIONS", ["CHANNEL NOTES"], UTC),
         )
 
-    def closed_segment(self, minute: int, *chat_messages: ChatMessage) -> Segment:
+    def closed_segment(self, minute: int, *chat_messages: ChatMessage) -> Segment[ChatMessage]:
         segment = self.segments.start_segment(minute_after_start(minute))
-        segment.chat.write_bytes(b"".join(chat_line(message) for message in chat_messages))
+        segment.file.write_bytes(b"".join(chat_line(message) for message in chat_messages))
         return segment
 
     def sent(self, call: int) -> Mapping[str, object]:
         return self.send_message.await_args_list[call].kwargs
 
-    def awaiting_digest(self) -> list[Segment]:
+    def awaiting_digest(self) -> list[Segment[ChatMessage]]:
         self.segments.start_segment(START + timedelta(days=1))
         return self.segments.closed_segments_awaiting_digest(START + timedelta(days=2))
 
@@ -84,8 +84,9 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.send_message.await_count, 2)
         self.assertEqual(self.sent(0)["system_blocks"], ["DIGEST INSTRUCTIONS", "CHANNEL NOTES"])
         self.assertEqual(self.sent(1)["system_blocks"], ["NOTES INSTRUCTIONS", "CHANNEL NOTES"])
-        request = cast(str, self.sent(1)["uncached_user_block"])
-        self.assertIn('<chat_messages date="2026-12-19">\n19:01:00 John123: hi\n</chat_messages>', request)
+        chat_block = '<chat_messages date="2026-12-19">\n19:01:00 John123: hi\n</chat_messages>'
+        self.assertEqual(self.sent(0)["uncached_user_block"], f"{chat_block}\nWrite the digest of the chat above.")
+        self.assertIn(chat_block, cast(str, self.sent(1)["uncached_user_block"]))
         self.assertEqual((self.sent(0)["cached_user_blocks"], self.sent(1)["cached_user_blocks"]), ([], []))
         self.assertIsNone(self.sent(0)["reply_schema"])
         self.assertEqual(self.sent(1)["reply_schema"], self.memory.statement_extractor.reply_schema)

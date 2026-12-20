@@ -1,0 +1,93 @@
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Protocol
+
+import msgspec
+
+from wyndis_ai.partial_files import write_in_one_rename
+
+_LOG = logging.getLogger(__name__)
+_STEM = "%Y%m%dT%H%M%SZ"
+_BLANK_LINES = re.compile(r"\n\s*\n")
+
+
+class Timestamped(Protocol):
+    @property
+    def at(self) -> datetime: ...
+
+
+def _stem(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime(_STEM)
+
+
+def _text_or_empty(file: Path) -> str:
+    return file.read_text("utf-8").strip() if file.exists() else ""
+
+
+@dataclass(frozen=True)
+class Segment[Entry: Timestamped]:
+    file: Path
+    parse_entry: Callable[[bytes], Entry | None]
+
+    def entries(self, until: datetime) -> list[Entry]:
+        complete_lines = self.file.read_bytes().split(b"\n")[:-1]
+        entries = (self._parse_one_entry(line) for line in complete_lines)
+        return [entry for entry in entries if entry and entry.at <= until]
+
+    def _parse_one_entry(self, line: bytes) -> Entry | None:
+        try:
+            return self.parse_entry(line)
+        except msgspec.DecodeError as error:
+            _LOG.warning("%s: skipping unreadable line: %s", self.file.name, error)
+            return None
+
+
+@dataclass(frozen=True)
+class Segments[Entry: Timestamped]:
+    root: Path
+    parse_entry: Callable[[bytes], Entry | None]
+
+    @property
+    def digest_file(self) -> Path:
+        return self.root / "digest.md"
+
+    def before(self, moment: datetime) -> list[Segment[Entry]]:
+        """Segments started at or before `moment`, oldest first."""
+        paths = sorted(self._segments_folder.glob("*.jsonl"))
+        return [Segment(path, self.parse_entry) for path in paths if path.stem <= _stem(moment)]
+
+    def start_segment(self, moment: datetime) -> Segment[Entry]:
+        self._segments_folder.mkdir(parents=True, exist_ok=True)
+        segment = Segment(self._segments_folder / f"{_stem(moment)}.jsonl", self.parse_entry)
+        segment.file.touch(exist_ok=False)
+        return segment
+
+    def closed_segments_awaiting_digest(self, moment: datetime) -> list[Segment[Entry]]:
+        digested_until = _text_or_empty(self._digested_until_file)
+        return [segment for segment in self.before(moment)[:-1] if segment.file.stem > digested_until]
+
+    def live_segments(self, moment: datetime) -> list[Segment[Entry]]:
+        return [*self.closed_segments_awaiting_digest(moment), *self.before(moment)[-1:]]
+
+    def digest_entries(self) -> list[str]:
+        digest = _text_or_empty(self.digest_file)
+        return _BLANK_LINES.split(digest) if digest else []
+
+    def record_digest_of(self, segment: Segment[Entry], digest_entry: str) -> None:
+        """Appends the entry, if there is one, and marks the segment and every older one as digested."""
+        if digest_entry.strip():
+            digest = "\n\n".join([*self.digest_entries(), digest_entry.strip()])
+            write_in_one_rename(self.digest_file, f"{digest}\n".encode())
+        write_in_one_rename(self._digested_until_file, segment.file.stem.encode())
+
+    @property
+    def _segments_folder(self) -> Path:
+        return self.root / "segments"
+
+    @property
+    def _digested_until_file(self) -> Path:
+        return self.root / "digested-until.txt"

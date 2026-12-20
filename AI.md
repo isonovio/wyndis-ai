@@ -42,9 +42,9 @@ code.
 
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from layers
 listed before its own: `client`, `channel`, `partial_files`, `redaction` and `tags`, then
-`notes` and `web_mirror`, then `chat` and `backup`, which never import each other, then
-`answer`, then `server`, then `config`, then `supervisor`, then `cli`. Each layer owns the
-config class for its own table.
+`notes`, `web_mirror` and `journal`, then `chat` and `backup`, which never import each other,
+then `answer`, then `server`, then `config`, then `supervisor`, then `cli`. Each layer owns
+the config class for its own table.
 
 ### `client`: external programs and services
 
@@ -166,6 +166,30 @@ every question.
 - `config`: `WebMirrorConfig` is the optional `[web_mirror]` table:
   `minutes_between_refreshes` (default 60).
 
+### `journal`: segments of timestamped entries and their digest
+
+- `segments`: `Segments(root, parse_entry)` is one channel's folder for one source, such as
+  its chat: the files in `segments/`, the one `digest_file` (`digest.md`) and
+  `digested-until.txt`, which names the last digested segment. `Segment(file, parse_entry)`
+  is one file of JSON lines. Both are generic over the entry, which is anything `Timestamped`:
+  it has an aware `at`. `parse_entry(line)` returns the entry, or `None` for a line that is
+  not one, and raises `msgspec.DecodeError` for a line it cannot read.
+  `Segments.before(moment)` lists the segments started at or before the moment, oldest first;
+  `start_segment(moment)` creates the file named after it. The closed segments are all listed
+  ones except the newest: `closed_segments_awaiting_digest(moment)` lists those after the last
+  digested one, and `live_segments(moment)` is those followed by the newest listed segment.
+  `digest_entries()` returns the entries of the digest file, split at blank lines, oldest
+  first. `record_digest_of(segment, digest_entry)` appends the entry, when there is one, and
+  marks the segment and every older one as digested; each file is rewritten in one rename.
+  `Segment.entries(until)` reads complete lines only and skips an unreadable line with a
+  warning.
+- `digest`: `DigestComposer(instructions, knowledge, timezone)` is pure. `system_blocks` is the
+  digest instructions followed by the channel notes. `compose_digest(entries, model_reply)`
+  returns the local period of the entries on the first line and the reply after it, or an
+  empty text when the reply is empty or `NOTHING`. That text is one digest entry. Email
+  addresses and long numbers are removed from the reply unless the instructions or notes
+  contain them, and so are blank lines, which would split the entry in two.
+
 ### `chat`: what was said, stored and digested
 
 - `messages`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
@@ -176,41 +200,23 @@ every question.
   the aware UTC time; `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
   `render_chat_block(chat_messages, timezone)` is the one rendering of chat for a model: a
   `<chat_messages date="...">` tag per local date, so chat that runs past midnight gets two.
-- `segments`: `Segments(root)` is one channel's chat folder: the chat files in `segments/`, the
-  one `digest_file` (`digest.md`) and `digested-until.txt`, which names the last digested
-  segment. `Segment(chat)` is one chat file. `Segments.before(moment)` lists the segments
-  started at or before the moment, oldest first; `start_segment(moment)` creates the file named
-  after it. The closed segments are all listed ones except the newest:
-  `closed_segments_awaiting_digest(moment)` lists those after the last digested one, and
-  `live_segments(moment)` is those followed by the newest listed segment.
-  `digest_entries()` returns the entries of the digest file, split at blank lines, oldest
-  first. `record_digest_of(segment, entry)` appends the entry, when there is one, and marks the
-  segment and every older one as digested; each file is rewritten in one rename.
-  `Segment.chat_messages(until)` reads complete lines only and skips an unreadable line with a
-  warning.
+  A channel's chat is a `Segments[ChatMessage]`, built with `ChatMessage.parse` as its parser.
 - `capture`: `ChatCapture(channel_url, segments, seconds_before_restart)`. `keep_downloading()`
   downloads into the newest segment, starting the first one when none exists; a download that
   exits on its own is logged and restarted into the same segment after the delay.
   `switch_to_new_segment()` starts a segment named after the current time and cancels the running
   download, returning once chat-downloader has exited; downloading then resumes into the new
   segment at once.
-- `digest`: `DigestComposer(instructions, knowledge, timezone)` is pure. `system_blocks` is the
-  digest instructions followed by the channel notes; `compose_request(chat_messages)` is the chat
-  block followed by a one-line request. `compose_digest(chat_messages, model_reply)` returns the
-  local period of the chat on the first line and the reply after it, or an empty text when the
-  reply is empty or `NOTHING`. That text is one digest entry. Email addresses and long numbers
-  are removed from the reply unless the instructions or notes contain them, and so are blank
-  lines, which would split the entry in two.
 - `viewers`: `viewers_by_chat_name(chat_messages)` maps each author's name as shown in chat to
   the `Viewer` behind it, in order of first appearance. An author whose ID or login is not in
   Twitch's form is left out with a warning.
 - `memory`: `ChatMemory` holds one channel's segments, notes, Claude client, digest composer and
   statement extractor. `remember(segment)` records new names of the viewers who wrote, asks
-  the model for the digest entry as text and then for the statements under the extractor's
-  reply schema, and only when both replies are
-  in files the statements, adds the entry and marks the segment as digested. A segment
-  without chat is marked without asking the model. A Claude failure is raised, with nothing
-  filed.
+  the model for the digest entry as text, sending the chat block followed by a one-line
+  request, and then for the statements under the extractor's reply schema. Only when both
+  replies are in does it file the statements, add the entry and mark the segment as
+  digested. A segment without chat is marked without asking the model. A Claude failure is
+  raised, with nothing filed.
 - `consolidation`: `ChatConsolidator` holds one channel's URL, segments, capture, memory,
   `seconds_between_checks` and `quiet_period`. `keep_consolidating()` sleeps and calls
   `consolidate_once()`, which switches to a new segment when the newest one can be closed and
@@ -711,10 +717,10 @@ review tasks.
 
 ### Speech (proposed)
 
-- A `journal` layer takes over what is not about chat in `chat`: segments of timestamped
-  entries, a digest per closed segment, and the loop that closes and digests. `chat` keeps its
-  line format, its capture and its closing rule; `speech` adds the same three. The two never
-  import each other.
+- The `journal` layer holds what is not about chat: segments of timestamped entries and the
+  digest entry of a closed segment. The loop that closes and digests is still in `chat` and
+  moves there next. `chat` keeps its line format, its capture, its closing rule and its
+  memory; `speech` adds its own. The two never import each other.
 - Capture: Streamlink `audio_only`, cut into chunks of 30 s or less, transcribed by hosted
   Whisper and appended as entries. Audio is not kept. The existing transcripts were made with
   whisper.cpp `-mc 0 -et 2.8`; the hosted equivalent of that entropy threshold is still to be

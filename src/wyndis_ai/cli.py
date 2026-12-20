@@ -8,10 +8,11 @@ import typer
 
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.prompt import Prompt, Question
-from wyndis_ai.chat.segments import Segments
+from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.object_storage import ObjectStorageError
 from wyndis_ai.config import Config, load_config
+from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.supervisor import run_service
 from wyndis_ai.web_mirror.store import WebMirror
@@ -75,7 +76,7 @@ def replay(
         config = load_config(config_path)
         channel = config.channel(channel_name)
         asked = Question(asker, question, _parse_moment(at, channel.zone_info))
-        segments = Segments(config.chat_folder(channel))
+        segments = Segments(config.chat_folder(channel), ChatMessage.parse)
         notes = Notes(config.notes_folder(channel), channel.zone_info)
         web_mirror = WebMirror(config.web_mirror_folder)
         prompt = ChannelPromptComposer(config.answer, channel, segments, notes, web_mirror).compose(asked)

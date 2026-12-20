@@ -1,5 +1,6 @@
 import asyncio
 import signal
+from asyncio import StreamReader
 from asyncio.subprocess import PIPE, Process
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
@@ -16,6 +17,13 @@ async def read_child_process_output(*command: str) -> bytes:
     async with _child_process(*command, stdout=PIPE) as process:
         output, _ = await process.communicate()
         return output
+
+
+@asynccontextmanager
+async def child_process_output(*command: str) -> AsyncGenerator[StreamReader]:
+    async with _child_process(*command, stdout=PIPE) as process:
+        assert process.stdout
+        yield process.stdout
 
 
 @asynccontextmanager

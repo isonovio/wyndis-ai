@@ -8,7 +8,6 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Speech
 
-- [ ] Answer prompt: digests per source and one live timeline of chat and speech
 - [ ] Run on a live channel, and read its speech against what was said, since turbo was only compared on other channels
 
 ## Release

@@ -19,6 +19,7 @@ from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
+from wyndis_ai.speech.entries import SpeechEntry
 from wyndis_ai.web_mirror.store import WebMirror
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -40,10 +41,11 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         channel = Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")], web_pages=[_ARCHIVE])
         segments = Segments(folder / "chat", ChatMessage.parse)
         self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).file
+        speech_segments = Segments(folder / "speech", SpeechEntry.parse)
         notes = Notes(folder / "notes", UTC)
         self.web_mirror = WebMirror(folder / "web-mirror")
         config = AnswerConfig(str(folder / "instructions.md"))
-        prompt_composer = ChannelPromptComposer(config, channel, segments, notes, self.web_mirror)
+        prompt_composer = ChannelPromptComposer(config, channel, segments, speech_segments, notes, self.web_mirror)
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))
         self.post_chat_message = AsyncMock()
         self.log = AnswerLog(folder / "answers")

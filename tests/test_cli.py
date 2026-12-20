@@ -16,6 +16,7 @@ from wyndis_ai.cli import app
 from wyndis_ai.client.claude import ClaudeResponse
 from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utterance
 from wyndis_ai.journal.segments import Segments
+from wyndis_ai.speech.entries import SpeechEntry
 from wyndis_ai.web_mirror.store import WebMirror
 
 _CONFIG = """
@@ -64,10 +65,21 @@ class ReplayTests(unittest.TestCase):
         expected = (
             "=== system 1/2\nINSTRUCTIONS\n"
             "=== system 2/2\nKNOWLEDGE\n"
-            '=== context 1/1\n<chat_messages date="2026-12-19">\n20:01:00 Viewer1: early\n</chat_messages>\n'
+            '=== context 1/1\n<chat_and_speech date="2026-12-19">\n20:01:00 Viewer1: early\n</chat_and_speech>\n'
             "=== question\nCurrent time: 2026-12-19 20:10:00 CET\n<question>\nViewer9: what map is this?\n</question>\n"
         )
         self.assertEqual(result.output, expected)
+
+    def test_prints_the_channel_s_speech_digests_and_its_speech_among_the_chat(self) -> None:
+        segments = Segments(self.config.parent / "data" / "speech" / "alice", SpeechEntry.parse)
+        segments.record_digest_of(segments.start_segment(minute_after_start(-600)), "STREAM")
+        said = [SpeechEntry(minute_after_start(minute), text) for minute, text in ((0, "Hello chat."), (2, "Nice."))]
+        segments.start_segment(minute_after_start(0)).file.write_bytes(b"".join(entry.to_line() for entry in said))
+        output = self.replay("--at", "2026-12-19T20:10").output
+        lines = ["20:00 [speech] Hello chat.", "20:01:00 Viewer1: early", "20:02 [speech] Nice."]
+        chat_and_speech = "\n".join(['<chat_and_speech date="2026-12-19">', *lines, "</chat_and_speech>"])
+        speech_digests = "=== context 1/2\n<speech_digests>\nSTREAM\n</speech_digests>\n"
+        self.assertIn(f"{speech_digests}=== context 2/2\n{chat_and_speech}\n", output)
 
     def test_prints_the_notes_as_a_context_block_before_the_chat(self) -> None:
         notes = self.config.parent / "data" / "notes" / "alice" / "topics"
@@ -76,16 +88,16 @@ class ReplayTests(unittest.TestCase):
         output = self.replay("--at", "2026-12-19T20:10").output
         statements = "topic running-jokes\n2026-12-19 20:00 gg after every round"
         notes_block = f"=== context 1/2\n<community_notes>\n{statements}\n</community_notes>\n"
-        self.assertIn(f"{notes_block}=== context 2/2\n<chat_messages", output)
+        self.assertIn(f"{notes_block}=== context 2/2\n<chat_and_speech", output)
 
     def test_prints_the_mirrored_copy_of_a_listed_web_page_as_the_first_context_block(self) -> None:
         url = "https://archive.example/summary.txt"
         self.config.write_text(_CONFIG + f'web_pages = ["{url}"]\n', "utf-8")
-        self.assertIn("=== context 1/1\n<chat_messages", self.replay("--at", "2026-12-19T20:10").output)
+        self.assertIn("=== context 1/1\n<chat_and_speech", self.replay("--at", "2026-12-19T20:10").output)
         WebMirror(self.config.parent / "data" / ".web-mirror").save(url, "2026-12-19 Alpha 2-1 Beta\n")
         output = self.replay("--at", "2026-12-19T20:10").output
         web_page = f'=== context 1/2\n<web_page url="{url}">\n2026-12-19 Alpha 2-1 Beta\n</web_page>\n'
-        self.assertIn(f"{web_page}=== context 2/2\n<chat_messages", output)
+        self.assertIn(f"{web_page}=== context 2/2\n<chat_and_speech", output)
 
     def test_a_moment_with_an_offset_is_taken_as_given(self) -> None:
         result = self.replay("--at", "2026-12-19T19:10:00+00:00")

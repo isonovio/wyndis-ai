@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 
 from chat_samples import chat_line, chat_message_at, minute_after_start
@@ -11,6 +12,7 @@ from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
+from wyndis_ai.speech.entries import SpeechEntry
 from wyndis_ai.web_mirror.store import WebMirror
 
 _ARCHIVE = "https://archive.example/summary.txt"
@@ -27,10 +29,13 @@ class ChannelPromptComposerTests(unittest.TestCase):
         knowledge_files = [str(folder / "shared.md"), str(folder / "alice.md")]
         channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam", [_ARCHIVE])
         self.segments = Segments(folder / "chat", ChatMessage.parse)
+        self.speech_segments = Segments(folder / "speech", SpeechEntry.parse)
         config = AnswerConfig(str(folder / "instructions.md"))
         self.notes = Notes(folder / "notes", channel.zone_info)
         self.web_mirror = WebMirror(folder / "web-mirror")
-        self.composer = ChannelPromptComposer(config, channel, self.segments, self.notes, self.web_mirror)
+        self.composer = ChannelPromptComposer(
+            config, channel, self.segments, self.speech_segments, self.notes, self.web_mirror
+        )
 
     def compose_at(self, minute: int) -> Prompt:
         return self.composer.compose(Question("Viewer9", "what map is this?", minute_after_start(minute)))
@@ -38,6 +43,10 @@ class ChannelPromptComposerTests(unittest.TestCase):
     def append_chat(self, segment: Segment[ChatMessage], minute: int, text: str) -> None:
         with segment.file.open("ab") as chat:
             chat.write(chat_line(chat_message_at(minute, text)))
+
+    def append_speech(self, segment: Segment[SpeechEntry], minute: int, text: str) -> None:
+        with segment.file.open("ab") as speech:
+            speech.write(SpeechEntry(minute_after_start(minute) + timedelta(seconds=30), text).to_line())
 
     def test_reads_the_channel_files_and_chat_up_to_the_time_of_the_question(self) -> None:
         self.segments.record_digest_of(self.segments.start_segment(minute_after_start(0)), "SUMMARY")
@@ -51,6 +60,49 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.assertIn("21:01:00 Viewer1: early", chat)
         self.assertNotIn("late", chat)
         self.assertIn("Current time: 2026-12-19 21:10:00 CET", prompt.question_block)
+
+    def test_reads_the_speech_digests_and_the_speech_up_to_the_time_of_the_question(self) -> None:
+        self.speech_segments.record_digest_of(self.speech_segments.start_segment(minute_after_start(0)), "STREAM")
+        self.segments.record_digest_of(self.segments.start_segment(minute_after_start(0)), "SUMMARY")
+        self.append_chat(self.segments.start_segment(minute_after_start(60)), 62, "hi")
+        current = self.speech_segments.start_segment(minute_after_start(60))
+        self.append_speech(current, 61, "Hello chat.")
+        self.append_speech(current, 90, "Good night.")
+        speech_digests, chat_digests, chat_and_speech = self.compose_at(70).context_blocks
+        self.assertEqual(speech_digests, "<speech_digests>\nSTREAM\n</speech_digests>")
+        self.assertEqual(chat_digests, "<chat_digests>\nSUMMARY\n</chat_digests>")
+        lines = ["21:01 [speech] Hello chat.", "21:02:00 Viewer1: hi"]
+        expected = "\n".join(['<chat_and_speech date="2026-12-19">', *lines, "</chat_and_speech>"])
+        self.assertEqual(chat_and_speech, expected)
+
+    def test_speech_and_chat_that_arrive_between_questions_form_one_new_block(self) -> None:
+        chat = self.segments.start_segment(minute_after_start(0))
+        speech = self.speech_segments.start_segment(minute_after_start(0))
+        self.append_chat(chat, 1, "one")
+        self.append_speech(speech, 2, "Two.")
+        first = self.compose_at(5)
+        self.append_speech(speech, 4, "Four.")
+        self.append_chat(chat, 6, "six")
+        second = self.compose_at(10)
+        self.append_speech(speech, 11, "Eleven.")
+        third = self.compose_at(15)
+        self.assertEqual(len(first.context_blocks), 1)
+        self.assertEqual(second.context_blocks[:1], first.context_blocks)
+        self.assertEqual(second.context_blocks[1].splitlines()[1:-1], ["20:04 [speech] Four.", "20:06:00 Viewer1: six"])
+        self.assertEqual(third.context_blocks[:2], second.context_blocks)
+        self.assertEqual(third.context_blocks[2].splitlines()[1:-1], ["20:11 [speech] Eleven."])
+
+    def test_blocks_start_over_once_the_first_live_speech_segment_has_been_digested(self) -> None:
+        self.append_chat(self.segments.start_segment(minute_after_start(0)), 1, "hi")
+        closed = self.speech_segments.start_segment(minute_after_start(0))
+        self.append_speech(closed, 2, "Last game.")
+        current = self.speech_segments.start_segment(minute_after_start(60))
+        self.compose_at(65)
+        self.speech_segments.record_digest_of(closed, "STREAM")
+        self.append_speech(current, 66, "Back again.")
+        speech_digests, chat_and_speech = self.compose_at(70).context_blocks
+        self.assertIn("STREAM", speech_digests)
+        self.assertEqual(chat_and_speech.splitlines()[1:-1], ["20:01:00 Viewer1: hi", "21:06 [speech] Back again."])
 
     def test_chat_that_arrives_between_questions_forms_a_new_block_after_the_earlier_ones(self) -> None:
         segment = self.segments.start_segment(minute_after_start(0))
@@ -131,7 +183,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
             "</community_notes>"
         )
         self.assertEqual(notes, expected)
-        self.assertTrue(digests.startswith("<chat_digests>") and chat.startswith("<chat_messages"))
+        self.assertTrue(digests.startswith("<chat_digests>") and chat.startswith("<chat_and_speech"))
 
     def test_the_context_is_the_same_whoever_asks(self) -> None:
         self.append_chat(self.segments.start_segment(minute_after_start(0)), 1, "hi")

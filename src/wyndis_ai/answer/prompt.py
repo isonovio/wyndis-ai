@@ -2,7 +2,9 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from itertools import pairwise
 
-from wyndis_ai.chat.messages import ChatMessage, render_chat_block
+from wyndis_ai.answer.timeline import render_timeline_block
+from wyndis_ai.chat.messages import ChatMessage
+from wyndis_ai.speech.entries import SpeechEntry
 from wyndis_ai.tags import escape_tags
 
 
@@ -13,6 +15,18 @@ def _newest_within(texts: list[str], max_characters: int) -> list[str]:
             break
         kept.insert(0, text)
     return kept
+
+
+def _split_at[Item](items: list[Item], ends: list[int]) -> list[list[Item]]:
+    return [items[start:end] for start, end in pairwise([0, *ends, len(items)])]
+
+
+@dataclass(frozen=True)
+class BlockEnd:
+    """How much of the live chat and speech an earlier question saw."""
+
+    chat_message_count: int
+    speech_entry_count: int
 
 
 @dataclass(frozen=True)
@@ -40,20 +54,29 @@ class PromptComposer:
     def compose(
         self,
         web_page_texts: dict[str, str],
+        speech_digests: list[str],
         chat_digests: list[str],
         community_notes: str,
         chat_messages: list[ChatMessage],
-        chat_block_ends: list[int],
+        speech_entries: list[SpeechEntry],
+        block_ends: list[BlockEnd],
         question: Question,
     ) -> Prompt:
         system_blocks = [self.instructions, *self.knowledge]
         web_page_blocks = self._render_web_page_blocks(web_page_texts)
-        digest_blocks = self._render_digest_blocks(chat_digests)
+        speech_digest_blocks = self._render_digest_blocks("speech_digests", speech_digests)
+        chat_digest_blocks = self._render_digest_blocks("chat_digests", chat_digests)
         notes_blocks = self._render_notes_blocks(community_notes)
-        chat_blocks = self._render_chat_blocks(chat_messages, chat_block_ends)
+        timeline_blocks = self._render_timeline_blocks(chat_messages, speech_entries, block_ends)
         return Prompt(
             system_blocks=system_blocks,
-            context_blocks=[*web_page_blocks, *digest_blocks, *notes_blocks, *chat_blocks],
+            context_blocks=[
+                *web_page_blocks,
+                *speech_digest_blocks,
+                *chat_digest_blocks,
+                *notes_blocks,
+                *timeline_blocks,
+            ],
             question_block=self._render_question_block(question),
             trusted_texts=[*system_blocks, *web_page_texts.values()],
         )
@@ -62,18 +85,22 @@ class PromptComposer:
         pages = web_page_texts.items()
         return [f'<web_page url="{url}">\n{escape_tags(text)}\n</web_page>' for url, text in pages if text]
 
-    def _render_digest_blocks(self, chat_digests: list[str]) -> list[str]:
-        stripped = [digest.strip() for digest in chat_digests]
+    def _render_digest_blocks(self, tag: str, digests: list[str]) -> list[str]:
+        stripped = [digest.strip() for digest in digests]
         kept = [escape_tags(digest) for digest in _newest_within(stripped, self.max_digest_characters)]
-        return ["\n".join(["<chat_digests>", "\n\n".join(kept), "</chat_digests>"])] if kept else []
+        return ["\n".join([f"<{tag}>", "\n\n".join(kept), f"</{tag}>"])] if kept else []
 
     def _render_notes_blocks(self, community_notes: str) -> list[str]:
         return [f"<community_notes>\n{escape_tags(community_notes)}\n</community_notes>"] if community_notes else []
 
-    def _render_chat_blocks(self, chat_messages: list[ChatMessage], chat_block_ends: list[int]) -> list[str]:
-        boundaries = [0, *chat_block_ends, len(chat_messages)]
-        blocks = (chat_messages[start:end] for start, end in pairwise(boundaries))
-        return [render_chat_block(block, self.timezone) for block in blocks if block]
+    def _render_timeline_blocks(
+        self, chat_messages: list[ChatMessage], speech_entries: list[SpeechEntry], block_ends: list[BlockEnd]
+    ) -> list[str]:
+        chat_blocks = _split_at(chat_messages, [end.chat_message_count for end in block_ends])
+        speech_blocks = _split_at(speech_entries, [end.speech_entry_count for end in block_ends])
+        both_by_block = zip(chat_blocks, speech_blocks, strict=True)
+        blocks = (render_timeline_block(chat, speech, self.timezone) for chat, speech in both_by_block)
+        return [block for block in blocks if block]
 
     def _render_question_block(self, question: Question) -> str:
         asked_at = question.asked_at.astimezone(self.timezone)

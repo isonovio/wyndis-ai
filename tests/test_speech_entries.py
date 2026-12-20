@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import msgspec
 
-from wyndis_ai.speech.entries import SpeechEntry, render_speech_block
+from wyndis_ai.speech.entries import SpeechEntry, join_by_minute, render_speech_block
 
 _AT = datetime(2026, 12, 19, 19, 0, 3, tzinfo=UTC)
 _LINE = b'{"at":"2026-12-19T19:00:03Z","text":"We lost the pistol round."}\n'
@@ -31,6 +31,29 @@ class SpeechEntryTests(unittest.TestCase):
         for line in unreadable:
             with self.subTest(line=line), self.assertRaises(msgspec.DecodeError):
                 SpeechEntry.parse(line)
+
+
+class JoinByMinuteTests(unittest.TestCase):
+    def test_what_was_said_within_a_minute_becomes_one_entry_at_the_start_of_that_minute(self) -> None:
+        entries = [
+            _said(19, 0, 3, "We lost the pistol round."),
+            _said(19, 0, 59, "Save the AK."),
+            _said(19, 1, 0, "Nice."),
+        ]
+        joined = [_said(19, 0, 0, "We lost the pistol round. Save the AK."), _said(19, 1, 0, "Nice.")]
+        self.assertEqual(join_by_minute(entries), joined)
+
+    def test_an_entry_stored_after_one_of_the_next_minute_still_joins_its_own_minute(self) -> None:
+        entries = [
+            _said(19, 0, 50, "One."),
+            _said(19, 1, 1, "Three."),
+            _said(19, 0, 59, "Two."),
+            _said(19, 1, 20, "Four."),
+        ]
+        self.assertEqual(join_by_minute(entries), [_said(19, 0, 0, "One. Two."), _said(19, 1, 0, "Three. Four.")])
+
+    def test_no_entries_join_to_none(self) -> None:
+        self.assertEqual(join_by_minute([]), [])
 
 
 class RenderSpeechBlockTests(unittest.TestCase):

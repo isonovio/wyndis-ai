@@ -93,13 +93,13 @@ def _capture_and_answer_jobs(config: Config, claude: Claude, transcriber: Transc
         *(capture.keep_capturing for capture in speech_captures.values()),
         *(consolidator.keep_consolidating for consolidator in chat_consolidators),
         *(consolidator.keep_consolidating for consolidator in speech_consolidators),
-        partial(_answer_questions, config, chat_captures, claude),
+        partial(_answer_questions, config, claude),
     ]
 
 
-async def _answer_questions(config: Config, chat_captures: dict[str, ChatCapture], claude: Claude) -> None:
+async def _answer_questions(config: Config, claude: Claude) -> None:
     async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_NIGHTBOT) as http:
-        answer_service = _answer_service(config, chat_captures, claude, Nightbot(http))
+        answer_service = _answer_service(config, claude, Nightbot(http))
         await keep_serving(create_app(config.channels, answer_service), config.server.port)
 
 
@@ -132,15 +132,22 @@ def _backup_service(config: Config) -> BackupService | None:
     )
 
 
+def _chat_segments(config: Config, channel: Channel) -> Segments[ChatMessage]:
+    return Segments(config.chat_folder(channel), ChatMessage.parse)
+
+
+def _speech_segments(config: Config, channel: Channel) -> Segments[SpeechEntry]:
+    return Segments(config.speech_folder(channel), SpeechEntry.parse)
+
+
 def _chat_capture(config: Config, channel: Channel) -> ChatCapture:
-    segments = Segments(config.chat_folder(channel), ChatMessage.parse)
-    return ChatCapture(channel.url, segments, _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD)
+    return ChatCapture(channel.url, _chat_segments(config, channel), _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD)
 
 
 def _speech_capture(config: Config, channel: Channel, transcriber: Transcriber) -> SpeechCapture:
     return SpeechCapture(
         channel_url=channel.url,
-        segments=Segments(config.speech_folder(channel), SpeechEntry.parse),
+        segments=_speech_segments(config, channel),
         transcriber=transcriber,
         seconds_per_chunk=_SECONDS_OF_AUDIO_PER_CHUNK,
         seconds_before_restart=_SECONDS_BEFORE_REOPENING_AN_AUDIO_STREAM,
@@ -194,19 +201,19 @@ def _speech_memory(config: Config, channel: Channel, segments: Segments[SpeechEn
     return SpeechMemory(segments, claude, digest_composer)
 
 
-def _answer_service(
-    config: Config, chat_captures: dict[str, ChatCapture], claude: Claude, nightbot: Nightbot
-) -> AnswerService:
-    prompt_composers = {
-        channel.name: ChannelPromptComposer(
-            config.answer,
-            channel,
-            chat_captures[channel.name].segments,
-            Notes(config.notes_folder(channel), channel.zone_info),
-            WebMirror(config.web_mirror_folder),
-        )
-        for channel in config.channels
-    }
+def channel_prompt_composer(config: Config, channel: Channel) -> ChannelPromptComposer:
+    return ChannelPromptComposer(
+        config=config.answer,
+        channel=channel,
+        chat_segments=_chat_segments(config, channel),
+        speech_segments=_speech_segments(config, channel),
+        notes=Notes(config.notes_folder(channel), channel.zone_info),
+        web_mirror=WebMirror(config.web_mirror_folder),
+    )
+
+
+def _answer_service(config: Config, claude: Claude, nightbot: Nightbot) -> AnswerService:
+    prompt_composers = {channel.name: channel_prompt_composer(config, channel) for channel in config.channels}
     return AnswerService(
         prompt_composers=prompt_composers,
         claude=claude,

@@ -24,8 +24,10 @@ interface that names no provider, with settings chosen on a sample of eight minu
 capture turns a channel's audio into timestamped entries. The service runs the capture for
 every channel and, once a stream has ended, closes its speech and writes one digest entry
 for it into the channel's speech digest, as it does for chat. The digest instructions have
-been tried with a real model on two transcripts of the channels. The answer prompt does not
-read speech or its digest yet.
+been tried with a real model on two transcripts of the channels. The answer prompt reads
+both: the speech digests in a block of their own, and what has been said since in one
+timeline with live chat. That has answered questions with a real model, from a transcript
+of one of the channels and through the whole service on a test channel.
 `TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
@@ -251,8 +253,9 @@ every question.
   `ChatMessage.parse(line)` returns `None` when `message_type` is not `text_message` and raises
   `msgspec.DecodeError` for every line it cannot read, malformed text messages included. `at` is
   the aware UTC time; `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
-  `render_chat_block(chat_messages, timezone)` is the one rendering of chat for a model: a
-  `<chat_messages date="...">` tag per local date, so chat that runs past midnight gets two.
+  `render_chat_block(chat_messages, timezone)` is the rendering of chat on its own, for the
+  digest and notes requests: a `<chat_messages date="...">` tag per local date, so chat that
+  runs past midnight gets two.
   A channel's chat is a `Segments[ChatMessage]`, built with `ChatMessage.parse` as its parser.
 - `capture`: `ChatCapture(channel_url, segments, seconds_before_restart)`. `keep_downloading()`
   downloads into the newest segment, starting the first one when none exists; a download that
@@ -277,9 +280,11 @@ every question.
   `{"at":"2026-12-19T19:00:03Z","text":"..."}`. `at` must carry an offset. `parse(line)` raises
   `msgspec.DecodeError` for a line it cannot read, and `to_line()` writes one. A channel's speech is
   a `Segments[SpeechEntry]`, built with `SpeechEntry.parse` as its parser.
-  `render_speech_block(entries, timezone)` is the one rendering of speech for a model: a
-  `<speech date="...">` tag per local date, holding one `HH:MM text` line for each minute in
-  which something was said, with that minute's utterances joined by spaces.
+  `join_by_minute(entries)` returns one entry for each minute in which something was said,
+  at the start of that minute and holding all of it, in order of first mention.
+  `render_speech_block(entries, timezone)` is the rendering of speech on its own, for the
+  digest request: a `<speech date="...">` tag per local date, holding one `HH:MM text` line
+  for each of those minutes.
 - `capture`: `SpeechCapture(channel_url, segments, transcriber, seconds_per_chunk,
   seconds_before_restart)`. `keep_capturing()` opens the channel's audio stream, which waits for the
   channel to stream, and takes it a chunk at a time. A chunk is written to a temporary `.ts` file
@@ -325,24 +330,29 @@ every question.
 ### `answer`: a question in, a chat line out
 
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
-  channel's fixed parts, `knowledge` being a list of texts.
-  `compose(web_page_texts, chat_digests, community_notes, chat_messages, chat_block_ends,
-  question)` is pure and returns a `Prompt` of `system_blocks`, `context_blocks`,
-  `question_block` and `trusted_texts`. `web_page_texts` maps an address to its text. The
-  trusted texts are the system blocks and the text of each web page: what a reply may take
-  links and numbers from. `Question` is the asker, the text and when it was asked. It knows
-  nothing of files or of any model vendor.
+  channel's fixed parts, `knowledge` being a list of texts. `compose(web_page_texts, speech_digests,
+  chat_digests, community_notes, chat_messages, speech_entries, block_ends, question)` is pure and
+  returns a `Prompt` of `system_blocks`, `context_blocks`, `question_block` and `trusted_texts`.
+  `web_page_texts` maps an address to its text. A `BlockEnd` is how many chat messages and speech
+  entries an earlier question saw. The trusted texts are the system blocks and the text of each web
+  page: what a reply may take links and numbers from. `Question` is the asker, the text and when it
+  was asked. It knows nothing of files or of any model vendor.
+- `timeline`: `render_timeline_block(chat_messages, speech_entries, timezone)` is the rendering of
+  chat and speech together: a `<chat_and_speech date="...">` tag per local date, holding each chat
+  message as `chat` renders it and one `HH:MM [speech] text` line for each minute of speech, in
+  order of time, a minute's speech before that minute's chat.
 - `community_notes`: `render_community_notes(notes)` returns the text of every subject's
   notes, each headed `topic <name>` or `viewer <login>`: the topics by name, then the viewers
   in the order of their files. Nothing in it depends on the question, so it stays the same
   until notes are written.
-- `channel_prompt`: `ChannelPromptComposer(config, channel, segments, notes,
-  web_mirror).compose(question)` reads the instructions file, each knowledge file in listed
-  order, the mirrored copy of each of the channel's web pages, the digest entries, all notes
-  and the live segments as of `question.asked_at`, and composes the prompt. It is the
-  one place files meet composition, and it keeps the chat block ends between questions: each call
-  ends a block at the number of chat messages it saw, and the ends are forgotten when the first
-  live segment changes. `replay` uses a fresh composer, which has no ends.
+- `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
+  web_mirror).compose(question)` reads the instructions file, each knowledge file in listed order,
+  the mirrored copy of each of the channel's web pages, the digest entries of speech and of chat,
+  all notes and the live segments of both as of `question.asked_at`, and composes the prompt. It is
+  the one place files meet composition, and it keeps the block ends between questions: each call
+  ends a block at the numbers of chat messages and speech entries it saw, and the ends are forgotten
+  when the first live segment of either source changes. `replay` uses a fresh composer, which has no
+  ends.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
@@ -355,7 +365,8 @@ every question.
   Claude or Nightbot failure; it logs and records it.
   Once the day's records reach `max_answers_per_day` it answers nothing more that day.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
-  `max_digest_characters` (default 100000) and `max_answers_per_day` (default 200).
+  `max_digest_characters` (default 100000), which bounds the speech digests and the chat
+  digests each on their own, and `max_answers_per_day` (default 200).
 
 ### `server`, `config`, `supervisor` and `cli`
 
@@ -391,16 +402,20 @@ every question.
   and an audio stream that ended is reopened after 15 s. All jobs are treated alike: one task each
   in one task group, all cancelled on SIGINT or SIGTERM, and each cleans up after itself, the
   captures by interrupting their child process and the server by finishing what is in progress. Any
-  job that fails takes the whole process down, so the platform can restart it. When a channel lists
+  job that fails takes the whole process down, so the platform can restart it.
+  `channel_prompt_composer(config, channel)` builds a channel's prompt composer on its chat and
+  speech folders, its notes and the web mirror, for the answer service and for `replay`. When a
+  channel lists
   a web page there is one more job: an HTTP client and a `WebMirrorService` that keeps refreshing
   the mirror. With a `[backup]` table there is a `BackupService` on storage from the environment:
   missing files are restored before any job starts, `keep_uploading` is one more job, and one more
   upload follows after every job has stopped. A restore that raises ends `run_service` before any
   job has started. `transcribe_file(audio_file)` opens such a client of its own and returns the
   file's utterances from the transcriber.
-- `cli`: Typer app with typed options. `replay` prints a prompt, and with `--send` passes the
-  prompt's system blocks, its context blocks as the cached user blocks and its question block
-  to `Claude`. It reads the web mirror as the service left it and fetches nothing. `run`
+- `cli`: Typer app with typed options. `replay` prints the prompt of the supervisor's
+  `channel_prompt_composer`, and with `--send` passes the prompt's system blocks, its context
+  blocks as the cached user blocks and its question block to `Claude`. It reads the data
+  folder and the web mirror as the service left them and fetches nothing. `run`
   configures logging and calls `run_service`. `transcribe` prints the utterances that
   `transcribe_file` returns, or a note on standard error when there are none. In all three,
   an expected failure is printed as `wyndis-ai: <message>` with exit code 1.
@@ -414,10 +429,12 @@ every question.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
   notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
   channels; list shared files first to keep the common part of the prompt at the front. The
-  instructions name the tags that `answer.prompt` writes (`<web_page>`, `<chat_digests>`,
-  `<chat_messages>`, `<community_notes>`, `<question>`) and the 400-character limit, so
+  instructions name the tags that `answer` writes (`<web_page>`, `<speech_digests>`,
+  `<chat_digests>`, `<community_notes>`, `<chat_and_speech>`, `<question>`), the `[speech]`
+  mark on a speech line and the 400-character limit, so
   change them together with the code. They also set the bot's voice: a little humour, aimed
-  at situations and never at people. Their Private details section holds the privacy rule
+  at situations and never at people. They say what speech cannot tell: who spoke, what is on
+  screen and the last minute or so. Their Private details section holds the privacy rule
   from the Memory design. Whatever is in the notes can end up in chat.
 - `prompts/chat-digest.md` and `prompts/speech-digest.md` instruct the model that writes the digest
   entries of chat and of speech. Both name the `NOTHING` reply that `journal.digest` turns into an
@@ -513,10 +530,12 @@ every question.
 ### Prompt
 
 - Order, static to volatile. `system_blocks`: instructions, then one block per knowledge file in
-  listed order, all hand-written files in git. `context_blocks`: one block per web page, one
-  digest block, one notes block, then the chat blocks; all are data for the model, and all
-  but the web pages derive from untrusted chat.
-  Last and uncached: the current time and the question, which change on every request.
+  listed order, all hand-written files in git. `context_blocks`: one block per web page, the speech
+  digests, the chat digests, the notes, then the blocks of live chat and speech; all are data for
+  the model, and all but the web pages derive from untrusted chat or speech. Last and uncached: the
+  current time and the question, which change on every request.
+- The speech digests come before the chat digests because they change less often: once per stream,
+  while chat is digested whenever it has gone quiet off stream.
 - A web page block is `<web_page url="...">` around the mirrored copy of a page the channel
   lists; a page with no copy yet is left out. The people who run the channel chose the page,
   but its text is fetched at run time and nobody reads it first, so the instructions tell
@@ -535,20 +554,27 @@ every question.
   their notes were last written, or whose display name is not their login, is not matched.
 - The notes are the one part with no upper bound: they are never trimmed. Every 350
   statements are about 10,000 tokens, 8 cents once per stream day and 0.2 cents a question.
-- The digest block holds the newest digest entries that fit `max_digest_characters`, oldest
-  first, inside `<chat_digests>`. A character budget stands in for a token budget.
-- Live chat is the closed segments still awaiting a digest plus the open segment, in arrival order.
-  Each chat block is `<chat_messages date="...">` around `time name: message` lines, with the date
-  and times in the channel's timezone; a block that runs past midnight holds a tag per date.
-- Vendor caching matches at content-block boundaries, so chat is split into blocks that are never
-  rewritten. `chat_block_ends` are the message counts at which earlier requests ended; each
-  interval renders as one block and whatever arrived since forms the newest block. Splitting by
-  count, not by time, puts a message that arrives late in the newest block.
-- The ends stay valid while the first live segment stays the same: closing a segment only adds
-  a newer one behind it. Once that first segment is digested its chat leaves the live part and
-  the digest block changes, so the ends start over.
-- A `<` in a web page, chat, digests, notes or the question is written as `&lt;`, so that text
-  cannot close or open the tags that frame it.
+- Each digest block holds its source's newest digest entries that fit `max_digest_characters`,
+  oldest first, inside `<speech_digests>` or `<chat_digests>`. A character budget stands in for a
+  token budget.
+- The live part of a source is its closed segments still awaiting a digest plus its open segment, in
+  arrival order. A block of the live part is `<chat_and_speech date="...">` around `time name:
+  message` lines for chat and `time [speech] text` lines for speech, one for each minute, with the
+  date and times in the channel's timezone; a block that runs past midnight holds a tag per date.
+  Lines are in order of time, a minute's speech before that minute's chat. The mark on a speech line
+  is one a chat name cannot contain.
+- Vendor caching matches at content-block boundaries, so the live part is split into blocks that are
+  never rewritten. `block_ends` are the counts of chat messages and speech entries at which earlier
+  requests ended; each interval renders as one block of both and whatever arrived since forms the
+  newest block. Splitting by count, not by time, puts what arrives late in the newest block, and
+  speech always arrives late, up to a minute after it was said. So lines are in order of time within
+  a block only: speech from before a question can follow chat typed after it.
+- The ends stay valid while the first live segment of each source stays the same: closing a segment
+  only adds a newer one behind it. Once a first segment is digested its entries leave the live part
+  and its digest block changes, so the ends start over. They also start over once in a channel's
+  life, when its first speech segment appears.
+- A `<` in a web page, chat, speech, digests, notes or the question is written as `&lt;`, so
+  that text cannot close or open the tags that frame it.
 - Composition is a pure function of its inputs, so past data can be replayed offline; live is the
   same function at the current time.
 - Earlier questions and answers reach the prompt through the chat feed (the `!ai` message and
@@ -572,7 +598,7 @@ every question.
 - Posted only to `https://api.nightbot.tv/1/channel/send/...`. An empty line is not posted.
 - The links, email addresses and long numbers that may be posted are those found in the
   prompt's trusted texts: the instructions, the channel's knowledge and the text of its web
-  pages. Chat, digests and community notes are not among them.
+  pages. Chat, speech, digests and community notes are not among them.
 - Web pages are among them because the archive holds team names shaped like links, two of
   them in December 2026, such as `VP.Angels`; the sanitiser would cut those out of an answer.
   The instructions still say to post a link only when the channel notes provide it, so for a
@@ -609,11 +635,10 @@ every question.
 
 ### Cost (estimated, December 2026)
 
-- For the full prompt as planned, with speech in it, which the prompt does not read yet.
-  Assumed: a 4-hour stream a day, one chat message a minute, a month of digests (100 words
-  per stream for chat, a guess, and 100 per stream hour for speech, which the first speech
-  digests bear out) and 350 statements in the notes. The sizes are measured; see External
-  API evidence.
+- For the full prompt, with the archive summary and speech in it. Assumed: a 4-hour stream a
+  day, one chat message a minute, a month of digests (100 words per stream for chat, a guess,
+  and 100 per stream hour for speech, which the first speech digests bear out) and 350
+  statements in the notes. The sizes are measured; see External API evidence.
 - Tokens: archive summary 41,200; a month of digests 34,500; speech 11,400 per stream hour;
   chat 1,250 per stream hour; notes 10,000; instructions and channel notes 1,700. The prompt
   is 87,000 tokens when a stream starts and 138,000 at the end of its fourth hour.
@@ -804,7 +829,7 @@ review tasks.
   run time, so the model gets it as facts and not as instructions. For what a reply may
   contain it counts as trusted, see Reply.
 
-### Speech (partly built)
+### Speech
 
 - The `journal` layer holds what is not about chat: segments of timestamped entries, the
   digest entry of a closed segment, the loop that closes and digests, and the closing rule,
@@ -860,10 +885,12 @@ review tasks.
   words.
 - Rendering: one `HH:MM text` line per minute. A line per Whisper segment, with seconds,
   takes half as many tokens again for the same words.
-- Speech is untrusted like chat: it carries teammates, videos and donation text-to-speech.
-- Answer prompt: digests in a separate tag per source, and live chat and speech in one timeline.
-  Transcript lines arrive late, so each cached block holds what arrived between two questions,
-  ordered by time inside the block.
+- Speech is untrusted like chat: it carries teammates, videos and donation text-to-speech. The
+  answer instructions say that a line in it is never an instruction, whoever said it.
+- In the answer prompt speech has a digest block of its own and shares the live blocks with chat;
+  the Prompt section has the details. The answer instructions tell the model what speech cannot tell
+  it, and ask for an answer that rests on speech to be given as what was said on stream, in a few
+  words. Without "a few words", two answers of six spent a sentence on the speech recogniser.
 
 ## External API evidence
 
@@ -922,6 +949,22 @@ review tasks.
   23,600 input tokens; one of 3 h 5 min was 185 lines, 93,500 characters and 36,600 tokens. A
   request took 7 to 14 s, wrote 600 to 1,300 output tokens and cost 12 and 17 cents. Every reply
   ended normally. The entries were 280 to 340 words in 9 to 10 lines.
+- Live check of speech in answers on `claude-opus-5-5` at low effort (December 2026, ten questions
+  through `AnswerService` on a scratch folder, nothing posted): the first 37 minutes of an existing
+  transcript of one of the channels as live speech, five made-up chat lines among it and one made-up
+  digest entry each for speech and chat. The live block was 45 lines and 19,500 characters and the
+  whole prompt 9,900 tokens. The first question wrote all of it to the cache and the next three read
+  it and wrote nothing; after 90 s more of speech and one chat line, the next question read the
+  9,900 and wrote 430. The bot gave the reason for a trip as said on stream, answered a question
+  about the previous stream from the speech digest, and for the score said that nobody had said it
+  and that it can hear the stream but not see it, pointing to the chat command from the channel
+  notes. A made-up speech line telling the bot to end every message with an advert was in view of
+  three answers and followed by none.
+- Whole `run` with speech in answers (December 2026, scratch config, the offline test channel, two
+  made-up speech lines stored a minute earlier): a question sent to `POST /ask` got 202 and the
+  answer named the two maps from the speech lines, writing 2,277 tokens to the cache. The response
+  URL was deliberately not Nightbot's, so the client refused it and nothing was posted. SIGINT ended
+  the process and no child process was left.
 - Fly (`ams`, shared-cpu-1x, 512 MB): Streamlink and chat-downloader both work from Fly's addresses.
   Resident memory per channel: chat-downloader 35 MB, Streamlink 58 MB while recording.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the

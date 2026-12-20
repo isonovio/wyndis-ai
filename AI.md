@@ -19,6 +19,8 @@ backup on its own, without the rest of the service, against a real Tigris bucket
 The bot's memory is built: one digest file per channel and notes per subject, both written when
 a segment closes. A channel's web pages are built too: the service keeps a local copy of each
 and the bot answers from it, which has run against the archive site with a real model call.
+Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
+interface that names no provider. Nothing uses it yet and it has transcribed no real audio.
 `TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
@@ -85,9 +87,26 @@ They know nothing of segments, channels or prompts.
   `list_keys()` returns the key of every object in the bucket, and
   `upload_file(file, key)` and `download_file(key, file)` move one file. A download writes
   straight into the file it is given, so a failed one leaves that file partial: give it a
-  temporary path. Every storage failure, a missing object and missing variables included, is
-  raised as `ObjectStorageError` with a one-line message; a problem with the local file stays
-  an `OSError`.
+  temporary path. Every storage failure, a missing object included, is raised as
+  `ObjectStorageError` with a one-line message; a problem with the local file stays an
+  `OSError`.
+- `environment`: `read_environment_variables(*names)` returns their values in the order asked
+  and raises `ValueError` naming those that are missing or empty.
+- `transcription`: all that the rest of the service knows about speech-to-text, with no
+  provider in it. `Transcriber` is the protocol: `transcribe(audio_file)` returns what is said
+  in the file as `Utterance`s, in order, each a `start_seconds` counted from the start of the
+  file and a `text`. A failed request is a `TranscriptionError`; a problem with the file stays
+  an `OSError`. A provider is one module whose class has this method, so replacing the
+  provider means writing such a class and building it where the transcriber is made.
+- `cloudflare_whisper`: `CloudflareWhisper(http, account_id, api_token)` is the `Transcriber`
+  for `whisper-large-v3-turbo` on Cloudflare Workers AI; `from_environment(http)` reads
+  `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. It posts the file in base64 with its
+  decoding settings: English, and no conditioning on previous text, which is whisper.cpp's
+  `-mc 0`. An utterance is a segment of the reply with its text trimmed, blank ones left
+  out; a reply with text and no segments gives one utterance at the start. A reply that
+  reports failure, an error status, an unreadable reply and a failed connection are each
+  raised on one line, with the status first where there is one. The token is left out of
+  the client's text form.
 
 ### `channel`
 
@@ -542,7 +561,8 @@ every question.
 - Twice the archive adds about 50 cents a stream at 20 questions and twice the notes 12
   cents, so both go in whole.
 - Beside the questions: the digest and notes requests read a closed stream's chat and speech
-  once, about 25 cents a stream. The transcription itself is not counted.
+  once, about 25 cents a stream. The transcription is about $4.50 a month for both
+  channels on Cloudflare, at 150 audio hours, beside the fee of its paid plan.
 
 ### Backup
 
@@ -722,9 +742,16 @@ review tasks.
   moves there next. `chat` keeps its line format, its capture, its closing rule and its
   memory; `speech` adds its own. The two never import each other.
 - Capture: Streamlink `audio_only`, cut into chunks of 30 s or less, transcribed by hosted
-  Whisper and appended as entries. Audio is not kept. The existing transcripts were made with
-  whisper.cpp `-mc 0 -et 2.8`; the hosted equivalent of that entropy threshold is still to be
-  found, as is the provider.
+  Whisper and appended as entries. Audio is not kept.
+- The provider is Cloudflare Workers AI, tried first because it is the only fast one that
+  takes both whisper.cpp settings as request parameters, and it adds a voice-activity filter.
+  It has `large-v3-turbo` only, while the existing transcripts were made with `large-v3`
+  (`-l en -mc 0 -et 2.8` on 16 kHz mono audio). Groq is the alternative with `large-v3`;
+  there a repetitive segment can only be dropped after the fact. The rest of the service
+  sees a `Transcriber`, so the provider is one module to replace.
+- Still to be found on real chunks: the `compression_ratio_threshold` that stands in for
+  `-et 2.8`, whether the voice-activity filter helps on music, and which audio formats and
+  sizes Cloudflare takes, which its docs do not say.
 - A speech segment closes by age, about an hour, or when the stream ends, because speech runs
   about 11,000 tokens per stream hour. The last closed hour stays verbatim in the prompt.
 - The speech capture knows whether the channel is live. Chat's closing rule asks it, through
@@ -916,6 +943,39 @@ review tasks.
   `fly storage dashboard <bucket>` opens the web console. Pricing: 5 GB free,
   then $0.02 per GB a month, no egress fee; writes and listings are free up to 10,000 a month,
   then $0.005 per 1,000; reads are free up to 100,000 a month.
+- whisper.cpp (source, December 2026): `-et` is `entropy_thold`, in its own words "similar
+  to OpenAI's compression_ratio_threshold". A decode whose last 32 tokens have an entropy below
+  it has failed and is retried at a higher temperature. Less entropy means more repetition,
+  so 2.8 is stricter than the default 2.4, and it has no numeric equivalent as a compression
+  ratio. `-mc 0` gives the decoder no text from the previous window and no initial prompt,
+  which is `condition_on_previous_text=False` in OpenAI's reference implementation.
+- Cloudflare Workers AI (docs, December 2026): `POST
+  <base>/accounts/<account id>/ai/run/@cf/openai/whisper-large-v3-turbo`, where the base is
+  `https://api.cloudflare.com/client/v4`, with `Authorization: Bearer <token>`; the token needs
+  `Workers AI - Read` and `Workers AI - Edit`. The body is JSON: `audio` in base64, and
+  optionally `task`, `language`, `vad_filter` (default false), `initial_prompt`, `prefix`,
+  `beam_size` (5), `condition_on_previous_text` (true), `no_speech_threshold` (0.6),
+  `compression_ratio_threshold` (2.4), `log_prob_threshold` (-1) and
+  `hallucination_silence_threshold`; there is no `temperature`. The reply wraps a `result` in
+  `success`, `errors` and `messages`. The result holds `text`, its only required field,
+  `segments` (each with `start`, `end`, `text`, `temperature`, `avg_logprob`,
+  `compression_ratio`, `no_speech_prob` and `words`), `transcription_info`, `word_count` and
+  `vtt`. Accepted formats and the largest audio are not documented. It costs $0.0005 per
+  audio minute, 46.63 neurons; 10,000 neurons a day are free, about 3.6 audio hours, and more
+  needs the Workers Paid plan. Nothing is retained or trained on, and the region cannot be
+  chosen.
+- The real Cloudflare endpoint, asked with a made-up token: an account ID of 32 hex digits
+  gets a 401 whose body is `{"result":null,"success":false,"errors":[{"code":10000,
+  "message":"Authentication error"}],"messages":[]}`, which the client raises as
+  `401: Authentication error`; an ID in another form gets a 404 "Could not route".
+- Other hosted Whisper (provider pages, December 2026), per audio hour: Groq
+  `large-v3-turbo` $0.04 and `large-v3` $0.111, at least 10 s billed per request; DeepInfra
+  $0.012 and $0.027; OVHcloud, in the EU, $0.051 and $0.163. None of the three takes a
+  decoding threshold in the request; each returns `compression_ratio`, `avg_logprob` and
+  `no_speech_prob` per segment. Only Cloudflare and Replicate take
+  `condition_on_previous_text` and `compression_ratio_threshold`, and Replicate needs about
+  11 s for 30 s of audio. Fireworks no longer offers audio, and OpenAI's `whisper-1` shuts
+  down on 26 February 2027.
 - Claude prompt caching: at most 4 breakpoints; the prefix must be byte-identical up to a
   breakpoint; entries live 5 minutes (write costs 1.25x) or 1 hour (2x), asked for with
   `"ttl": "1h"` in `cache_control`; the minimum cacheable prefix is 512 tokens on current

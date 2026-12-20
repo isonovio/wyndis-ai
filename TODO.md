@@ -9,7 +9,7 @@ Steps in order; each is one reviewable change with its own check.
 ## Speech
 
 - [ ] Move the loop that closes and digests from `chat` into `journal`, leaving `chat` its closing rule, with no change in behaviour
-- [ ] Transcription client for hosted Whisper: choose the provider and find the equivalent of `-mc 0 -et 2.8` on a real chunk
+- [ ] `transcribe` command that prints a file's utterances; then, with a Cloudflare token, find on real chunks the settings that stand in for `-et 2.8` and the audio formats and sizes Cloudflare takes
 - [ ] Speech capture: Streamlink `audio_only` in chunks of 30 s or less, transcribed and appended as entries; it reports whether the channel is live
 - [ ] Speech closing rule and digest instructions; capture and consolidation in the supervisor
 - [ ] Answer prompt: digests per source and one live timeline of chat and speech
@@ -17,7 +17,7 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Release
 
-- [ ] Deploy: the app's bucket and its four secrets from `fly storage create -a <app>`, Dockerfile, `fly.toml` with a `kill_timeout` that leaves time for the upload at shutdown and a restart policy that keeps restarting a start the backup refused, CI that tests then deploys; remove `capture-test/`
+- [ ] Deploy: the app's bucket and its four secrets from `fly storage create -a <app>`, the Cloudflare account ID and token as secrets, Dockerfile, `fly.toml` with a `kill_timeout` that leaves time for the upload at shutdown and a restart policy that keeps restarting a start the backup refused, CI that tests then deploys; remove `capture-test/`
 - [ ] `mise` tasks to review memory: fetch the notes and the digest into a local git folder; push one file back under a hidden temporary name, refusing when it changed on the machine since the fetch
 - [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards to `POST /ask` and returns a single space; end-to-end test on the test channel; forward the asker's Twitch ID so their notes are found by account
 

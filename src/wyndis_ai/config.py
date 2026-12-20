@@ -43,6 +43,9 @@ class Config:
     def chat_folder(self, channel: Channel) -> Path:
         return Path(self.data_dir) / "chat" / channel.name
 
+    def speech_folder(self, channel: Channel) -> Path:
+        return Path(self.data_dir) / "speech" / channel.name
+
     def notes_folder(self, channel: Channel) -> Path:
         return Path(self.data_dir) / "notes" / channel.name
 

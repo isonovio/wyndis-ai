@@ -100,7 +100,7 @@ def replay(
 
 @app.command()
 def run(config_path: Annotated[Path, typer.Option("--config", help="Path to the TOML configuration")]) -> None:
-    """Capture chat, consolidate it, back it up and answer questions until stopped."""
+    """Capture chat and speech, consolidate the chat, back both up and answer questions until stopped."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     with _a_failure_ends_the_command():
         asyncio.run(run_service(load_config(config_path)))

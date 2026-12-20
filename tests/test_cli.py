@@ -127,19 +127,30 @@ class ReplayTests(unittest.TestCase):
 
 
 class RunTests(unittest.TestCase):
-    def test_a_backup_without_its_environment_variables_fails_with_a_message(self) -> None:
+    def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        config = Path(temp.name) / "config.toml"
-        config.write_text(_CONFIG + "[backup]\n", "utf-8")
+        self.config = Path(temp.name) / "config.toml"
+        self.config.write_text(_CONFIG + "[backup]\n", "utf-8")
         for name in ("instructions.md", "digest.md", "notes.md", "alice.md"):
-            (config.parent / name).write_text(name, "utf-8")
+            (self.config.parent / name).write_text(name, "utf-8")
+
+    def run_with(self, environment: dict[str, str]) -> Result:
         with (
             patch("wyndis_ai.cli.logging.basicConfig"),
             patch("wyndis_ai.supervisor.Claude.from_environment"),
-            patch.dict(os.environ, {}, clear=True),
+            patch.dict(os.environ, environment, clear=True),
         ):
-            result = CliRunner().invoke(app, ["run", "--config", str(config)])
+            return CliRunner().invoke(app, ["run", "--config", str(self.config)])
+
+    def test_without_the_transcription_provider_s_environment_variables_it_fails_with_a_message(self) -> None:
+        result = self.run_with({})
+        self.assertEqual(result.exit_code, 1)
+        missing = "CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN"
+        self.assertEqual(result.output, f"wyndis-ai: missing environment variables: {missing}\n")
+
+    def test_a_backup_without_its_environment_variables_fails_with_a_message(self) -> None:
+        result = self.run_with({"CLOUDFLARE_ACCOUNT_ID": "test-account", "CLOUDFLARE_API_TOKEN": "test-token"})
         self.assertEqual(result.exit_code, 1)
         self.assertIn("wyndis-ai: missing environment variables: BUCKET_NAME", result.output)
         self.assertNotIn("Traceback", result.output)

@@ -13,12 +13,6 @@ async def run_child_process(*command: str) -> int:
         return await process.wait()
 
 
-async def read_child_process_output(*command: str) -> bytes:
-    async with _child_process(*command, stdout=PIPE) as process:
-        output, _ = await process.communicate()
-        return output
-
-
 @asynccontextmanager
 async def child_process_output(*command: str) -> AsyncGenerator[StreamReader]:
     async with _child_process(*command, stdout=PIPE) as process:

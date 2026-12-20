@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -12,25 +13,36 @@ from unittest.mock import AsyncMock, patch
 import httpx2
 from obstore.store import MemoryStore
 
+from chat_samples import chat_line
 from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.backup.config import BackupConfig
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.config import ChatConfig
+from wyndis_ai.chat.messages import Author, ChatMessage
 from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
 from wyndis_ai.config import Config
+from wyndis_ai.journal.consolidation import Consolidator
+from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
+from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.supervisor import run_service
 from wyndis_ai.web_mirror.store import WebMirror
 
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
 _ARCHIVE = "https://archive.example/summary.txt"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_KEEP_CONSOLIDATING = Consolidator[ChatMessage].keep_consolidating
 
 
 def _claude_without_credentials(config: ClaudeConfig) -> SimpleNamespace:
     return SimpleNamespace(config=config)
+
+
+def _transcriber_without_credentials(http: httpx2.AsyncClient) -> SimpleNamespace:
+    return SimpleNamespace(http=http)
 
 
 class RunServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -52,7 +64,9 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.started: list[str] = []
         self.answer = AsyncMock()
         self.replace("wyndis_ai.supervisor.Claude.from_environment", _claude_without_credentials)
-        self.replace("wyndis_ai.supervisor.ChatCapture.keep_downloading", self.run_forever_as("capture"))
+        self.replace("wyndis_ai.supervisor.CloudflareWhisper.from_environment", _transcriber_without_credentials)
+        self.replace("wyndis_ai.supervisor.ChatCapture.keep_downloading", self.run_forever_as("chat"))
+        self.replace("wyndis_ai.supervisor.SpeechCapture.keep_capturing", self.run_forever_as("speech"))
         self.replace("wyndis_ai.supervisor.Consolidator.keep_consolidating", self.run_forever_as("consolidation"))
         self.replace("wyndis_ai.supervisor.AnswerService.answer", self.answer)
 
@@ -85,14 +99,47 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         await wait_until_listening(self.config.server.port)
         return service
 
-    async def test_runs_capture_and_consolidation_for_every_channel_and_answers_over_http(self) -> None:
+    async def test_runs_both_captures_and_consolidation_for_every_channel_and_answers_over_http(self) -> None:
         service = await self.start()
         question = {"twitch_channel": "bob_tv", "asker": "Viewer9", "question": "hi?", "response_url": _RESPONSE_URL}
         async with httpx2.AsyncClient() as http:
             response = await http.post(f"http://[::1]:{self.config.server.port}/ask", json=question)
         self.assertEqual(response.status_code, 202)
         self.answer.assert_awaited_once_with("bob", "Viewer9", "hi?", _RESPONSE_URL)
-        self.assertEqual(sorted(self.started), ["capture", "capture", "consolidation", "consolidation"])
+        self.assertEqual(sorted(self.started), ["chat", "chat", "consolidation", "consolidation", "speech", "speech"])
+        service.cancel()
+        await asyncio.gather(service, return_exceptions=True)
+
+    def quiet_chat_of(self, channel: Channel) -> Segments[ChatMessage]:
+        segments = Segments(self.config.chat_folder(channel), ChatMessage.parse)
+        an_hour_ago = (datetime.now(UTC) - timedelta(hours=1) - _EPOCH) // timedelta(microseconds=1)
+        message = ChatMessage(an_hour_ago, Author("200000001", "viewer1", "Viewer1"), "13-9 gg")
+        segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(chat_line(message))
+        return segments
+
+    async def test_a_channel_s_quiet_chat_is_closed_only_while_its_own_speech_capture_is_not_live(self) -> None:
+        alice, bob = (self.quiet_chat_of(channel) for channel in self.config.channels)
+        self.config = replace(self.config, chat=replace(self.config.chat, minutes_between_checks=0.0001))
+        remembered: list[Segment[ChatMessage]] = []
+
+        async def remember(_: object, segment: Segment[ChatMessage]) -> None:
+            remembered.append(segment)
+
+        async def capture_speech_of_bob_only(capture: SpeechCapture) -> None:
+            capture.is_live = capture.channel_url == self.config.channels[1].url
+            await asyncio.Event().wait()
+
+        self.replace("wyndis_ai.supervisor.ChatMemory.remember", remember)
+        self.replace("wyndis_ai.supervisor.SpeechCapture.keep_capturing", capture_speech_of_bob_only)
+        self.replace("wyndis_ai.supervisor.Consolidator.keep_consolidating", _KEEP_CONSOLIDATING)
+        service = await self.start()
+        async with asyncio.timeout(10):
+            while not remembered:
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        now = datetime.now(UTC)
+        self.assertEqual((len(alice.before(now)), len(bob.before(now))), (2, 1))
+        self.assertEqual({segment.file.parent.parent.name for segment in remembered}, {"alice"})
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
 

@@ -128,6 +128,7 @@ minutes_between_refreshes = 1440
     def test_data_folders_are_under_the_data_dir(self) -> None:
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
         self.assertEqual(config.chat_folder(config.channels[0]), self.folder / "data/chat/alice")
+        self.assertEqual(config.speech_folder(config.channels[0]), self.folder / "data/speech/alice")
         self.assertEqual(config.notes_folder(config.channels[0]), self.folder / "data/notes/alice")
         self.assertEqual(config.answers_folder, self.folder / "data/answers")
         self.assertEqual(config.backup_manifest_file, self.folder / "data/.backup-manifest.json")

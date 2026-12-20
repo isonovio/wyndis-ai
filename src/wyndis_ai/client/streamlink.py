@@ -6,38 +6,12 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-import msgspec
+from wyndis_ai.client.process import child_process_output
 
-from wyndis_ai.client.process import child_process_output, read_child_process_output
-
-_STREAMLINK = [sys.executable, "-m", "streamlink", "--no-config"]
-_COMMAND = [*_STREAMLINK, "--json"]
-_AUDIO_COMMAND = [*_STREAMLINK, "--stdout", "--retry-streams", "60"]
+_AUDIO_COMMAND = [sys.executable, "-m", "streamlink", "--no-config", "--stdout", "--retry-streams", "60"]
 _AUDIO_QUALITY = "audio_only"
-_NOT_STREAMING = "No playable streams found"
 _PACKET_SIZE = 188
 _MOST_BYTES_PER_READ = 64 * 1024
-
-
-class StreamlinkError(Exception):
-    pass
-
-
-class _Result(msgspec.Struct):
-    error: str | None = None
-
-
-async def is_streaming(channel_url: str) -> bool:
-    output = await read_child_process_output(*_COMMAND, channel_url)
-    try:
-        result = msgspec.json.decode(output, type=_Result)
-    except msgspec.DecodeError as error:
-        raise StreamlinkError(f"unreadable output: {error}") from error
-    if result.error is None:
-        return True
-    if result.error.startswith(_NOT_STREAMING):
-        return False
-    raise StreamlinkError(result.error)
 
 
 @dataclass(frozen=True)

@@ -30,10 +30,14 @@ from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.server import create_app, keep_serving
+from wyndis_ai.speech.capture import SpeechCapture
+from wyndis_ai.speech.entries import SpeechEntry
 from wyndis_ai.web_mirror.service import WebMirrorService
 from wyndis_ai.web_mirror.store import WebMirror
 
 _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD = 15
+_SECONDS_OF_AUDIO_PER_CHUNK = 30
+_SECONDS_BEFORE_REOPENING_AN_AUDIO_STREAM = 15
 _SECONDS_TO_WAIT_FOR_NIGHTBOT = 10
 _SECONDS_TO_WAIT_FOR_A_WEB_PAGE = 10
 _SECONDS_TO_WAIT_FOR_A_TRANSCRIPT = 60
@@ -42,16 +46,18 @@ type _Job = Callable[[], Coroutine[None, None, None]]
 
 
 async def run_service(config: Config) -> None:
-    jobs = _capture_and_answer_jobs(config, Claude.from_environment(config.claude))
-    if config.web_pages:
-        jobs.append(partial(_keep_mirroring_web_pages, config))
-    backup = _backup_service(config)
-    if backup:
-        await backup.restore_missing_files()
-        jobs.append(backup.keep_uploading)
-    await _run_until_a_stop_signal(jobs)
-    if backup:
-        await backup.upload_changed_files()
+    claude = Claude.from_environment(config.claude)
+    async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_A_TRANSCRIPT) as http:
+        jobs = _capture_and_answer_jobs(config, claude, _transcriber(http))
+        if config.web_pages:
+            jobs.append(partial(_keep_mirroring_web_pages, config))
+        backup = _backup_service(config)
+        if backup:
+            await backup.restore_missing_files()
+            jobs.append(backup.keep_uploading)
+        await _run_until_a_stop_signal(jobs)
+        if backup:
+            await backup.upload_changed_files()
 
 
 async def transcribe_file(audio_file: Path) -> list[Utterance]:
@@ -70,19 +76,24 @@ async def _run_until_a_stop_signal(jobs: list[_Job]) -> None:
             task.cancel()
 
 
-def _capture_and_answer_jobs(config: Config, claude: Claude) -> list[_Job]:
-    captures = {channel.name: _chat_capture(config, channel) for channel in config.channels}
-    consolidators = [_chat_consolidator(config, channel, captures[channel.name], claude) for channel in config.channels]
+def _capture_and_answer_jobs(config: Config, claude: Claude, transcriber: Transcriber) -> list[_Job]:
+    chat_captures = {channel.name: _chat_capture(config, channel) for channel in config.channels}
+    speech_captures = {channel.name: _speech_capture(config, channel, transcriber) for channel in config.channels}
+    chat_consolidators = [
+        _chat_consolidator(config, channel, chat_captures[channel.name], speech_captures[channel.name], claude)
+        for channel in config.channels
+    ]
     return [
-        *(capture.keep_downloading for capture in captures.values()),
-        *(consolidator.keep_consolidating for consolidator in consolidators),
-        partial(_answer_questions, config, captures, claude),
+        *(capture.keep_downloading for capture in chat_captures.values()),
+        *(capture.keep_capturing for capture in speech_captures.values()),
+        *(consolidator.keep_consolidating for consolidator in chat_consolidators),
+        partial(_answer_questions, config, chat_captures, claude),
     ]
 
 
-async def _answer_questions(config: Config, captures: dict[str, ChatCapture], claude: Claude) -> None:
+async def _answer_questions(config: Config, chat_captures: dict[str, ChatCapture], claude: Claude) -> None:
     async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_NIGHTBOT) as http:
-        answer_service = _answer_service(config, captures, claude, Nightbot(http))
+        answer_service = _answer_service(config, chat_captures, claude, Nightbot(http))
         await keep_serving(create_app(config.channels, answer_service), config.server.port)
 
 
@@ -120,14 +131,24 @@ def _chat_capture(config: Config, channel: Channel) -> ChatCapture:
     return ChatCapture(channel.url, segments, _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD)
 
 
+def _speech_capture(config: Config, channel: Channel, transcriber: Transcriber) -> SpeechCapture:
+    return SpeechCapture(
+        channel_url=channel.url,
+        segments=Segments(config.speech_folder(channel), SpeechEntry.parse),
+        transcriber=transcriber,
+        seconds_per_chunk=_SECONDS_OF_AUDIO_PER_CHUNK,
+        seconds_before_restart=_SECONDS_BEFORE_REOPENING_AN_AUDIO_STREAM,
+    )
+
+
 def _chat_consolidator(
-    config: Config, channel: Channel, capture: ChatCapture, claude: Claude
+    config: Config, channel: Channel, chat_capture: ChatCapture, speech_capture: SpeechCapture, claude: Claude
 ) -> Consolidator[ChatMessage]:
     return Consolidator(
-        segments=capture.segments,
-        closing_rule=ChatClosingRule(channel.url, timedelta(minutes=config.chat.quiet_minutes)),
-        capture=capture,
-        memory=_chat_memory(config, channel, capture.segments, claude),
+        segments=chat_capture.segments,
+        closing_rule=ChatClosingRule(timedelta(minutes=config.chat.quiet_minutes), lambda: speech_capture.is_live),
+        capture=chat_capture,
+        memory=_chat_memory(config, channel, chat_capture.segments, claude),
         seconds_between_checks=config.chat.minutes_between_checks * 60,
     )
 
@@ -146,13 +167,13 @@ def _chat_memory(config: Config, channel: Channel, segments: Segments[ChatMessag
 
 
 def _answer_service(
-    config: Config, captures: dict[str, ChatCapture], claude: Claude, nightbot: Nightbot
+    config: Config, chat_captures: dict[str, ChatCapture], claude: Claude, nightbot: Nightbot
 ) -> AnswerService:
     prompt_composers = {
         channel.name: ChannelPromptComposer(
             config.answer,
             channel,
-            captures[channel.name].segments,
+            chat_captures[channel.name].segments,
             Notes(config.notes_folder(channel), channel.zone_info),
             WebMirror(config.web_mirror_folder),
         )

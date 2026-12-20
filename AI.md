@@ -21,8 +21,9 @@ a segment closes. A channel's web pages are built too: the service keeps a local
 and the bot answers from it, which has run against the archive site with a real model call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
 interface that names no provider, with settings chosen on a sample of eight minutes, and a
-capture turns a channel's audio into timestamped entries. The capture has run on live
-streams, but the service does not start it yet.
+capture turns a channel's audio into timestamped entries. The service runs the capture for
+every channel and stores the entries. It does not close or digest them yet, and the answer
+prompt does not read them.
 `TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
@@ -36,9 +37,10 @@ code.
   "<question>"` prints the prompt that question would produce. `--at` is ISO 8601, read in the
   channel's timezone when it has no offset, and defaults to now. `python -m wyndis_ai` also works.
 - `uv run wyndis-ai run --config config.toml` runs the service until SIGINT or SIGTERM. It
-  needs the same Claude API credentials as `--send` and, since `config.toml` has a `[backup]`
-  table, the four variables listed under `object_storage` below; without them it stops with
-  a message that names the missing ones.
+  needs the same Claude API credentials as `--send`, the two variables listed under
+  `cloudflare_whisper` below and, since `config.toml` has a `[backup]` table, the four
+  listed under `object_storage`; without them it stops with a message that names the
+  missing ones.
 - `--send` also sends the prompt to the model and prints the answer and token usage. It needs
   Claude API credentials: an `ant auth login` profile or `ANTHROPIC_API_KEY`.
 - `uv run wyndis-ai transcribe <audio file>` prints what the transcription provider hears in
@@ -59,23 +61,18 @@ layer owns the config class for its own table.
 They know nothing of segments, channels or prompts.
 
 - `process`: `run_child_process(*command)` starts the child in its own session and returns its
-  exit code; `read_child_process_output(*command)` returns what it printed, whatever the exit
-  code. When the awaiting task is cancelled, either one sends SIGINT, then kills the child if it
+  exit code. When the awaiting task is cancelled it sends SIGINT, then kills the child if it
   has not exited after 10 s. `child_process_output(*command)` is a context that gives the
   child's output as a stream while it runs, and stops the child in the same way on leaving.
 - `chat_downloader`: `download_chat(channel_url, output_file)` runs chat-downloader's JSONL
   writer (`--overwrite=false --message_groups=all --quiet`) until it exits.
-- `streamlink`: `is_streaming(channel_url)` runs `streamlink --no-config --json` once. A result
-  without an error means streaming and "No playable streams found" means not; any other error, or
-  unreadable output, is raised as `StreamlinkError`.
-  `audio_stream(channel_url)` is a context that runs `streamlink --no-config --stdout
-  --retry-streams 60 <url> audio_only`: Streamlink waits for the channel to stream, asking
-  once a minute, writes the audio as MPEG-TS and exits when the stream ends. The context
-  gives an `AudioStream`. Its `read_chunk(seconds)` waits for audio and then returns an
-  `AudioChunk(started_at, mpeg_ts)`: the whole 188-byte packets that arrive within the
-  time, stamped with the moment the first of them was read. A packet cut off at the end
-  opens the next chunk. It returns `None` once the stream has ended. Leaving the context
-  stops Streamlink.
+- `streamlink`: `audio_stream(channel_url)` is a context that runs `streamlink --no-config --stdout
+  --retry-streams 60 <url> audio_only`: Streamlink waits for the channel to stream, asking once a
+  minute, writes the audio as MPEG-TS and exits when the stream ends. The context gives an
+  `AudioStream`. Its `read_chunk(seconds)` waits for audio and then returns an
+  `AudioChunk(started_at, mpeg_ts)`: the whole 188-byte packets that arrive within the time, stamped
+  with the moment the first of them was read. A packet cut off at the end opens the next chunk. It
+  returns `None` once the stream has ended. Leaving the context stops Streamlink.
 - `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` holds `model` (default
   `claude-opus-5-5`) and `effort` (default `low`). `Claude.from_environment(config)` builds the
   client from the machine's credentials;
@@ -264,10 +261,10 @@ every question.
   replies are in does it file the statements, add the entry and mark the segment as
   digested. A segment without chat is marked without asking the model. A Claude failure is
   raised, with nothing filed.
-- `closing`: `ChatClosingRule(channel_url, quiet_period)` is when a chat segment may be
-  closed: its last message is at least the quiet period old and the channel is not
-  streaming. Streamlink is only asked once chat is quiet, and when it fails the rule logs
-  and takes the channel to be streaming.
+- `closing`: `ChatClosingRule(quiet_period, channel_is_live)` is when a chat segment may be
+  closed: its last message is at least the quiet period old and the channel is not live.
+  `channel_is_live` is a function the supervisor hands in, so `chat` does not import
+  `speech`.
 - `config`: `ChatConfig` is the `[chat]` table: `digest_instructions_file` (required),
   `minutes_between_checks` (default 60) and `quiet_minutes` (default 5).
 
@@ -288,8 +285,7 @@ every question.
   warning. A chunk is transcribed before the next is read, so audio that arrives meanwhile
   waits and opens the next chunk. `is_live` is true from the first chunk of a stream until
   the stream ends or the capture is cancelled. After a stream ends the capture waits
-  `seconds_before_restart` and opens the audio stream again. Nothing in the service starts
-  the capture yet.
+  `seconds_before_restart` and opens the audio stream again.
 
 ### `backup`: the data folder mirrored to a bucket
 
@@ -366,28 +362,31 @@ every question.
   and URLs must be unique ignoring case.
   `load_config(path)` resolves every path against the folder of the config file.
   `Config.channel(name)` finds a channel or raises `ValueError`; `Config.chat_folder(channel)` is
-  `<data_dir>/chat/<name>`, `Config.notes_folder(channel)` is `<data_dir>/notes/<name>`,
+  `<data_dir>/chat/<name>`, `Config.speech_folder(channel)` is `<data_dir>/speech/<name>`,
+  `Config.notes_folder(channel)` is `<data_dir>/notes/<name>`,
   `Config.answers_folder` is `<data_dir>/answers`,
   `Config.backup_manifest_file` is `<data_dir>/.backup-manifest.json` and
   `Config.web_mirror_folder` is `<data_dir>/.web-mirror`. `Config.web_pages` is every
   channel's web pages, each address once.
-- `supervisor`: `run_service(config)` gathers the service's jobs in one list and runs them until
-  a stop signal. A job is a function that returns a coroutine which runs until cancelled: each
-  channel's `keep_downloading` and `keep_consolidating`, the latter of a journal
-  `Consolidator` given chat's segments, closing rule, capture and memory, and one that
-  answers questions (an HTTP client for Nightbot, the `AnswerService` and `keep_serving`).
-  All jobs are treated
-  alike: one task each in one task group, all cancelled on SIGINT or SIGTERM, and each cleans
-  up after itself, the captures by interrupting chat-downloader and the server by finishing
-  what is in progress. Any job that fails takes the whole process down, so the platform can
-  restart it. When a channel lists a web page there is one more job: an HTTP client and a
-  `WebMirrorService` that keeps refreshing the mirror. With a `[backup]` table there is a
-  `BackupService` on storage from the environment: missing files are restored before any job
-  starts, `keep_uploading` is one more job, and one more upload follows after every job has
-  stopped. A restore that raises ends `run_service` before any job has started.
-  `transcribe_file(audio_file)` opens an HTTP client that waits up to 60 s and returns the
-  file's utterances from the transcriber, which `_transcriber(http)` builds from the
-  environment.
+- `supervisor`: `run_service(config)` gathers the service's jobs in one list and runs them until a
+  stop signal. A job is a function that returns a coroutine which runs until cancelled: each
+  channel's chat `keep_downloading`, speech `keep_capturing` and `keep_consolidating`, and one that
+  answers questions (an HTTP client for Nightbot, the `AnswerService` and `keep_serving`). The
+  consolidator is the journal's `Consolidator`, given chat's segments, closing rule, capture and
+  memory; the rule's `channel_is_live` reads `is_live` of the same channel's speech capture. The
+  speech captures share one transcriber, which `_transcriber(http)` builds from the environment on
+  an HTTP client that waits up to 60 s and stays open while the service runs; without the
+  transcriber's variables `run_service` ends before anything else is set up. A speech chunk is 30 s,
+  and an audio stream that ended is reopened after 15 s. All jobs are treated alike: one task each
+  in one task group, all cancelled on SIGINT or SIGTERM, and each cleans up after itself, the
+  captures by interrupting their child process and the server by finishing what is in progress. Any
+  job that fails takes the whole process down, so the platform can restart it. When a channel lists
+  a web page there is one more job: an HTTP client and a `WebMirrorService` that keeps refreshing
+  the mirror. With a `[backup]` table there is a `BackupService` on storage from the environment:
+  missing files are restored before any job starts, `keep_uploading` is one more job, and one more
+  upload follows after every job has stopped. A restore that raises ends `run_service` before any
+  job has started. `transcribe_file(audio_file)` opens such a client of its own and returns the
+  file's utterances from the transcriber.
 - `cli`: Typer app with typed options. `replay` prints a prompt, and with `--send` passes the
   prompt's system blocks, its context blocks as the cached user blocks and its question block
   to `Claude`. It reads the web mirror as the service left it and fetches nothing. `run`
@@ -423,8 +422,7 @@ every question.
   a fake SDK object, `test_nightbot`, `test_web` and `test_web_mirror_service` give the HTTP
   client a mock transport,
   `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an
-  address nothing listens to, `test_streamlink` and `test_closing` replace the process
-  reader and the streaming check, `test_streamlink` feeds the audio stream by hand,
+  address nothing listens to, `test_streamlink` feeds the audio stream by hand,
   `test_speech_capture` replaces the audio stream and the transcriber, `test_consolidation`
   gives the loop a stand-in rule, capture and memory, and `test_supervisor` replaces the
   page fetch, so no test reaches the network.
@@ -441,8 +439,9 @@ every question.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
 - Files on the volume are the only state kept across restarts: chat segments and the digest under
-  `<data_dir>/chat/<channel>`, the notes under `<data_dir>/notes/<channel>`, and the answer
-  log under `<data_dir>/answers`. No database. With
+  `<data_dir>/chat/<channel>`, speech segments under `<data_dir>/speech/<channel>`, the notes
+  under `<data_dir>/notes/<channel>`, and the answer log under `<data_dir>/answers`. No
+  database. With
   `[backup]` they are mirrored to a bucket. Chat block ends live in memory, so a restart costs
   one cache miss.
 
@@ -478,9 +477,11 @@ every question.
 - One chat-downloader child process per channel runs continuously, live or offline, appending JSONL
   to the channel's open segment. It is restarted when it exits.
 - On every check, per channel, the open segment is closed when three things hold: it has chat
-  messages, the last one is older than the quiet period, and the channel is not streaming. The
-  two file checks come first, so Streamlink is asked only when they pass. An unknown streaming
-  status counts as streaming, so a failed check never cuts a stream in two.
+  messages, the last one is older than the quiet period, and the channel is not live. Whether
+  it is live is what the channel's speech capture sees, which turns true about 30 s into a
+  stream. While Streamlink cannot reach Twitch the channel counts as not live, so a long
+  outage during a stream can close a quiet segment early; the stream then gets two digest
+  entries instead of one.
 - chat-downloader holds its output file open, so closing means restarting it; the second or two
   of chat lost falls only in quiet, offline time.
 - Every closed segment gets digested once, from that segment's chat only, and its entry is never
@@ -880,6 +881,14 @@ review tasks.
   text when sent again through `transcribe`. Two chunks of a break in the broadcast gave no
   entries. On an offline channel nothing was written and `is_live` stayed false. Each time,
   cancelling left no Streamlink process behind. The end of a real stream has not been seen.
+- The service with the speech capture started by the supervisor (December 2026, scratch
+  script, a stand-in for the model, real Streamlink and Cloudflare, one channel with a
+  prepared quiet chat segment): on an offline channel, checked every 3 s, the chat segment
+  was closed and digested and no speech folder appeared. On a live channel, with the chat
+  download held back and checks at 45 and 90 s, the chat segment stayed open and 34 speech
+  entries were stored under `speech/<channel>/segments`. Neither run left a child process.
+  `run` without the two Cloudflare variables printed the message naming them and created
+  no data folder.
 - Fly (`ams`, shared-cpu-1x, 512 MB): Streamlink and chat-downloader both work from Fly's addresses.
   Resident memory per channel: chat-downloader 35 MB, Streamlink 58 MB while recording.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the

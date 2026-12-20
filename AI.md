@@ -12,9 +12,10 @@ The whole service runs locally with `run`: chat capture, consolidation into dige
 HTTP endpoint that answers questions. It has captured a live channel and answered a question
 sent over HTTP with a real model call, and on a test channel it has closed quiet segments,
 digested them and answered from the digests. Not done yet: a post through the real Nightbot API
-and any deployment. With a `[backup]` table the service also mirrors its data folder to an
-object storage bucket and restores at start what the disk lacks, refusing to start when it
-cannot; that has run against a local S3 server and not yet against Tigris.
+and any deployment. With a `[backup]` table, which `config.toml` has, the service also mirrors
+its data folder to an object storage bucket and restores at start what the disk lacks, refusing
+to start when it cannot. The whole service has run that way against a local S3 server, and the
+backup on its own, without the rest of the service, against a real Tigris bucket.
 The bot's memory is built: one digest file per channel and notes per subject, both written when
 a segment closes. A channel's web pages are built too: the service keeps a local copy of each
 and the bot answers from it, which has run against the archive site with a real model call.
@@ -31,8 +32,9 @@ code.
   "<question>"` prints the prompt that question would produce. `--at` is ISO 8601, read in the
   channel's timezone when it has no offset, and defaults to now. `python -m wyndis_ai` also works.
 - `uv run wyndis-ai run --config config.toml` runs the service until SIGINT or SIGTERM. It
-  needs the same Claude API credentials as `--send`, and with a `[backup]` table the four
-  variables listed under `object_storage` below.
+  needs the same Claude API credentials as `--send` and, since `config.toml` has a `[backup]`
+  table, the four variables listed under `object_storage` below; without them it stops with
+  a message that names the missing ones.
 - `--send` also sends the prompt to the model and prints the answer and token usage. It needs
   Claude API credentials: an `ant auth login` profile or `ANTHROPIC_API_KEY`.
 
@@ -320,7 +322,8 @@ every question.
 
 - `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir`
   is `data/`, which is ignored by git. Both channels list the archive site's `summary.txt` as
-  a web page.
+  a web page. Its `[backup]` table is empty, which turns the backup on with the default
+  interval.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
   notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
   channels; list shared files first to keep the common part of the prompt at the front. The
@@ -879,8 +882,11 @@ review tasks.
   to `<bucket>.localhost` with the key as its whole path. Three files were uploaded, a 12 MB
   one in three parts and one again after it grew, restored byte for byte on an empty folder,
   and deleted. With the client's earlier requests, which named the bucket in the path, a
-  missing object and a missing bucket were raised as `ObjectStorageError`. Not yet run
-  against Tigris.
+  missing object and a missing bucket were raised as `ObjectStorageError`.
+- The same round trip against a real Tigris bucket, new and empty, run by the user with the
+  bucket's own credentials: the listing took 0.3 s, the three uploads 1.6 s with the 12 MB
+  file in parts, the restore 0.9 s and the delete 0.1 s, and the restored files matched byte
+  for byte. The whole `run` command has not run against Tigris.
 - Run of the whole service with `[backup]` against a local S3 server (moto). With a
   three-second interval the open segment was in the bucket within seconds and the manifest was
   not, and a line appended to the segment was uploaded on the next pass. Started again on an
@@ -888,7 +894,11 @@ review tasks.
   carried on in the restored segment instead of starting a new one. With a ten-minute interval,
   a line appended just before SIGTERM was in the bucket after exit. The bucket was listed once
   per start. moto answers 403 to an unsigned GET of an object although an unsigned listing
-  works, so read objects back through the client when checking.
+  works, so read objects back through the client when checking. That run used the client's
+  earlier requests. With requests at the bucket's own host, a shorter run showed the same: a
+  file was in the bucket within nine seconds, a line appended just before SIGTERM was there
+  after exit, and a start on an empty data folder restored both files before it began
+  listening.
 - Tigris on Fly (docs): `fly storage create` sets `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`
   (`https://fly.storage.tigris.dev`), `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` on the app
   and no region; the region to use is `auto`. `https://t3.storage.dev` is the newer endpoint for

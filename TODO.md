@@ -2,10 +2,6 @@
 
 Steps in order; each is one reviewable change with its own check.
 
-## Backup
-
-- [ ] Run against a real Tigris bucket and add `[backup]` to `config.toml`
-
 ## Memory
 
 - [ ] `forget` command: remove a viewer's notes on disk and in the bucket
@@ -21,7 +17,7 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Release
 
-- [ ] Deploy: Dockerfile, `fly.toml` with a `kill_timeout` that leaves time for the upload at shutdown and a restart policy that keeps restarting a start the backup refused, CI that tests then deploys; remove `capture-test/`
+- [ ] Deploy: the app's bucket and its four secrets from `fly storage create -a <app>`, Dockerfile, `fly.toml` with a `kill_timeout` that leaves time for the upload at shutdown and a restart policy that keeps restarting a start the backup refused, CI that tests then deploys; remove `capture-test/`
 - [ ] `mise` tasks to review memory: fetch the notes and the digest into a local git folder; push one file back under a hidden temporary name, refusing when it changed on the machine since the fetch
 - [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards to `POST /ask` and returns a single space; end-to-end test on the test channel; forward the asker's Twitch ID so their notes are found by account
 

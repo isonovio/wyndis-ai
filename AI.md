@@ -59,9 +59,11 @@ They know nothing of segments, channels or prompts.
   client from the machine's credentials;
   `send_message(system_blocks, cached_user_blocks, uncached_user_block)` returns a
   `ClaudeResponse`: the text, the model that served it, the stop reason and the token counts
-  (uncached input, cache read, cache write, output). Given a `reply_schema`, it asks the API
-  to hold the reply to that JSON schema, and the text is then a JSON document. Every SDK
-  failure, missing credentials included, is raised as `ClaudeError`.
+  (uncached input, cache read, cache write, output). The last system block and the last
+  cached user block each end a cached prefix that is kept for one hour. Given a
+  `reply_schema`, it asks the API to hold the reply to that JSON schema, and the text is then
+  a JSON document. Every SDK failure, missing credentials included, is raised as
+  `ClaudeError`.
 - `nightbot`: `Nightbot(http).post_chat_message(response_url, message)` POSTs the message as a
   form field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and raises
   `NightbotError` for that, for an error status and for a failed connection.
@@ -78,9 +80,12 @@ They know nothing of segments, channels or prompts.
 ### `channel`
 
 - `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
-  (`https://www.twitch.tv/<login>`), `knowledge_files` (a list of at least one path) and
-  `timezone` (IANA name, default `UTC`). `zone_info` is the `ZoneInfo`, `twitch_login` the
-  lower-case login from the URL, and `read_knowledge()` returns the text of each knowledge file.
+  (`https://www.twitch.tv/<login>`), `knowledge_files` (a list of at least one path),
+  `timezone` (IANA name, default `UTC`) and `answer_knowledge_files` (a list of paths, empty
+  by default). `zone_info` is the `ZoneInfo` and `twitch_login` the lower-case login from the
+  URL. `read_knowledge()` returns the text of each knowledge file, which every prompt gets;
+  `read_answer_knowledge()` returns the text of each answer-only file, which only the answer
+  prompt gets, after the others.
 
 ### `partial_files`
 
@@ -224,7 +229,8 @@ every question.
   returns the text of the notes a question gets: whole subjects, each headed `topic <name>`
   or `viewer <name>`, taken in order of relevance while they fit the budget.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, segments, notes).compose(question)`
-  reads the instructions file, each knowledge file in listed order, the digest entries, the live
+  reads the instructions file, each knowledge file and then each answer-only knowledge file in
+  listed order, the digest entries, the live
   segments as of `question.asked_at` and the relevant notes, and composes the prompt. It is the
   one place files meet composition, and it keeps the chat block ends between questions: each call
   ends a block at the number of chat messages it saw, and the ends are forgotten when the first
@@ -240,7 +246,7 @@ every question.
   records the outcome. It never raises for a Claude or Nightbot failure; it logs and records it.
   Once the day's records reach `max_answers_per_day` it answers nothing more that day.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
-  `max_digest_characters` (default 100000), `max_notes_characters` (default 20000) and
+  `max_digest_characters` (default 100000), `max_notes_characters` (default 6000) and
   `max_answers_per_day` (default 200).
 
 ### `server`, `config`, `supervisor` and `cli`
@@ -381,9 +387,11 @@ every question.
   A viewer in live chat is found by account ID and headed by the name shown in chat; anyone
   else by the name they were last seen with.
 - The notes sit in the uncached part because the choice changes with the asker, and a
-  changing block placed earlier would break the cached chat blocks after it. An uncached block
-  also costs less than a cached one whenever the cache is cold, which is usual for questions
-  that come minutes apart.
+  changing block placed earlier would break the cached chat blocks after it. They are paid
+  at the full input price on every question, which is why their budget is small: 6,000
+  characters are about 2,800 tokens, a little over a cent.
+- Known limit: a subject longer than the budget never fits, the asker's own included. At
+  6,000 characters that is about 100 statements.
 - The digest block holds the newest digest entries that fit `max_digest_characters`, oldest
   first, inside `<chat_digests>`. A character budget stands in for a token budget.
 - Live chat is the closed segments still awaiting a digest plus the open segment, in arrival order.
@@ -434,6 +442,14 @@ every question.
 - One request per question, with no tools: `system_blocks` become the system prompt,
   `context_blocks` and then `question_block` become one user message. Two cache breakpoints: the
   last system block and the last context block. The question is never cached.
+- The prompt carries everything the bot knows. Letting the model look things up, such as one
+  viewer's notes or the matches of one player, was considered and dropped: every lookup is
+  another model round of seconds, every round reads the prompt again, a broad question needs
+  the whole archive anyway, and a bot without tools cannot be made to act by what chat types.
+- Cached prefixes are kept for one hour, not the default five minutes. A write then costs
+  twice the input price instead of 1.25 times, and every question within an hour of the last
+  reads at a twentieth of it. With five minutes, a question that came later than that
+  rewrote the whole prompt. The Cost section has the figures.
 - Answers and digests are plain text. Only the notes request uses structured outputs: its
   JSON schema goes in `output_config.format` beside the effort, and the API guarantees the
   shape when the reply ends normally.
@@ -443,6 +459,31 @@ every question.
   `server-side-fallback-2026-07-01`): when a safety classifier declines, the API retries on a
   fallback model within the same call. If the whole chain declines, `stop_reason` is `refusal`
   and the answer text is empty.
+
+### Cost (estimated, December 2026)
+
+- For the full prompt as planned, with the archive summary and speech in it, neither of which
+  is wired in yet. Assumed: a 4-hour stream a day, one chat message a minute, a month of
+  digests (100 words per stream for chat and 100 per stream hour for speech, a guess, since
+  the speech digest is not written) and notes at their budget. The sizes are measured; see
+  External API evidence.
+- Tokens: archive summary 41,200; a month of digests 34,500; speech 11,400 per stream hour;
+  chat 1,250 per stream hour; notes 2,800; instructions and channel notes 1,700. The prompt
+  is 80,000 tokens when a stream starts and 131,000 at the end of its fourth hour.
+- On `claude-opus-5-5` a stream costs about $1 whatever is asked: 62 cents to write the
+  stable part once and 40 cents for the stream's own speech and chat as they arrive. Each
+  question then costs about 3.5 cents: 2 to read the prompt, 1.1 for the notes and 0.3 for
+  the answer.
+- A month of 30 streams on one channel comes to about $34 at 5 questions a stream, $51 at 20
+  and $93 at 60. With the five-minute lifetime and a 20,000-character notes budget it was
+  $83, $332 and $128. `claude-sonnet-5-5` halves every figure. `claude-haiku-5-5` would be
+  about $2, $4 and $11, with most of these prompts over its 100,000-token price step.
+- A question more than an hour after the last one pays for the whole prompt again: about 63
+  cents outside a stream and 84 cents two hours into one.
+- Twice the archive adds about 50 cents a stream at 20 questions, so the summary goes in
+  whole.
+- Beside the questions: the digest and notes requests read a closed stream's chat and speech
+  once, about 25 cents a stream. The transcription itself is not counted.
 
 ### Backup
 
@@ -470,10 +511,16 @@ every question.
   effect on the next question. The open segment should not be edited: chat-downloader holds it
   open. Fly has no web UI for a volume's files, and the Tigris console uploads and manages
   objects without editing them.
-- Known limits: a restore that fails at start is not tried again until the next start; files are
-  uploaded and restored one at a time; the manifest is rewritten whole after every pass that
-  uploaded something; Fly stops a machine 5 seconds after SIGTERM unless `kill_timeout` says
-  otherwise, which bounds the upload at shutdown.
+- The restore runs once, at start; only uploads run on the timer. No retry loop is planned:
+  the next start is the retry.
+- Not built yet: a guard for the empty disk. Today, if the bucket cannot be listed at start
+  the service logs it and runs on what the disk has. On a fresh, empty disk that is unsafe:
+  the first closed segment creates a new `digest.md` and new notes files, and the next upload
+  writes them over the full ones of the same name in the bucket. The guard is to refuse to
+  start in that one case, so the platform restarts the process until the restore works.
+- Known limits: files are uploaded and restored one at a time; the manifest is rewritten whole
+  after every pass that uploaded something; Fly stops a machine 5 seconds after SIGTERM unless
+  `kill_timeout` says otherwise, which bounds the upload at shutdown.
 
 ### Memory (agreed, partly built)
 
@@ -486,6 +533,11 @@ review tasks.
   file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
   service. The notes are one file per subject, holding dated statements about a viewer or a
   topic.
+- The digest and the notes are both written from chat and hold different things. The digest is
+  the log of what happened lately: results, announcements, the moments chat reacted to. Its
+  value fades with age, so only the newest entries reach the prompt. The notes hold what
+  lasts, per subject, and are never trimmed by age. Filing happenings as notes was considered
+  and not done: it would turn append-only notes into a log that needs trimming.
 - When a segment closes, one step writes its digest entry and extracts statements for the notes,
   both straight from that segment's chat. Notes are not derived from the digest: a fact would
   pass through two summaries and lose its exact time, and the digest would have to carry
@@ -534,7 +586,8 @@ review tasks.
   in notes.
 - Open: the answer log keeps each question and the model's unfiltered text, and nothing deletes
   it yet.
-- Retention. A digested segment is deleted 30 days after its digest, which leaves time to redo
+- Retention is deferred to the backlog: the files are small today. The idea stays as follows.
+  A digested segment is deleted 30 days after its digest, which leaves time to redo
   a digest after a prompt fix. Digest entries older than 30 days leave `digest.md` for an
   archive file the bot never reads, and are deleted from there after another 30 days. Every
   deletion happens on disk and in the bucket, and is always an explicit act of the code that
@@ -555,17 +608,38 @@ review tasks.
   details would stay in history and nobody could be forgotten; and consolidating on the
   operator's machine as the normal path, which would make review mandatory.
 
-### Archive answers (proposed)
+### Archive answers (agreed, not built)
 
-- The archive site (`archive-repo`, a static site built from JSON files, with no HTTP API)
-  publishes its `twins` data as one compact text file at build time: one line per match, plus
-  rosters and news. It is rendered there because the site already resolves team shorthands,
-  rosters and name references, and its data shape is still changing.
-- Measured in December 2026: 104 events with 376 matches come to about 37,000 characters,
-  roughly 10k tokens. Rewatch links are left out; they are most of the raw data's bulk.
-- This service fetches the file on a timer, keeps the last good copy on disk and puts it in the
-  cached system part of the answer prompt, after the channel notes. Digest prompts do not get
-  it. It is trusted like the channel notes.
+- The archive site (`archive-repo`) stays a static site. Its prerendered route `/summary.txt`
+  returns plain text: a first line with the date it was built, then every entry of its
+  timeline, matches and news, one per line, newest first. It is rendered there because the
+  site already resolves team shorthands, rosters and name references, and its data shape is
+  still changing. That route is written and not yet deployed.
+- A match line reads `date Officials: event > stage > match [tags]: team (players) score team;
+  map results`, with the players of a line-up when the archive knows them and maps as the
+  site's short codes, such as `mrg 7:13`. A news line is `date News: headline`.
+- A knowledge entry in the config may be an `https://` address instead of a path. Such an entry
+  is mirrored to a file under the data folder, and prompts read the mirror like any other file.
+  A job fetches it at start and then on a timer, and keeps the last good copy when a fetch fails.
+- Writing the summary into this repository with a command was considered and dropped: the
+  archive changes more often than this service is deployed, the command would depend on where
+  the two repositories sit on disk, and every archive update would need a commit and a push here.
+- A channel's `knowledge_files` go to the answer, digest and notes prompts alike. The summary
+  is only useful for answers, so it is listed in `answer_knowledge_files`, which only the
+  answer prompt reads; otherwise every closed segment would send it twice more. That list is
+  built; web addresses in it are not.
+- Measured in December 2026 with the API's token counter: 376 matches and 22 news entries are
+  68,000 characters and 41,000 tokens. Names, scores and punctuation tokenize at about 1.65
+  characters a token, far below ordinary prose. Without the players of the line-ups it is
+  31,000 tokens; without the `Officials` label or the default `Match N` names, about 39,500
+  each. Rewatch links are left out; they are most of the raw data's bulk.
+- The summary goes into the prompt whole. With the one-hour cache its 41,000 tokens cost 33
+  cents to write once per stream day and 0.8 cents to read per question. A size cap on this
+  side was considered and dropped: a viewer may ask about any match in history, and trimming
+  the format saves a quarter at most.
+- Open: whether fetched text counts as trusted like the files in git. It is read from a network
+  address at run time, so the proposed default is to treat it as facts and not as instructions,
+  and not to let its links be posted.
 
 ### Speech (proposed)
 
@@ -578,9 +652,15 @@ review tasks.
   whisper.cpp `-mc 0 -et 2.8`; the hosted equivalent of that entropy threshold is still to be
   found, as is the provider.
 - A speech segment closes by age, about an hour, or when the stream ends, because speech runs
-  about 7k tokens per stream hour. The last closed hour stays verbatim in the prompt.
+  about 11,000 tokens per stream hour. The last closed hour stays verbatim in the prompt.
 - The speech capture knows whether the channel is live. Chat's closing rule asks it, through
   the supervisor, instead of running its own Streamlink check.
+- Open: closing a speech segment every hour works against the cache. Each close changes the
+  digest block and so rewrites the digests and the live part after it, about 37 cents an
+  hour. Keeping the whole stream verbatim and closing at its end, as chat does, only ever
+  appends.
+- Rendering: one `HH:MM text` line per minute. A line per Whisper segment, with seconds,
+  takes half as many tokens again for the same words.
 - Speech is untrusted like chat: it carries teammates, videos and donation text-to-speech.
 - Answer prompt: digests in a separate tag per source, and live chat and speech in one timeline.
   Transcript lines arrive late, so each cached block holds what arrived between two questions,
@@ -613,6 +693,11 @@ review tasks.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the
   machine, and `[mounts]` creates the volume on first deploy. Process groups run on separate
   machines and cannot share a volume. Apps in one organization reach each other at `<app>.internal`.
+- Live check of the archive summary as answer-only knowledge, read from a local build. The
+  bot recounted a tournament from it (group record, quarter-final, semi-final and bronze match
+  with scores), gave the date the twins joined a team and their team-mates in a given year,
+  and named the maps of a match from the site's short codes. The system part was 42,870
+  tokens, written to the cache by the first question and read by the next two.
 - Live check of notes in answers on `claude-opus-5-5` at low effort, with made-up notes for
   three viewers and one topic. Asked by the viewer themselves, the bot gave their country and,
   of two favourite teams noted weeks apart, the later one. It explained the running joke
@@ -732,8 +817,28 @@ review tasks.
   then $0.02 per GB a month, no egress fee; writes and listings are free up to 10,000 a month,
   then $0.005 per 1,000; reads are free up to 100,000 a month.
 - Claude prompt caching: at most 4 breakpoints; the prefix must be byte-identical up to a
-  breakpoint; entries live 5 minutes (write costs 1.25x) or 1 hour (2x), refreshed on every read;
-  the minimum cacheable prefix is 512 tokens on current models.
+  breakpoint; entries live 5 minutes (write costs 1.25x) or 1 hour (2x), asked for with
+  `"ttl": "1h"` in `cache_control`; the minimum cacheable prefix is 512 tokens on current
+  models. A 1-hour entry must come before any 5-minute one. A read restarts a 5-minute
+  entry's lifetime; the docs do not say so in as many words for a 1-hour entry. A request
+  with `max_tokens` 0 writes the cache and generates nothing; tried on `claude-opus-5-5`, it
+  wrote a 1-hour entry and billed no output.
+- Live check of the one-hour cache through `Claude.send_message` on `claude-opus-5-5`, with
+  the refusal fallback beta in the same request. The first request wrote 1,783 tokens, all
+  under the one-hour lifetime. The same context with another question read all 1,783 and
+  wrote nothing. One more chat block read the 1,783 and wrote only its own 41.
+- Prices per million tokens (docs, December 2026). `claude-opus-5-5`: input $4, 5-minute cache
+  write $5, 1-hour write $8, cache read $0.20, output $20. `claude-sonnet-5-5`: half of each.
+  `claude-haiku-5-5`: $0.10, $0.125, $0.20, $0.01 and $0.50, and five times those for a
+  request whose prompt is over 100,000 tokens, cached tokens included.
+- Sizes measured with the API's token counter in December 2026; the three models above count
+  alike. The instructions plus one channel's notes are 1,659 tokens. The 2026 transcripts,
+  578 streams and 1,711 hours, hold 6,000 words, 29,000 characters and 1,000 Whisper segments
+  per stream hour, and a stream lasts 3.0 hours on average. One real hour is 17,000 to 20,000
+  tokens as an `HH:MM:SS text` line per segment and 11,400 to 12,600 as an `HH:MM text` line
+  per minute. Made-up chat of 240 messages renders to 5,000 tokens, 21 a line. A digest entry
+  of 100 words is 230 tokens. Notes run at 2.1 characters a token, so 6,000 characters are
+  about 2,800 tokens and 20,000 about 9,300.
 
 ## Conventions
 

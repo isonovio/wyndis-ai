@@ -13,6 +13,8 @@ class _Kind(msgspec.Struct):
 
 
 class Author(msgspec.Struct, frozen=True):
+    id: str
+    name: str
     display_name: str
 
 

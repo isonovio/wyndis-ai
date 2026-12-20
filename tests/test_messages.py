@@ -18,7 +18,10 @@ class ChatMessageTests(unittest.TestCase):
 
     def test_parses_text_message_and_ignores_other_fields(self) -> None:
         message = ChatMessage.parse(self.emotes)
-        self.assertEqual(message, ChatMessage(1797671750847000, Author("Viewer1"), "LUL LUL LUL LUL LUL LUL LUL"))
+        self.assertEqual(
+            message,
+            ChatMessage(1797671750847000, Author("200000001", "viewer1", "Viewer1"), "LUL LUL LUL LUL LUL LUL LUL"),
+        )
 
     def test_decodes_escaped_unicode(self) -> None:
         message = ChatMessage.parse(self.plain)
@@ -26,11 +29,11 @@ class ChatMessageTests(unittest.TestCase):
         self.assertEqual(message.message, "Keep it up 💪🏻💪🏻")
 
     def test_timestamp_is_microseconds_since_epoch(self) -> None:
-        message = ChatMessage(1797671750847000, Author("Viewer1"), "hi")
+        message = ChatMessage(1797671750847000, Author("200000001", "viewer1", "Viewer1"), "hi")
         self.assertEqual(message.at, datetime(2026, 12, 19, 9, 15, 50, 847000, tzinfo=UTC))
 
     def test_renders_in_the_given_timezone(self) -> None:
-        message = ChatMessage(1797671750847000, Author("Viewer1"), "hi")
+        message = ChatMessage(1797671750847000, Author("200000001", "viewer1", "Viewer1"), "hi")
         self.assertEqual(message.render(UTC), "09:15:50 Viewer1: hi")
         self.assertEqual(message.render(timezone(timedelta(hours=1))), "10:15:50 Viewer1: hi")
 

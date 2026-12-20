@@ -14,7 +14,7 @@ def minute_after_start(count: int) -> datetime:
 
 def chat_message_at(minute: int, text: str) -> ChatMessage:
     microseconds = (minute_after_start(minute) - _EPOCH) // timedelta(microseconds=1)
-    return ChatMessage(microseconds, Author("Viewer1"), text)
+    return ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), text)
 
 
 def chat_line(message: ChatMessage) -> bytes:

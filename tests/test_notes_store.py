@@ -3,16 +3,20 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
-from wyndis_ai.notes.statements import Statement, Subject
+from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
 from wyndis_ai.notes.store import Notes
 
-_JOHN = Subject("viewer", "john")
-_ALICE = Subject("viewer", "alice")
-_JOKES = Subject("topic", "running-jokes")
+_JOHN = Viewer("48213377", "john123")
+_ALICE = Viewer("51000002", "alice")
+_JOKES = Topic("running-jokes")
+
+
+def _at(day: int) -> datetime:
+    return datetime(2026, 12, day, 15, 20, tzinfo=UTC)
 
 
 def _statement(subject: Subject, day: int, text: str) -> Statement:
-    return Statement(subject, datetime(2026, 12, day, 15, 20, tzinfo=UTC), text)
+    return Statement(subject, _at(day), text)
 
 
 class NotesTests(unittest.TestCase):
@@ -25,18 +29,16 @@ class NotesTests(unittest.TestCase):
     def files(self) -> list[str]:
         return sorted(path.relative_to(self.root).as_posix() for path in self.root.rglob("*") if path.is_file())
 
-    def test_without_files_there_are_no_subjects_and_nothing_to_read(self) -> None:
-        self.assertEqual(self.notes.subjects(), [])
-        self.assertEqual(self.notes.read(_JOHN), "")
-        self.assertEqual(self.notes.render([_JOHN, _JOKES]), "")
+    def test_without_files_there_are_no_topics_and_nothing_to_read(self) -> None:
+        self.assertEqual(self.notes.topics(), [])
+        self.assertEqual((self.notes.read(_JOHN), self.notes.read(_JOKES)), ("", ""))
 
-    def test_statements_go_to_one_file_per_subject_as_dated_lines(self) -> None:
-        self.notes.append(
-            [_statement(_JOHN, 1, "comes from Germany"), _statement(_JOKES, 2, "chat says gg after every round")]
-        )
-        self.assertEqual(self.files(), ["topics/running-jokes.md", "viewers/john.md"])
-        self.assertEqual((self.root / "viewers/john.md").read_text("utf-8"), "2026-12-01 15:20 comes from Germany\n")
-        self.assertEqual(self.notes.read(_JOKES), "2026-12-02 15:20 chat says gg after every round")
+    def test_a_viewer_gets_a_file_named_by_login_and_id_and_a_topic_one_named_by_the_topic(self) -> None:
+        self.notes.append([_statement(_JOHN, 1, "comes from Germany"), _statement(_JOKES, 2, "gg after every round")])
+        self.assertEqual(self.files(), ["topics/running-jokes.md", "viewers/john123-48213377.md"])
+        text = (self.root / "viewers/john123-48213377.md").read_text("utf-8")
+        self.assertEqual(text, "2026-12-01 15:20 comes from Germany\n")
+        self.assertEqual(self.notes.read(_JOKES), "2026-12-02 15:20 gg after every round")
 
     def test_later_statements_are_appended_below_the_earlier_ones(self) -> None:
         self.notes.append([_statement(_JOHN, 1, "favourite team is Falcons")])
@@ -45,7 +47,7 @@ class NotesTests(unittest.TestCase):
         )
         expected = "2026-12-01 15:20 favourite team is Falcons\n2026-12-03 15:20 favourite team is now Vitality"
         self.assertEqual(self.notes.read(_JOHN), expected)
-        self.assertEqual(self.files(), ["viewers/alice.md", "viewers/john.md"])
+        self.assertEqual(self.files(), ["viewers/alice-51000002.md", "viewers/john123-48213377.md"])
 
     def test_statements_about_one_subject_keep_the_order_they_came_in(self) -> None:
         self.notes.append([_statement(_JOHN, 5, "b"), _statement(_ALICE, 1, "x"), _statement(_JOHN, 4, "a")])
@@ -53,21 +55,42 @@ class NotesTests(unittest.TestCase):
 
     def test_a_line_added_by_hand_without_a_final_newline_is_kept_whole(self) -> None:
         self.notes.append([_statement(_JOHN, 1, "comes from Germany")])
-        with (self.root / "viewers/john.md").open("a", encoding="utf-8") as file:
+        with (self.root / "viewers/john123-48213377.md").open("a", encoding="utf-8") as file:
             file.write("2026-12-02 10:00 added by hand")
         self.notes.append([_statement(_JOHN, 3, "plays AWP")])
         lines = ["2026-12-01 15:20 comes from Germany", "2026-12-02 10:00 added by hand", "2026-12-03 15:20 plays AWP"]
         self.assertEqual(self.notes.read(_JOHN).splitlines(), lines)
 
-    def test_subjects_are_the_files_with_valid_names_topics_first(self) -> None:
-        self.notes.append([_statement(_JOHN, 1, "a"), _statement(_JOKES, 1, "b"), _statement(_ALICE, 1, "c")])
-        (self.root / "viewers" / "Not A Name.md").write_text("x", "utf-8")
-        (self.root / "viewers" / ".john.md.partial").write_text("x", "utf-8")
-        self.assertEqual(self.notes.subjects(), [_JOKES, _ALICE, _JOHN])
+    def test_the_same_account_under_a_new_name_keeps_its_file(self) -> None:
+        renamed = Viewer(_JOHN.id, "john246")
+        self.notes.append([_statement(_JOHN, 1, "comes from Germany")])
+        self.notes.append([_statement(renamed, 9, "plays AWP")])
+        self.assertEqual(self.files(), ["viewers/john123-48213377.md"])
+        self.assertEqual(self.notes.read(renamed), "2026-12-01 15:20 comes from Germany\n2026-12-09 15:20 plays AWP")
 
-    def test_render_heads_each_subject_that_has_notes_with_its_name(self) -> None:
-        self.notes.append([_statement(_JOHN, 1, "comes from Germany"), _statement(_JOKES, 2, "gg after every round")])
-        jokes = "topic running-jokes\n2026-12-02 15:20 gg after every round"
-        john = "viewer john\n2026-12-01 15:20 comes from Germany"
-        expected = f"{jokes}\n\n{john}"
-        self.assertEqual(self.notes.render([_JOKES, _ALICE, _JOHN]), expected)
+    def test_another_account_with_the_old_name_gets_its_own_file(self) -> None:
+        self.notes.append([_statement(_JOHN, 1, "comes from Germany")])
+        self.notes.append([_statement(Viewer("60000009", "john123"), 2, "comes from Peru")])
+        self.assertEqual(self.files(), ["viewers/john123-48213377.md", "viewers/john123-60000009.md"])
+        self.assertEqual(self.notes.read(_JOHN), "2026-12-01 15:20 comes from Germany")
+
+    def test_record_names_notes_a_new_name_once_for_viewers_who_have_notes(self) -> None:
+        renamed, stranger = Viewer(_JOHN.id, "john246"), Viewer("70000001", "newcomer")
+        self.notes.append([_statement(_JOHN, 1, "comes from Germany")])
+        self.notes.record_names([_JOHN, _ALICE, stranger], _at(2))
+        self.assertEqual(self.files(), ["viewers/john123-48213377.md"])
+        self.assertEqual(self.notes.read(_JOHN), "2026-12-01 15:20 comes from Germany")
+        self.notes.record_names([renamed, stranger], _at(9))
+        self.notes.record_names([renamed], _at(10))
+        self.assertEqual(self.notes.read(_JOHN).splitlines()[1:], ["2026-12-09 15:20 now goes by john246"])
+
+    def test_record_names_notes_each_further_name(self) -> None:
+        self.notes.append([_statement(_JOHN, 1, "comes from Germany")])
+        for day, name in ((9, "john246"), (15, "mark"), (20, "john246")):
+            self.notes.record_names([Viewer(_JOHN.id, name)], _at(day))
+        renames = ["2026-12-09 15:20 now goes by john246", "2026-12-15 15:20 now goes by mark"]
+        self.assertEqual(self.notes.read(_JOHN).splitlines()[1:], renames)
+
+    def test_topics_are_the_topic_files_in_name_order(self) -> None:
+        self.notes.append([_statement(Topic("setup"), 1, "a"), _statement(_JOKES, 1, "b"), _statement(_ALICE, 1, "c")])
+        self.assertEqual(self.notes.topics(), [_JOKES, Topic("setup")])

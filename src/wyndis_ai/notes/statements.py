@@ -1,30 +1,32 @@
 import re
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
-from typing import Literal
 
-type SubjectKind = Literal["viewer", "topic"]
-
-_NAME_OF = {"viewer": re.compile(r"[a-z0-9_]{1,25}"), "topic": re.compile(r"[a-z0-9]+(?:-[a-z0-9]+){0,7}")}
-_LONGEST_NAME = 40
+_TOPIC_NAME = re.compile(r"(?=.{1,40}$)[a-z0-9]+(?:-[a-z0-9]+){0,7}")
+_VIEWER_ID = re.compile(r"[0-9]{1,20}")
+_VIEWER_NAME = re.compile(r"[a-z0-9_]{1,25}")
 
 
-def is_subject_name(kind: str, name: str) -> bool:
-    name_of_this_kind = _NAME_OF.get(kind)
-    return bool(name_of_this_kind and name_of_this_kind.fullmatch(name)) and len(name) <= _LONGEST_NAME
-
-
-@dataclass(frozen=True, order=True)
-class Subject:
-    kind: SubjectKind
+@dataclass(frozen=True)
+class Topic:
     name: str
 
     def __post_init__(self) -> None:
-        if not is_subject_name(self.kind, self.name):
-            raise ValueError(f"not a subject: {self}")
+        if not _TOPIC_NAME.fullmatch(self.name):
+            raise ValueError(f"not a topic name: {self.name}")
 
-    def __str__(self) -> str:
-        return f"{self.kind} {self.name}"
+
+@dataclass(frozen=True)
+class Viewer:
+    id: str
+    name: str
+
+    def __post_init__(self) -> None:
+        if not _VIEWER_ID.fullmatch(self.id) or not _VIEWER_NAME.fullmatch(self.name):
+            raise ValueError(f"not a viewer: {self.name} with id {self.id}")
+
+
+type Subject = Topic | Viewer
 
 
 @dataclass(frozen=True)

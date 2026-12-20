@@ -27,7 +27,7 @@ def _minutes_ago(minutes: float) -> datetime:
 
 def _message_from(minutes_ago: float) -> ChatMessage:
     microseconds = (_minutes_ago(minutes_ago) - _EPOCH) // timedelta(microseconds=1)
-    return ChatMessage(microseconds, Author("Viewer1"), "13-9 gg")
+    return ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), "13-9 gg")
 
 
 def _reply(text: str, stop_reason: str = "end_turn") -> ClaudeResponse:

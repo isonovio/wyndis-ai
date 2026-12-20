@@ -52,7 +52,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
     def add_chat(self, text: str) -> None:
         microseconds = (datetime.now(UTC) - timedelta(seconds=1) - _EPOCH) // timedelta(microseconds=1)
         with self.chat.open("ab") as chat:
-            chat.write(chat_line(ChatMessage(microseconds, Author("Viewer1"), text)))
+            chat.write(chat_line(ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), text)))
 
     async def ask(self) -> None:
         await self.service.answer("alice", "Viewer9", "what map is this?", _RESPONSE_URL)

@@ -105,28 +105,34 @@ They know nothing of segments, channels or prompts.
 
 Nothing uses this layer yet; `chat` will call it when a segment closes.
 
-- `statements`: `Subject(kind, name)` is a viewer or a topic. It raises `ValueError` unless the
-  name could be a plain file name: a viewer is `[a-z0-9_]`, at most 25 characters, and a topic
-  is up to eight lower-case words joined by hyphens, at most 40 characters.
+- `statements`: a subject is a `Topic(name)` or a `Viewer(id, name)`, where `id` is the Twitch
+  account ID and `name` the login. Each raises `ValueError` unless it could be part of a plain
+  file name: a topic is up to eight lower-case words joined by hyphens, at most 40 characters;
+  an ID is digits and a login is `[a-z0-9_]`, at most 25 characters.
   `Statement(subject, at, text)` renders as `YYYY-MM-DD HH:MM text` in a given timezone.
-- `store`: `Notes(root, timezone)` is one channel's notes folder, with `viewers/<name>.md` and
-  `topics/<name>.md`. `append(statements)` adds each statement as a line at the end of its
-  subject's file, rewriting the file in one rename. `subjects()` lists the files with valid
-  names, `read(subject)` returns one file's text, and `render(subjects)` heads each subject's
-  text with `viewer <name>` or `topic <name>`, for a prompt.
-- `extraction`: `StatementExtractor(instructions, knowledge, timezone)` is pure.
-  `compose_request(existing_notes, chat_block)` puts the notes inside `<notes>`, then the chat
-  and a one-line request. `parse_statements(model_reply, speakers, start, end)` reads lines of
+- `store`: `Notes(root, timezone)` is one channel's notes folder. A topic's file is
+  `topics/<name>.md`. A viewer's file is `viewers/<login>-<id>.md`, found by its ID and named
+  with the login the account had when the file was made, so it is never renamed.
+  `append(statements)` adds each statement as a line at the end of its subject's file,
+  rewriting the file in one rename. `record_names(viewers, at)` appends `now goes by <login>`
+  for each viewer who has notes under no such name yet. `read(subject)` returns one file's
+  text and `topics()` lists the topics.
+- `extraction`: `StatementExtractor(instructions, knowledge, timezone)` is pure but for reading
+  notes. `speakers` maps each chat name in a stretch to its `Viewer`.
+  `compose_request(notes, speakers, chat_block)` puts every topic's notes and the speakers'
+  notes, headed by the chat names they use now, inside `<notes>`, then the chat and a one-line
+  request. `parse_statements(model_reply, speakers, start, end)` reads lines of
   `viewer|topic NAME | YYYY-MM-DD HH:MM | text` and returns the statements, or none for
-  `NOTHING`. It drops a line, with a warning that never quotes the text, when the line has
-  another shape, the subject is not valid, the viewer is not among the speakers, the time is
-  outside the stretch or the text is over 300 characters. Email addresses and long numbers
-  are removed from the text.
+  `NOTHING`; a viewer's name is matched to a speaker whatever its case. It drops a line, with a
+  warning that never quotes what the model wrote, when the line has another shape, the topic
+  name is not valid, the viewer is not among the speakers, the time is outside the stretch or
+  the text is over 300 characters. Email addresses and long numbers are removed from the text.
 
 ### `chat`: what was said, stored and digested
 
 - `messages`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
-  microseconds, `author.display_name`, `message`); every other field is ignored.
+  microseconds, `message`, and the author's `id`, `name` and `display_name`: the Twitch account
+  ID, the login and the name shown in chat); every other field is ignored.
   `ChatMessage.parse(line)` returns `None` when `message_type` is not `text_message` and raises
   `msgspec.DecodeError` for every line it cannot read, malformed text messages included. `at` is
   the aware UTC time; `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
@@ -450,11 +456,16 @@ forgetting and the review tasks.
   only when its subject name matches a strict pattern, because it becomes a file name and comes
   from chat, and when its time falls inside the segment. A statement about a viewer is also
   refused unless that viewer wrote in the segment, which backs the rule about third parties
-  with a check. The model is shown the existing subjects, and the notes of the people who
-  spoke in the segment, so that it files under existing subjects and does not repeat what is
+  with a check. The model is shown every topic's notes, and the notes of the people who
+  wrote in the segment, so that it files under existing topics and does not repeat what is
   already there.
-- A viewer's file is named by their chat name in lower case. A name with other characters
-  than `[a-z0-9_]`, such as one in another script, gets no notes for now.
+- A viewer is identified by their Twitch account ID, which every chat line carries and which
+  survives a change of name. The same account under a new name keeps its file, and code adds
+  a `now goes by` line. Someone on a new account who says who they used to be gets that
+  recorded in their own notes as something they said; the two files are not merged.
+- Letting the model choose whose file to write was considered and dropped. It would have to
+  guess that two similar names are one person, and anyone could write into another viewer's
+  notes by claiming to be them.
 - Statements carry no he or she: a chat name says nothing about gender.
 - Notes take durable facts only, and only what people say about themselves. A false claim about
   oneself harms nobody; a claim about someone else is the kind that could, and it stays out.
@@ -540,8 +551,9 @@ forgetting and the review tasks.
   appends; SIGINT ends it within a second. A very busy chat (about 600 messages a minute) wrote
   0.7 to 1 MB of JSONL a minute. A line is 0.5 to 1.5 KB, mostly badge and emote image URLs; the
   compact rendering is about 35 times smaller. Fields seen: `timestamp` (microseconds since the
-  epoch),
-  `author.display_name`, `author.is_moderator`, `author.badges[].name` (`bot_badge` marks Nightbot),
+  epoch), `author.id` (Twitch's `user-id`, which stays the same when the account is renamed),
+  `author.name` (the login), `author.display_name`, `author.is_moderator`,
+  `author.badges[].name` (`bot_badge` marks Nightbot),
   `message`, `message_id`, `is_first_message`, `message_type` (`text_message`, `room_state`).
   Deleted messages, bans and replies have not been observed yet.
 - Streamlink 8.6.1 on Twitch: `--json` prints `{"error": ...}` for an offline channel, and `streams`
@@ -576,6 +588,11 @@ forgetting and the review tasks.
   with a pyright ignore and passes the app through a cast. Given a `logging.Logger` as
   `errorlog` it logs each line once; with the default it also writes to stderr itself, and with
   `None` it logs nothing.
+- Live check of a rename in the notes. An account wrote under one name, then eighteen days
+  later under another. Code added `now goes by` to its file, the model was shown the old notes
+  under the new chat name, and its new statement landed in the same file without repeating the
+  old ones. A second account saying it used to be someone else got that recorded in its own
+  file, and a claim one viewer made about another was left out.
 - Live check of the notes extraction on `claude-opus-5-5` at low effort, on two made-up
   stretches of chat. From the first it kept a country, a birthday, how long someone had been
   watching, a job, a favourite team and one running joke, and left out a meal, a home address,

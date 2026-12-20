@@ -10,6 +10,8 @@ from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
 from wyndis_ai.partial_files import partial_file_for
 
 _LOG = logging.getLogger(__name__)
+_NEVER_SYNCED = "refusing to start on a disk that was never synced with the backup"
+_MISSING_A_FILE = "refusing to start without a file that the backup has and the disk lacks"
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,8 @@ class BackupService:
         try:
             stored_keys = set(await self.storage.list_keys())
         except ObjectStorageError as error:
+            if not self.manifest.has_been_saved():
+                raise ObjectStorageError(f"{_NEVER_SYNCED}: the bucket could not be listed: {error}") from error
             _LOG.error("nothing restored: %s", error)
             return
         self.manifest.keep_only(stored_keys)
@@ -53,8 +57,7 @@ class BackupService:
             await self.storage.download_file(key, partial)
         except ObjectStorageError as error:
             partial.unlink(missing_ok=True)
-            _LOG.warning("%s: not restored: %s", key, error)
-            return
+            raise ObjectStorageError(f"{_MISSING_A_FILE}: {key}: {error}") from error
         partial.replace(file)
         self.manifest.record(key, FileState.of(file))
         _LOG.info("%s: restored", key)

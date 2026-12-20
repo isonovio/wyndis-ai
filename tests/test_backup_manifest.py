@@ -18,6 +18,15 @@ class ManifestTests(unittest.TestCase):
     def test_a_manifest_that_was_never_saved_is_empty(self) -> None:
         self.assertEqual(Manifest.load(self.file).synced, {})
 
+    def test_knows_whether_it_has_been_saved_even_when_it_is_unreadable(self) -> None:
+        manifest = Manifest.load(self.file)
+        self.assertFalse(manifest.has_been_saved())
+        manifest.save()
+        self.assertTrue(Manifest.load(self.file).has_been_saved())
+        self.file.write_text("not json", "utf-8")
+        with self.assertLogs("wyndis_ai.backup.manifest", "WARNING"):
+            self.assertTrue(Manifest.load(self.file).has_been_saved())
+
     def test_a_saved_manifest_loads_as_it_was(self) -> None:
         manifest = Manifest.load(self.file)
         manifest.record("chat/alice/a.jsonl", _STATE)

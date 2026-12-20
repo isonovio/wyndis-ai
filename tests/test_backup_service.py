@@ -169,24 +169,45 @@ class RestoreTests(BackupServiceTests):
         self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["data"])
         self.assertEqual(self.files(), [".backup-manifest.json"])
 
-    async def test_a_failed_download_is_logged_and_leaves_no_file(self) -> None:
+    async def test_a_failed_download_is_raised_and_leaves_neither_that_file_nor_a_manifest(self) -> None:
+        await self.store(_ANSWERS, b"answer\n")
         await self.store(_SEGMENT, b"one\n")
+        download = ObjectStorage.download_file
 
-        async def fail_halfway(storage: ObjectStorage, key: str, file: Path) -> None:
+        async def fail_halfway_through_the_segment(storage: ObjectStorage, key: str, file: Path) -> None:
+            if key != _SEGMENT:
+                return await download(storage, key, file)
             file.write_bytes(b"on")
             raise ObjectStorageError("connection lost")
 
-        service = self.service()
-        with patch.object(ObjectStorage, "download_file", fail_halfway), self.assertLogs(_LOGGER) as logs:
-            await service.restore_missing_files()
-        self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{_SEGMENT}: not restored: connection lost"])
-        self.assertEqual(self.files(), [".backup-manifest.json"])
+        refused = f"refusing to start without a file .*: {_SEGMENT}: connection lost"
+        with patch.object(ObjectStorage, "download_file", fail_halfway_through_the_segment):
+            with self.assertRaisesRegex(ObjectStorageError, refused):
+                await self.service().restore_missing_files()
+        self.assertEqual(self.files(), [_ANSWERS])
 
-    async def test_storage_that_cannot_be_reached_restores_nothing_and_does_not_raise(self) -> None:
+    async def test_the_next_restore_downloads_what_a_failed_one_left(self) -> None:
+        await self.store(_ANSWERS, b"answer\n")
+        await self.store(_SEGMENT, b"one\n")
+        failure = AsyncMock(side_effect=ObjectStorageError("connection lost"))
+        with patch.object(ObjectStorage, "download_file", failure), self.assertRaises(ObjectStorageError):
+            await self.service().restore_missing_files()
+        await self.service().restore_missing_files()
+        self.assertEqual(self.files(), [".backup-manifest.json", _ANSWERS, _SEGMENT])
+
+    async def test_on_a_disk_never_synced_storage_that_cannot_be_reached_is_raised(self) -> None:
+        self.write(_SEGMENT, b"one\n")
+        refused = "refusing to start on a disk that was never synced with the backup: the bucket could not be listed: "
+        with self.assertRaisesRegex(ObjectStorageError, refused):
+            await self.service(_storage_nothing_listens_to()).restore_missing_files()
+        self.assertEqual(self.files(), [_SEGMENT])
+
+    async def test_on_a_disk_synced_before_storage_that_cannot_be_reached_is_logged_and_restores_nothing(self) -> None:
+        await self.service().restore_missing_files()
         with self.assertLogs(_LOGGER, "ERROR") as logs:
             await self.service(_storage_nothing_listens_to()).restore_missing_files()
         self.assertIn("nothing restored: ", logs.output[0])
-        self.assertFalse(self.data.exists())
+        self.assertEqual(self.files(), [".backup-manifest.json"])
 
     async def test_a_file_the_bucket_no_longer_has_is_uploaded_again_after_the_next_restore(self) -> None:
         self.write(_SEGMENT, b"one\n")

@@ -18,7 +18,7 @@ from wyndis_ai.backup.config import BackupConfig
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
-from wyndis_ai.client.object_storage import ObjectStorage
+from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
 from wyndis_ai.config import Config
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
@@ -135,6 +135,16 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(10):
             await service
         self.assertEqual(await self.stored_keys(), ["chat/alice/20261201T000000Z.jsonl", "chat/alice/earlier.jsonl"])
+
+    async def test_with_a_backup_that_cannot_be_listed_a_disk_never_synced_starts_nothing(self) -> None:
+        self.back_up_every(minutes=60)
+        unreachable = AsyncMock(side_effect=ObjectStorageError("connection refused"))
+        self.replace("wyndis_ai.supervisor.ObjectStorage.list_keys", unreachable)
+        with self.assertRaisesRegex(ObjectStorageError, "never synced with the backup.*connection refused"):
+            await run_service(self.config)
+        self.assertEqual(self.started, [])
+        self.assertFalse(await is_listening(self.config.server.port))
+        self.assertFalse(self.data.exists())
 
     async def test_with_a_backup_it_uploads_on_a_timer_while_running(self) -> None:
         self.back_up_every(minutes=0.0001)

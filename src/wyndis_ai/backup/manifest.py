@@ -26,6 +26,9 @@ class Manifest:
             _LOG.warning("%s is unreadable, so every file will be uploaded again: %s", file.name, error)
             return cls(file, {})
 
+    def has_been_saved(self) -> bool:
+        return self.file.exists()
+
     def save(self) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         write_in_one_rename(self.file, msgspec.json.encode(self.synced))

@@ -8,7 +8,6 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Speech
 
-- [ ] Move the loop that closes and digests from `chat` into `journal`, leaving `chat` its closing rule, with no change in behaviour
 - [ ] Speech capture: Streamlink `audio_only` in chunks of 30 s or less, sent as the stream's own MPEG-TS, transcribed and appended as entries; it reports whether the channel is live; decide where to cut so that a word at the edge of a chunk is not lost
 - [ ] Speech closing rule and digest instructions; capture and consolidation in the supervisor
 - [ ] Answer prompt: digests per source and one live timeline of chat and speech

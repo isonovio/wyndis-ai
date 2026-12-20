@@ -14,7 +14,7 @@ from wyndis_ai.backup.manifest import Manifest
 from wyndis_ai.backup.service import BackupService
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.capture import ChatCapture
-from wyndis_ai.chat.consolidation import ChatConsolidator
+from wyndis_ai.chat.closing import ChatClosingRule
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.client.claude import Claude
@@ -24,6 +24,7 @@ from wyndis_ai.client.object_storage import ObjectStorage
 from wyndis_ai.client.transcription import Transcriber, Utterance
 from wyndis_ai.client.web import Web
 from wyndis_ai.config import Config
+from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.extraction import StatementExtractor
@@ -119,14 +120,15 @@ def _chat_capture(config: Config, channel: Channel) -> ChatCapture:
     return ChatCapture(channel.url, segments, _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD)
 
 
-def _chat_consolidator(config: Config, channel: Channel, capture: ChatCapture, claude: Claude) -> ChatConsolidator:
-    return ChatConsolidator(
-        channel_url=channel.url,
+def _chat_consolidator(
+    config: Config, channel: Channel, capture: ChatCapture, claude: Claude
+) -> Consolidator[ChatMessage]:
+    return Consolidator(
         segments=capture.segments,
+        closing_rule=ChatClosingRule(channel.url, timedelta(minutes=config.chat.quiet_minutes)),
         capture=capture,
         memory=_chat_memory(config, channel, capture.segments, claude),
         seconds_between_checks=config.chat.minutes_between_checks * 60,
-        quiet_period=timedelta(minutes=config.chat.quiet_minutes),
     )
 
 

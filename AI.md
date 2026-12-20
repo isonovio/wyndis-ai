@@ -215,6 +215,15 @@ every question.
   empty text when the reply is empty or `NOTHING`. That text is one digest entry. Email
   addresses and long numbers are removed from the reply unless the instructions or notes
   contain them, and so are blank lines, which would split the entry in two.
+- `consolidation`: `Consolidator` is the loop that closes and digests one source of one
+  channel. It holds the segments, `seconds_between_checks` and three things the source
+  brings, each named by a protocol here: a `ClosingRule`, a `Capture` and a `Memory`.
+  `keep_consolidating()` sleeps and calls `consolidate_once()`. That asks the rule
+  `allows_closing(entries, now)` with the entries of the newest segment, has the capture
+  `switch_to_new_segment()` when the answer is yes, and then has the memory
+  `remember(segment)` each closed segment awaiting a digest, oldest first. A newest segment
+  without entries stays open and the rule is not asked. When Claude fails it logs and ends
+  the pass, so a later segment is never digested before an earlier one.
 
 ### `chat`: what was said, stored and digested
 
@@ -243,12 +252,10 @@ every question.
   replies are in does it file the statements, add the entry and mark the segment as
   digested. A segment without chat is marked without asking the model. A Claude failure is
   raised, with nothing filed.
-- `consolidation`: `ChatConsolidator` holds one channel's URL, segments, capture, memory,
-  `seconds_between_checks` and `quiet_period`. `keep_consolidating()` sleeps and calls
-  `consolidate_once()`, which switches to a new segment when the newest one can be closed and
-  then has the memory remember the closed segments awaiting a digest, oldest first. It logs
-  and carries on when Streamlink fails. When Claude fails it logs and ends the pass, so a
-  later segment is never digested before an earlier one.
+- `closing`: `ChatClosingRule(channel_url, quiet_period)` is when a chat segment may be
+  closed: its last message is at least the quiet period old and the channel is not
+  streaming. Streamlink is only asked once chat is quiet, and when it fails the rule logs
+  and takes the channel to be streaming.
 - `config`: `ChatConfig` is the `[chat]` table: `digest_instructions_file` (required),
   `minutes_between_checks` (default 60) and `quiet_minutes` (default 5).
 
@@ -334,8 +341,10 @@ every question.
   channel's web pages, each address once.
 - `supervisor`: `run_service(config)` gathers the service's jobs in one list and runs them until
   a stop signal. A job is a function that returns a coroutine which runs until cancelled: each
-  channel's `keep_downloading` and `keep_consolidating`, and one that answers questions (an
-  HTTP client for Nightbot, the `AnswerService` and `keep_serving`). All jobs are treated
+  channel's `keep_downloading` and `keep_consolidating`, the latter of a journal
+  `Consolidator` given chat's segments, closing rule, capture and memory, and one that
+  answers questions (an HTTP client for Nightbot, the `AnswerService` and `keep_serving`).
+  All jobs are treated
   alike: one task each in one task group, all cancelled on SIGINT or SIGTERM, and each cleans
   up after itself, the captures by interrupting chat-downloader and the server by finishing
   what is in progress. Any job that fails takes the whole process down, so the platform can
@@ -382,9 +391,10 @@ every question.
   a fake SDK object, `test_nightbot`, `test_web` and `test_web_mirror_service` give the HTTP
   client a mock transport,
   `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an
-  address nothing listens to, `test_streamlink` and `test_consolidation` replace the
-  process reader, the streaming check and the Claude client, and `test_supervisor` replaces
-  the page fetch, so no test reaches the network.
+  address nothing listens to, `test_streamlink` and `test_closing` replace the process
+  reader and the streaming check, `test_consolidation` gives the loop a stand-in rule,
+  capture and memory, and `test_supervisor` replaces the page fetch, so no test reaches
+  the network.
   `tests/listening.py` finds a free port and tells whether one is listened on, for the two
   tests that open a real listener. `tests/chat_samples.py` builds the chat messages and JSONL
   lines the tests share, and `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes
@@ -748,10 +758,10 @@ review tasks.
 
 ### Speech (proposed)
 
-- The `journal` layer holds what is not about chat: segments of timestamped entries and the
-  digest entry of a closed segment. The loop that closes and digests is still in `chat` and
-  moves there next. `chat` keeps its line format, its capture, its closing rule and its
-  memory; `speech` adds its own. The two never import each other.
+- The `journal` layer holds what is not about chat: segments of timestamped entries, the
+  digest entry of a closed segment and the loop that closes and digests. `chat` keeps its
+  line format, its capture, its closing rule and its memory; `speech` adds its own. The two
+  never import each other.
 - Capture: Streamlink `audio_only`, cut into chunks of 30 s or less, transcribed by hosted
   Whisper and appended as entries. Audio is not kept. Cloudflare takes the stream's own
   MPEG-TS, so a chunk needs no re-encoding. Open for the capture step: where to cut, since

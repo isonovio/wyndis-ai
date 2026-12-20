@@ -53,7 +53,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.answer = AsyncMock()
         self.replace("wyndis_ai.supervisor.Claude.from_environment", _claude_without_credentials)
         self.replace("wyndis_ai.supervisor.ChatCapture.keep_downloading", self.run_forever_as("capture"))
-        self.replace("wyndis_ai.supervisor.ChatConsolidator.keep_consolidating", self.run_forever_as("consolidation"))
+        self.replace("wyndis_ai.supervisor.Consolidator.keep_consolidating", self.run_forever_as("consolidation"))
         self.replace("wyndis_ai.supervisor.AnswerService.answer", self.answer)
 
     def replace(self, target: str, replacement: object) -> None:

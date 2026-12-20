@@ -1,28 +1,39 @@
 import asyncio
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import NoReturn
+from datetime import UTC, datetime
+from typing import NoReturn, Protocol
 
-from wyndis_ai.chat.capture import ChatCapture
-from wyndis_ai.chat.memory import ChatMemory
-from wyndis_ai.chat.messages import ChatMessage
-from wyndis_ai.client import streamlink
 from wyndis_ai.client.claude import ClaudeError
-from wyndis_ai.client.streamlink import StreamlinkError
-from wyndis_ai.journal.segments import Segments
+from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 
 _LOG = logging.getLogger(__name__)
 
 
+class ClosingRule[Entry: Timestamped](Protocol):
+    async def allows_closing(self, entries: Sequence[Entry], now: datetime, /) -> bool:
+        """Whether the newest segment may be closed now; `entries` are its own, and there is at least one."""
+        ...
+
+
+class Capture(Protocol):
+    async def switch_to_new_segment(self) -> None: ...
+
+
+class Memory[Entry: Timestamped](Protocol):
+    async def remember(self, segment: Segment[Entry]) -> None:
+        """Files what is worth keeping of a closed segment and marks it as digested; a Claude failure is raised."""
+        ...
+
+
 @dataclass(frozen=True)
-class ChatConsolidator:
-    channel_url: str
-    segments: Segments[ChatMessage]
-    capture: ChatCapture
-    memory: ChatMemory
+class Consolidator[Entry: Timestamped]:
+    segments: Segments[Entry]
+    closing_rule: ClosingRule[Entry]
+    capture: Capture
+    memory: Memory[Entry]
     seconds_between_checks: float
-    quiet_period: timedelta
 
     async def keep_consolidating(self) -> NoReturn:
         while True:
@@ -37,17 +48,8 @@ class ChatConsolidator:
     async def _newest_segment_can_be_closed(self) -> bool:
         now = datetime.now(UTC)
         newest = self.segments.before(now)[-1:]
-        chat_messages = [message for segment in newest for message in segment.entries(now)]
-        if not chat_messages or now - chat_messages[-1].at < self.quiet_period:
-            return False
-        return not await self._may_be_streaming()
-
-    async def _may_be_streaming(self) -> bool:
-        try:
-            return await streamlink.is_streaming(self.channel_url)
-        except StreamlinkError as error:
-            _LOG.warning("%s: streaming status unknown: %s", self.channel_url, error)
-            return True
+        entries = [entry for segment in newest for entry in segment.entries(now)]
+        return bool(entries) and await self.closing_rule.allows_closing(entries, now)
 
     async def _remember_closed_segments_in_order(self) -> None:
         for segment in self.segments.closed_segments_awaiting_digest(datetime.now(UTC)):

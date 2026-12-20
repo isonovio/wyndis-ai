@@ -66,6 +66,10 @@ class Segments[Entry: Timestamped]:
         segment.file.touch(exist_ok=False)
         return segment
 
+    def newest_or_first_segment(self, moment: datetime) -> Segment[Entry]:
+        existing = self.before(moment)
+        return existing[-1] if existing else self.start_segment(moment)
+
     def closed_segments_awaiting_digest(self, moment: datetime) -> list[Segment[Entry]]:
         digested_until = _text_or_empty(self._digested_until_file)
         return [segment for segment in self.before(moment)[:-1] if segment.file.stem > digested_until]

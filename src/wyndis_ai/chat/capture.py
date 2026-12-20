@@ -25,7 +25,7 @@ class ChatCapture:
 
     async def keep_downloading(self) -> NoReturn:
         while True:
-            segment = self._newest_or_first_segment()
+            segment = self.segments.newest_or_first_segment(datetime.now(UTC))
             exit_code = await self._download_into(segment)
             if exit_code is not None:
                 _LOG.warning("%s: chat-downloader exited (%s); restarting", self.channel_url, exit_code)
@@ -35,11 +35,6 @@ class ChatCapture:
         self.segments.start_segment(datetime.now(UTC))
         if self._download:
             await _cancel_and_wait(self._download)
-
-    def _newest_or_first_segment(self) -> Segment[ChatMessage]:
-        now = datetime.now(UTC)
-        existing = self.segments.before(now)
-        return existing[-1] if existing else self.segments.start_segment(now)
 
     async def _download_into(self, segment: Segment[ChatMessage]) -> int | None:
         self._download = asyncio.create_task(chat_downloader.download_chat(self.channel_url, segment.file))

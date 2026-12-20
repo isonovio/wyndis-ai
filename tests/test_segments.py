@@ -35,6 +35,15 @@ class SegmentsTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.segments.start_segment(START)
 
+    def test_the_newest_segment_at_a_moment_is_the_last_one_started_by_then(self) -> None:
+        _, second, _ = self.write(0), self.write(60), self.write(120)
+        self.assertEqual(self.segments.newest_or_first_segment(minute_after_start(90)), second)
+
+    def test_without_a_segment_by_the_moment_the_first_one_is_started_at_it(self) -> None:
+        first = self.segments.newest_or_first_segment(minute_after_start(5))
+        self.assertEqual(first.file.name, "20261219T190500Z.jsonl")
+        self.assertEqual(self.segments.before(minute_after_start(5)), [first])
+
     def test_before_lists_segments_started_at_or_before_the_moment_oldest_first(self) -> None:
         third, first, second = self.write(120), self.write(0), self.write(60)
         self.assertEqual(self.segments.before(minute_after_start(90)), [first, second])

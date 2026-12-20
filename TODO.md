@@ -8,8 +8,7 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Speech
 
-- [ ] Speech capture: Streamlink `audio_only` in chunks of 30 s or less, sent as the stream's own MPEG-TS, transcribed and appended as entries; it reports whether the channel is live; decide where to cut so that a word at the edge of a chunk is not lost
-- [ ] Speech closing rule and digest instructions; capture and consolidation in the supervisor
+- [ ] Speech closing rule, `switch_to_new_segment`, digest instructions and the `[speech]` table; capture and consolidation in the supervisor; chat's closing rule asks the speech capture whether the channel is live
 - [ ] Answer prompt: digests per source and one live timeline of chat and speech
 - [ ] Run on a live channel, and read its speech against what was said, since turbo was only compared on other channels
 
@@ -21,6 +20,7 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Backlog
 
+- [ ] Carry an utterance that runs into the end of a chunk over to the next chunk, so that no word is lost at a cut
 - [ ] Cache keep-alive while live: once a question has been asked, one `max_tokens` 0 request before the hour runs out
 - [ ] Digest backfill from the existing VOD transcripts
 - [ ] `replay` refreshes the web mirror first, so it prints the web pages on a machine where the service never ran

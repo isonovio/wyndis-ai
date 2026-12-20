@@ -20,8 +20,9 @@ The bot's memory is built: one digest file per channel and notes per subject, bo
 a segment closes. A channel's web pages are built too: the service keeps a local copy of each
 and the bot answers from it, which has run against the archive site with a real model call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
-interface that names no provider. Only the `transcribe` command uses it so far. It has
-transcribed real stream audio, and its settings were chosen on a sample of eight minutes.
+interface that names no provider, with settings chosen on a sample of eight minutes, and a
+capture turns a channel's audio into timestamped entries. The capture has run on live
+streams, but the service does not start it yet.
 `TODO.md` lists the remaining steps in order. The Design section records what
 was agreed before any module existed; as each module lands, rewrite its part to describe the
 code.
@@ -49,9 +50,9 @@ code.
 
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from layers
 listed before its own: `client`, `channel`, `partial_files`, `redaction` and `tags`, then
-`notes`, `web_mirror` and `journal`, then `chat` and `backup`, which never import each other,
-then `answer`, then `server`, then `config`, then `supervisor`, then `cli`. Each layer owns
-the config class for its own table.
+`notes`, `web_mirror` and `journal`, then `chat`, `speech` and `backup`, which never import
+each other, then `answer`, then `server`, then `config`, then `supervisor`, then `cli`. Each
+layer owns the config class for its own table.
 
 ### `client`: external programs and services
 
@@ -60,12 +61,21 @@ They know nothing of segments, channels or prompts.
 - `process`: `run_child_process(*command)` starts the child in its own session and returns its
   exit code; `read_child_process_output(*command)` returns what it printed, whatever the exit
   code. When the awaiting task is cancelled, either one sends SIGINT, then kills the child if it
-  has not exited after 10 s.
+  has not exited after 10 s. `child_process_output(*command)` is a context that gives the
+  child's output as a stream while it runs, and stops the child in the same way on leaving.
 - `chat_downloader`: `download_chat(channel_url, output_file)` runs chat-downloader's JSONL
   writer (`--overwrite=false --message_groups=all --quiet`) until it exits.
 - `streamlink`: `is_streaming(channel_url)` runs `streamlink --no-config --json` once. A result
   without an error means streaming and "No playable streams found" means not; any other error, or
   unreadable output, is raised as `StreamlinkError`.
+  `audio_stream(channel_url)` is a context that runs `streamlink --no-config --stdout
+  --retry-streams 60 <url> audio_only`: Streamlink waits for the channel to stream, asking
+  once a minute, writes the audio as MPEG-TS and exits when the stream ends. The context
+  gives an `AudioStream`. Its `read_chunk(seconds)` waits for audio and then returns an
+  `AudioChunk(started_at, mpeg_ts)`: the whole 188-byte packets that arrive within the
+  time, stamped with the moment the first of them was read. A packet cut off at the end
+  opens the next chunk. It returns `None` once the stream has ended. Leaving the context
+  stops Streamlink.
 - `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` holds `model` (default
   `claude-opus-5-5`) and `effort` (default `low`). `Claude.from_environment(config)` builds the
   client from the machine's credentials;
@@ -201,9 +211,11 @@ every question.
   it has an aware `at`. `parse_entry(line)` returns the entry, or `None` for a line that is
   not one, and raises `msgspec.DecodeError` for a line it cannot read.
   `Segments.before(moment)` lists the segments started at or before the moment, oldest first;
-  `start_segment(moment)` creates the file named after it. The closed segments are all listed
-  ones except the newest: `closed_segments_awaiting_digest(moment)` lists those after the last
-  digested one, and `live_segments(moment)` is those followed by the newest listed segment.
+  `start_segment(moment)` creates the file named after it, and
+  `newest_or_first_segment(moment)` is the last one listed, started at the moment when there
+  is none. The closed segments are all listed ones except the newest:
+  `closed_segments_awaiting_digest(moment)` lists those after the last digested one, and
+  `live_segments(moment)` is those followed by the newest listed segment.
   `digest_entries()` returns the entries of the digest file, split at blank lines, oldest
   first. `record_digest_of(segment, digest_entry)` appends the entry, when there is one, and
   marks the segment and every older one as digested; each file is rewritten in one rename.
@@ -258,6 +270,26 @@ every question.
   and takes the channel to be streaming.
 - `config`: `ChatConfig` is the `[chat]` table: `digest_instructions_file` (required),
   `minutes_between_checks` (default 60) and `quiet_minutes` (default 5).
+
+### `speech`: what was said on stream, as entries
+
+- `entries`: `SpeechEntry(at, text)` is a msgspec struct and one line of a speech segment:
+  `{"at":"2026-12-19T19:00:03Z","text":"..."}`. `at` must carry an offset. `parse(line)`
+  raises `msgspec.DecodeError` for a line it cannot read, and `to_line()` writes one. A
+  channel's speech is a `Segments[SpeechEntry]`, built with `SpeechEntry.parse` as its
+  parser.
+- `capture`: `SpeechCapture(channel_url, segments, transcriber, seconds_per_chunk,
+  seconds_before_restart)`. `keep_capturing()` opens the channel's audio stream, which
+  waits for the channel to stream, and takes it a chunk at a time. A chunk is written to a
+  temporary `.ts` file for the transcriber. Each utterance becomes an entry at the chunk's
+  start plus the utterance's start, cut to the whole second, and the entries are appended
+  to the newest segment; the first segment is started when there is something to append. A
+  chunk without speech adds nothing, and one whose transcription fails is lost with a
+  warning. A chunk is transcribed before the next is read, so audio that arrives meanwhile
+  waits and opens the next chunk. `is_live` is true from the first chunk of a stream until
+  the stream ends or the capture is cancelled. After a stream ends the capture waits
+  `seconds_before_restart` and opens the audio stream again. Nothing in the service starts
+  the capture yet.
 
 ### `backup`: the data folder mirrored to a bucket
 
@@ -384,17 +416,18 @@ every question.
   `<notes>` tag and explains the four parts of a statement, whose shape is fixed by the reply
   type in `notes.extraction`, so change them together.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
-  `test_answer_service`, the three `test_backup_*` files, the three `test_notes_*` files
-  and the two `test_web_mirror_*` files.
+  `test_answer_service`, the three `test_backup_*` files, the three `test_notes_*` files,
+  the two `test_speech_*` files and the two `test_web_mirror_*` files.
   `test_process` uses real child processes, `test_chat_downloader` pins the command line,
   `test_capture` replaces `download_chat` with an in-process fake, `test_claude` hands `Claude`
   a fake SDK object, `test_nightbot`, `test_web` and `test_web_mirror_service` give the HTTP
   client a mock transport,
   `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an
   address nothing listens to, `test_streamlink` and `test_closing` replace the process
-  reader and the streaming check, `test_consolidation` gives the loop a stand-in rule,
-  capture and memory, and `test_supervisor` replaces the page fetch, so no test reaches
-  the network.
+  reader and the streaming check, `test_streamlink` feeds the audio stream by hand,
+  `test_speech_capture` replaces the audio stream and the transcriber, `test_consolidation`
+  gives the loop a stand-in rule, capture and memory, and `test_supervisor` replaces the
+  page fetch, so no test reaches the network.
   `tests/listening.py` finds a free port and tells whether one is listened on, for the two
   tests that open a real listener. `tests/chat_samples.py` builds the chat messages and JSONL
   lines the tests share, and `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes
@@ -762,10 +795,22 @@ review tasks.
   digest entry of a closed segment and the loop that closes and digests. `chat` keeps its
   line format, its capture, its closing rule and its memory; `speech` adds its own. The two
   never import each other.
-- Capture: Streamlink `audio_only`, cut into chunks of 30 s or less, transcribed by hosted
-  Whisper and appended as entries. Audio is not kept. Cloudflare takes the stream's own
-  MPEG-TS, so a chunk needs no re-encoding. Open for the capture step: where to cut, since
-  the voice-activity filter can drop a word or two at the edge of a chunk.
+- Capture: Streamlink `audio_only`, cut into chunks of about 30 s, transcribed by hosted
+  Whisper and appended as entries. Audio is not kept: a chunk lives in memory and in a
+  temporary file for the length of its request. Cloudflare takes the stream's own MPEG-TS,
+  so a chunk is cut at a packet boundary and sent as it is, and the image needs no ffmpeg.
+- A chunk is cut by the clock, not by the audio: it is what arrives within 30 s of its
+  first bytes, which come in bursts of about 2 s. Reading the timestamps inside the stream
+  would give exact lengths but has to deal with their jumps at ads and restarts, and the
+  prompt shows speech by the minute.
+- An entry's time is when its audio reached the service. It runs behind what was said by
+  the stream's own delay and by the few seconds the previous chunk took to transcribe.
+- Words at a cut can be lost: the cut falls where the 30 s end, and the voice-activity
+  filter drops a short piece of speech at the edge of a chunk, about 1 word in 70 on the
+  sample. Accepted for now. The remedy, carrying an utterance that runs into the cut over
+  to the next chunk, is in the backlog.
+- Whether a channel is live is what the capture sees. Streamlink waits for the stream and
+  asks once a minute, so Twitch is asked no more often than that per channel.
 - The provider is Cloudflare Workers AI, tried first because it is the only fast one that
   takes both whisper.cpp settings as request parameters, and it adds a voice-activity filter.
   It has `large-v3-turbo` only, while the existing transcripts were made with `large-v3`
@@ -820,6 +865,21 @@ review tasks.
   The exit code is 0 when live and 1 otherwise. An offline channel and a channel that does not
   exist both give "No playable streams found on this URL"; an unreachable network gives "Unable
   to open URL".
+- Streamlink 8.6.3, audio (December 2026): `--stdout <url> audio_only` writes MPEG-TS holding
+  AAC and a `timed_id3` stream, and logs to standard error. For an offline channel it exits
+  with code 1 in under a second; with `--retry-streams 60` it logs "Waiting for streams,
+  retrying every 60.0 second(s)" once and stays. Its help no longer lists
+  `--twitch-disable-ads`; it logs "Will skip ad segments" without being asked. On SIGINT it
+  logs "Stream ended" and "Interrupted! Exiting..." and is gone within a second.
+- The speech capture on live streams (December 2026, scratch script, the real Cloudflare
+  transcriber, chunks of 30 s): on a tournament broadcast for 110 s and on a talking
+  streamer for 80 s the first audio came about a second after the start, and `is_live`
+  turned true with the first chunk, 30 s later. Chunks were 0.8 to 1.5 MB, every packet
+  starting with the sync byte, and took 1.3 to 6.1 s to transcribe; the two that were
+  probed held 31.9 and 33.8 s of audio. A chunk from the middle of the stream gave the same
+  text when sent again through `transcribe`. Two chunks of a break in the broadcast gave no
+  entries. On an offline channel nothing was written and `is_live` stayed false. Each time,
+  cancelling left no Streamlink process behind. The end of a real stream has not been seen.
 - Fly (`ams`, shared-cpu-1x, 512 MB): Streamlink and chat-downloader both work from Fly's addresses.
   Resident memory per channel: chat-downloader 35 MB, Streamlink 58 MB while recording.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the

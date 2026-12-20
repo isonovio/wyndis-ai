@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
 
-from wyndis_ai.client.process import read_child_process_output, run_child_process
+from wyndis_ai.client.process import child_process_output, read_child_process_output, run_child_process
 
 _APPEND_UNTIL_INTERRUPTED = """
 import sys, time
@@ -14,6 +14,15 @@ try:
     while True:
         with open(sys.argv[1], "a") as output:
             output.write("line\\n")
+        time.sleep(0.01)
+except KeyboardInterrupt:
+    pass
+"""
+_PRINT_UNTIL_INTERRUPTED = """
+import time
+try:
+    while True:
+        print("line", flush=True)
         time.sleep(0.01)
 except KeyboardInterrupt:
     pass
@@ -68,3 +77,13 @@ class ReadChildProcessOutputTests(unittest.IsolatedAsyncioTestCase):
     async def test_returns_what_the_child_printed_even_when_it_fails(self) -> None:
         source = "import sys; print('printed'); sys.exit(1)"
         self.assertEqual(await read_child_process_output(sys.executable, "-c", source), b"printed\n")
+
+
+class ChildProcessOutputTests(unittest.IsolatedAsyncioTestCase):
+    async def test_gives_the_output_while_the_child_runs_and_interrupts_the_child_on_leaving(self) -> None:
+        async with child_process_output(sys.executable, "-c", _PRINT_UNTIL_INTERRUPTED) as output:
+            self.assertEqual(await output.readline(), b"line\n")
+        async with asyncio.timeout(10):
+            rest_until_the_child_exited = await output.read()
+        self.assertTrue(output.at_eof())
+        self.assertEqual(rest_until_the_child_exited.replace(b"line\n", b""), b"")

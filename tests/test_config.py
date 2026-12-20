@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from wyndis_ai.answer.config import AnswerConfig
+from wyndis_ai.backup.config import BackupConfig
 from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.config import Config, load_config
@@ -57,6 +58,7 @@ class LoadConfigTests(unittest.TestCase):
         self.assertEqual(config.server, ServerConfig(8080))
         self.assertEqual(config.claude, ClaudeConfig("claude-opus-5-5", "low"))
         self.assertEqual(config.channels[0].timezone, "UTC")
+        self.assertIsNone(config.backup)
 
     def test_reads_every_layer_table(self) -> None:
         tables = """
@@ -83,10 +85,16 @@ effort = "medium"
         self.assertEqual(config.server, ServerConfig(9000))
         self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
 
+    def test_a_backup_table_turns_the_backup_on(self) -> None:
+        self.assertEqual(self.load(_ONE_CHANNEL + "[backup]\n").backup, BackupConfig(5))
+        config = self.load(_ONE_CHANNEL + "[backup]\nminutes_between_uploads = 0.5\n")
+        self.assertEqual(config.backup, BackupConfig(0.5))
+
     def test_data_folders_are_under_the_data_dir(self) -> None:
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
         self.assertEqual(config.chat_folder(config.channels[0]), self.folder / "data/chat/alice")
         self.assertEqual(config.answers_folder, self.folder / "data/answers")
+        self.assertEqual(config.backup_manifest_file, self.folder / "data/.backup-manifest.json")
 
     def test_channel_finds_by_name(self) -> None:
         config = self.load(_ONE_CHANNEL)
@@ -111,7 +119,8 @@ effort = "medium"
         ):
             with self.subTest(setting=setting), self.assertRaises(ValueError):
                 self.load(_ONE_CHANNEL.replace(table, f"{table}\n{setting}"))
-        for table in ("[server]\nport = 0\n", "[server]\nport = 70000\n", '[claude]\neffort = "extreme"\n'):
+        backup = "[backup]\nminutes_between_uploads = 0\n"
+        for table in ("[server]\nport = 0\n", "[server]\nport = 70000\n", '[claude]\neffort = "extreme"\n', backup):
             with self.subTest(table=table), self.assertRaises(ValueError):
                 self.load(table + _ONE_CHANNEL)
 

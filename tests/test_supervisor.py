@@ -1,20 +1,24 @@
 import asyncio
 import os
 import signal
-import socket
 import tempfile
 import unittest
 from collections.abc import Callable, Coroutine
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx2
+from obstore.store import MemoryStore
 
+from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.answer.config import AnswerConfig
+from wyndis_ai.backup.config import BackupConfig
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
+from wyndis_ai.client.object_storage import ObjectStorage
 from wyndis_ai.config import Config
 from wyndis_ai.server import ServerConfig
 from wyndis_ai.supervisor import run_service
@@ -24,12 +28,6 @@ _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
 
 def _claude_without_credentials(config: ClaudeConfig) -> SimpleNamespace:
     return SimpleNamespace(config=config)
-
-
-def _unused_port() -> int:
-    with socket.socket(socket.AF_INET6) as listener:
-        listener.bind(("::", 0))
-        return listener.getsockname()[1]
 
 
 class RunServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -44,7 +42,9 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             Channel("bob", "https://www.twitch.tv/bob_tv", [str(folder / "bob.md")]),
         ]
         chat, answer = ChatConfig(str(folder / "digest.md")), AnswerConfig(str(folder / "instructions.md"))
-        self.config = Config(channels, chat, answer, str(folder / "data"), ServerConfig(_unused_port()))
+        self.config = Config(channels, chat, answer, str(folder / "data"), ServerConfig(unused_port()))
+        self.data = folder / "data"
+        self.storage = ObjectStorage(MemoryStore())
         self.started: list[str] = []
         self.answer = AsyncMock()
         self.replace("wyndis_ai.supervisor.Claude.from_environment", _claude_without_credentials)
@@ -64,21 +64,22 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
 
         return run_forever
 
+    def back_up_every(self, minutes: float) -> None:
+        self.config = replace(self.config, backup=BackupConfig(minutes))
+        self.replace("wyndis_ai.supervisor.ObjectStorage.from_environment", lambda: self.storage)
+
+    def write(self, key: str) -> None:
+        file = self.data / key
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"one\n")
+
+    async def stored_keys(self) -> list[str]:
+        return sorted(stored.key for stored in await self.storage.list_objects())
+
     async def start(self) -> asyncio.Task[None]:
         service = asyncio.create_task(run_service(self.config))
-        async with asyncio.timeout(10):
-            while not await self.is_listening():
-                await asyncio.sleep(0.01)
+        await wait_until_listening(self.config.server.port)
         return service
-
-    async def is_listening(self) -> bool:
-        try:
-            _, writer = await asyncio.open_connection("::1", self.config.server.port)
-        except OSError:
-            return False
-        writer.close()
-        await writer.wait_closed()
-        return True
 
     async def test_runs_capture_and_consolidation_for_every_channel_and_answers_over_http(self) -> None:
         service = await self.start()
@@ -96,4 +97,33 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         os.kill(os.getpid(), signal.SIGTERM)
         async with asyncio.timeout(10):
             await service
-        self.assertFalse(await self.is_listening())
+        self.assertFalse(await is_listening(self.config.server.port))
+
+    async def test_with_a_backup_it_restores_before_capturing_and_uploads_after_stopping(self) -> None:
+        self.back_up_every(minutes=60)
+        self.write("chat/alice/20261201T000000Z.jsonl")
+        await self.storage.upload_file(self.data / "chat/alice/20261201T000000Z.jsonl", "chat/alice/earlier.jsonl")
+        restored_when_capture_started: list[bool] = []
+
+        async def capture(_: object) -> None:
+            restored_when_capture_started.append((self.data / "chat/alice/earlier.jsonl").exists())
+            await asyncio.Event().wait()
+
+        self.replace("wyndis_ai.supervisor.ChatCapture.keep_downloading", capture)
+        service = await self.start()
+        self.assertEqual(restored_when_capture_started, [True, True])
+        self.assertEqual(await self.stored_keys(), ["chat/alice/earlier.jsonl"])
+        os.kill(os.getpid(), signal.SIGTERM)
+        async with asyncio.timeout(10):
+            await service
+        self.assertEqual(await self.stored_keys(), ["chat/alice/20261201T000000Z.jsonl", "chat/alice/earlier.jsonl"])
+
+    async def test_with_a_backup_it_uploads_on_a_timer_while_running(self) -> None:
+        self.back_up_every(minutes=0.0001)
+        service = await self.start()
+        self.write("answers/2026-12-19.jsonl")
+        async with asyncio.timeout(10):
+            while await self.stored_keys() != ["answers/2026-12-19.jsonl"]:
+                await asyncio.sleep(0.01)
+        service.cancel()
+        await asyncio.gather(service, return_exceptions=True)

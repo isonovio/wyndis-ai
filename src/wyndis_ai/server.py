@@ -1,7 +1,11 @@
+import asyncio
+import logging
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any, cast
 
 import msgspec
+from hypercorn.asyncio import serve  # pyright: ignore[reportUnknownVariableType]
+from hypercorn.config import Config as HypercornConfig
 from starlette.applications import Starlette
 from starlette.background import BackgroundTask
 from starlette.requests import Request
@@ -42,3 +46,15 @@ def create_app(channels: list[Channel], answer_service: AnswerService) -> Starle
         return Response(status_code=202, background=answer)
 
     return Starlette(routes=[Route("/ask", ask, methods=["POST"])])
+
+
+async def _never() -> None:
+    await asyncio.Event().wait()
+
+
+async def keep_serving(app: Starlette, port: int) -> None:
+    hypercorn_config = HypercornConfig()
+    hypercorn_config.bind = [f"[::]:{port}"]
+    hypercorn_config.errorlog = logging.getLogger("hypercorn")
+    # Given any trigger, Hypercorn leaves the signal handlers alone; cancelling this stops it just as gracefully.
+    await serve(cast(Any, app), hypercorn_config, shutdown_trigger=_never)

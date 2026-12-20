@@ -10,6 +10,7 @@ from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.prompt import Prompt, Question
 from wyndis_ai.chat.segments import Segments
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
+from wyndis_ai.client.object_storage import ObjectStorageError
 from wyndis_ai.config import Config, load_config
 from wyndis_ai.supervisor import run_service
 
@@ -84,10 +85,10 @@ def replay(
 
 @app.command()
 def run(config_path: Annotated[Path, typer.Option("--config", help="Path to the TOML configuration")]) -> None:
-    """Capture chat, consolidate it and answer questions until stopped."""
+    """Capture chat, consolidate it, back it up and answer questions until stopped."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
         asyncio.run(run_service(load_config(config_path)))
-    except (OSError, ValueError, ClaudeError) as error:
+    except (OSError, ValueError, ClaudeError, ObjectStorageError) as error:
         typer.echo(f"wyndis-ai: {error}", err=True)
         raise typer.Exit(1) from None

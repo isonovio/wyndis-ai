@@ -1,17 +1,17 @@
 import asyncio
-import logging
 import signal
+from collections.abc import Callable, Coroutine
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
-from typing import Any, cast
 
 import httpx2
-from hypercorn.asyncio import serve  # pyright: ignore[reportUnknownVariableType]
-from hypercorn.config import Config as HypercornConfig
 
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.log import AnswerLog
 from wyndis_ai.answer.service import AnswerService
+from wyndis_ai.backup.manifest import Manifest
+from wyndis_ai.backup.service import BackupService
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.consolidation import ChatConsolidator
@@ -19,29 +19,63 @@ from wyndis_ai.chat.digest import DigestComposer
 from wyndis_ai.chat.segments import Segments
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.nightbot import Nightbot
+from wyndis_ai.client.object_storage import ObjectStorage
 from wyndis_ai.config import Config
-from wyndis_ai.server import create_app
+from wyndis_ai.server import create_app, keep_serving
 
 _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD = 15
 _SECONDS_TO_WAIT_FOR_NIGHTBOT = 10
 
+type _Job = Callable[[], Coroutine[None, None, None]]
+
 
 async def run_service(config: Config) -> None:
+    jobs = _capture_and_answer_jobs(config, Claude.from_environment(config.claude))
+    backup = _backup_service(config)
+    if backup:
+        await backup.restore_missing_files()
+        jobs.append(backup.keep_uploading)
+    await _run_until_a_stop_signal(jobs)
+    if backup:
+        await backup.upload_changed_files()
+
+
+async def _run_until_a_stop_signal(jobs: list[_Job]) -> None:
     stop_requested = asyncio.Event()
     for stop_signal in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(stop_signal, stop_requested.set)
-    claude = Claude.from_environment(config.claude)
+    async with asyncio.TaskGroup() as tasks:
+        running = [tasks.create_task(job()) for job in jobs]
+        await stop_requested.wait()
+        for task in running:
+            task.cancel()
+
+
+def _capture_and_answer_jobs(config: Config, claude: Claude) -> list[_Job]:
     captures = {channel.name: _chat_capture(config, channel) for channel in config.channels}
     consolidators = [_chat_consolidator(config, channel, captures[channel.name], claude) for channel in config.channels]
-    async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_NIGHTBOT) as http, asyncio.TaskGroup() as tasks:
-        app = create_app(config.channels, _answer_service(config, captures, claude, Nightbot(http)))
-        background = [
-            *(tasks.create_task(capture.keep_downloading()) for capture in captures.values()),
-            *(tasks.create_task(consolidator.keep_consolidating()) for consolidator in consolidators),
-        ]
-        await serve(cast(Any, app), _listening_on(config.server.port), shutdown_trigger=stop_requested.wait)
-        for task in background:
-            task.cancel()
+    return [
+        *(capture.keep_downloading for capture in captures.values()),
+        *(consolidator.keep_consolidating for consolidator in consolidators),
+        partial(_answer_questions, config, captures, claude),
+    ]
+
+
+async def _answer_questions(config: Config, captures: dict[str, ChatCapture], claude: Claude) -> None:
+    async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_NIGHTBOT) as http:
+        answer_service = _answer_service(config, captures, claude, Nightbot(http))
+        await keep_serving(create_app(config.channels, answer_service), config.server.port)
+
+
+def _backup_service(config: Config) -> BackupService | None:
+    if config.backup is None:
+        return None
+    return BackupService(
+        data_folder=Path(config.data_dir),
+        storage=ObjectStorage.from_environment(),
+        manifest=Manifest.load(config.backup_manifest_file),
+        seconds_between_uploads=config.backup.minutes_between_uploads * 60,
+    )
 
 
 def _chat_capture(config: Config, channel: Channel) -> ChatCapture:
@@ -80,10 +114,3 @@ def _answer_service(
         answer_log=AnswerLog(config.answers_folder),
         max_answers_per_day=config.answer.max_answers_per_day,
     )
-
-
-def _listening_on(port: int) -> HypercornConfig:
-    hypercorn_config = HypercornConfig()
-    hypercorn_config.bind = [f"[::]:{port}"]
-    hypercorn_config.errorlog = logging.getLogger("hypercorn")
-    return hypercorn_config

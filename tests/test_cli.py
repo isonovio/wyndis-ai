@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,4 +94,23 @@ class ReplayTests(unittest.TestCase):
         result = self.send()
         self.assertEqual(result.exit_code, 1)
         self.assertIn("wyndis-ai: ", result.output)
+        self.assertNotIn("Traceback", result.output)
+
+
+class RunTests(unittest.TestCase):
+    def test_a_backup_without_its_environment_variables_fails_with_a_message(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        config = Path(temp.name) / "config.toml"
+        config.write_text(_CONFIG + "[backup]\n", "utf-8")
+        for name in ("instructions.md", "digest.md", "alice.md"):
+            (config.parent / name).write_text(name, "utf-8")
+        with (
+            patch("wyndis_ai.cli.logging.basicConfig"),
+            patch("wyndis_ai.supervisor.Claude.from_environment"),
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            result = CliRunner().invoke(app, ["run", "--config", str(config)])
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("wyndis-ai: missing environment variables: BUCKET_NAME", result.output)
         self.assertNotIn("Traceback", result.output)

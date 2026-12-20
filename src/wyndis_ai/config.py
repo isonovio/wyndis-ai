@@ -5,6 +5,7 @@ from typing import Annotated
 import msgspec
 
 from wyndis_ai.answer.config import AnswerConfig
+from wyndis_ai.backup.config import BackupConfig
 from wyndis_ai.channel import Channel
 from wyndis_ai.chat.config import ChatConfig
 from wyndis_ai.client.claude import ClaudeConfig
@@ -19,6 +20,7 @@ class Config:
     data_dir: str = "."
     server: ServerConfig = ServerConfig()
     claude: ClaudeConfig = ClaudeConfig()
+    backup: BackupConfig | None = None
 
     def __post_init__(self) -> None:
         names = [channel.name.casefold() for channel in self.channels]
@@ -40,6 +42,10 @@ class Config:
     @property
     def answers_folder(self) -> Path:
         return Path(self.data_dir) / "answers"
+
+    @property
+    def backup_manifest_file(self) -> Path:
+        return Path(self.data_dir) / ".backup-manifest.json"
 
 
 def _resolve_knowledge_files(channel: Channel, folder: Path) -> Channel:

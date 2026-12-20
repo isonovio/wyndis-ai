@@ -11,8 +11,9 @@ The whole service runs locally with `run`: chat capture, consolidation into dige
 HTTP endpoint that answers questions. It has captured a live channel and answered a question
 sent over HTTP with a real model call, and on a test channel it has closed quiet segments,
 digested them and answered from the digests. Not done yet: a post through the real Nightbot API
-and any deployment. Backup to object storage has begun: its client exists and nothing uses it
-yet.
+and any deployment. With a `[backup]` table the service also mirrors its data folder to an
+object storage bucket and restores at start what the disk lacks; that has run against a local
+S3 server and not yet against Tigris.
 `TODO.md` lists the remaining steps in order. The Design section records what was agreed before
 any module existed; as each module lands, rewrite its part to describe the code.
 
@@ -25,15 +26,17 @@ any module existed; as each module lands, rewrite its part to describe the code.
   "<question>"` prints the prompt that question would produce. `--at` is ISO 8601, read in the
   channel's timezone when it has no offset, and defaults to now. `python -m wyndis_ai` also works.
 - `uv run wyndis-ai run --config config.toml` runs the service until SIGINT or SIGTERM. It
-  needs the same Claude API credentials as `--send`.
+  needs the same Claude API credentials as `--send`, and with a `[backup]` table the four
+  variables listed under `object_storage` below.
 - `--send` also sends the prompt to the model and prints the answer and token usage. It needs
   Claude API credentials: an `ant auth login` profile or `ANTHROPIC_API_KEY`.
 
 ## Layout
 
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from layers
-listed before its own: `client` and `channel`, then `chat`, then `answer`, then `server`, then
-`config`, then `supervisor`, then `cli`. Each layer owns the config class for its own table.
+listed before its own: `client`, `channel` and `partial_files`, then `chat` and `backup`, which
+never import each other, then `answer`, then `server`, then `config`, then `supervisor`, then
+`cli`. Each layer owns the config class for its own table.
 
 ### `client`: external programs and services
 
@@ -75,6 +78,12 @@ They know nothing of segments, channels or prompts.
   `timezone` (IANA name, default `UTC`). `zone_info` is the `ZoneInfo`, `twitch_login` the
   lower-case login from the URL, and `read_knowledge()` returns the text of each knowledge file.
 
+### `partial_files`
+
+- `partial_file_for(file)` is `.<name>.partial` beside the file, and
+  `write_in_one_rename(file, content)` writes there and renames it into place. In the data
+  folder a name that starts with a dot marks working state, which is never backed up.
+
 ### `chat`: what was said, stored and digested
 
 - `messages`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
@@ -112,6 +121,28 @@ They know nothing of segments, channels or prompts.
 - `config`: `ChatConfig` is the `[chat]` table: `digest_instructions_file` (required),
   `minutes_between_checks` (default 60) and `quiet_minutes` (default 5).
 
+### `backup`: the data folder mirrored to a bucket
+
+- `files`: `FileState` is a file's size and modification time. `file_states(folder)` maps every
+  file under the folder to its state, keyed by its path inside the folder with `/` separators;
+  that key is also the object's key in the bucket. `belongs_in_backup(key)` is false for a key
+  with an empty part or a part that starts with a dot, which covers dot files, `..` and
+  absolute paths. Such files are not scanned and such keys are not restored.
+- `manifest`: `Manifest.load(file)` reads what was synced: for each key, the `FileState` the
+  file had and the ETag of its object. A missing manifest is empty, and an unreadable one is
+  empty with a warning, which only costs uploading everything again. `unsynced(states)`
+  returns the states that differ from the recorded ones; `record(key, state, etag)` and
+  `keep_only(keys)` change it and `save()` writes it in one rename.
+- `service`: `BackupService` holds the data folder, the storage, the manifest and
+  `seconds_between_uploads`. `upload_changed_files()` uploads every unsynced file and records
+  it with the state it had when scanned, so a file that grew during its upload is uploaded
+  again next time. `restore_missing_files()` lists the bucket, forgets the manifest entries of
+  objects that are gone, and downloads every object that has no file, through a partial file.
+  `keep_uploading()` sleeps and uploads. A failed upload or download is logged and left for a
+  later pass; a bucket that cannot be listed is logged as an error and nothing is restored.
+- `config`: `BackupConfig` is the optional `[backup]` table: `minutes_between_uploads`
+  (default 5). The table being there is what turns the backup on.
+
 ### `answer`: a question in, a chat line out
 
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
@@ -142,18 +173,27 @@ They know nothing of segments, channels or prompts.
 - `server`: `create_app(channels, answer_service)` returns a Starlette app with one route,
   `POST /ask`. It decodes the body, finds the channel by Twitch login, ignoring case, and replies
   202 at once; the answer is produced in a background task after the response has been sent.
-  `ServerConfig` is the `[server]` table: `port` (default 8080).
+  `keep_serving(app, port)` serves the app with Hypercorn on `[::]:<port>` until it is
+  cancelled, and then lets requests and answers in progress finish, for up to Hypercorn's
+  3 seconds. `ServerConfig` is the `[server]` table: `port` (default 8080).
 - `config`: `Config` is the whole file, decoded by `msgspec.toml.decode(..., type=Config)`:
-  `data_dir` (default `.`), the required `[chat]` and `[answer]` tables, the optional `[server]`
-  and `[claude]` tables, and `[[channels]]`, whose names and URLs must be unique ignoring case.
+  `data_dir` (default `.`), the required `[chat]` and `[answer]` tables, the optional `[server]`,
+  `[claude]` and `[backup]` tables, and `[[channels]]`, whose names and URLs must be unique
+  ignoring case.
   `load_config(path)` resolves every path against the folder of the config file.
   `Config.channel(name)` finds a channel or raises `ValueError`; `Config.chat_folder(channel)` is
-  `<data_dir>/chat/<name>` and `Config.answers_folder` is `<data_dir>/answers`.
-- `supervisor`: `run_service(config)` builds one `ChatCapture` and one `ChatConsolidator` per
-  channel and an `AnswerService` behind the app, then runs them all in one task group with
-  Hypercorn serving the app on `[::]:<port>`. SIGINT and SIGTERM stop Hypercorn, after which the
-  capture and consolidation tasks are cancelled, which interrupts the chat-downloader children.
-  Any task that fails takes the whole process down, so the platform can restart it.
+  `<data_dir>/chat/<name>`, `Config.answers_folder` is `<data_dir>/answers` and
+  `Config.backup_manifest_file` is `<data_dir>/.backup-manifest.json`.
+- `supervisor`: `run_service(config)` gathers the service's jobs in one list and runs them until
+  a stop signal. A job is a function that returns a coroutine which runs until cancelled: each
+  channel's `keep_downloading` and `keep_consolidating`, and one that answers questions (an
+  HTTP client for Nightbot, the `AnswerService` and `keep_serving`). All jobs are treated
+  alike: one task each in one task group, all cancelled on SIGINT or SIGTERM, and each cleans
+  up after itself, the captures by interrupting chat-downloader and the server by finishing
+  what is in progress. Any job that fails takes the whole process down, so the platform can
+  restart it. With a `[backup]` table there is a `BackupService` on storage from the
+  environment: missing files are restored before any job starts, `keep_uploading` is one more
+  job, and one more upload follows after every job has stopped.
 - `cli`: Typer app with typed options. `replay` prints a prompt, and with `--send` passes the
   prompt's system blocks, its context blocks as the cached user blocks and its question block as
   the uncached one to `Claude`. `run` configures logging and calls `run_service`. Errors are
@@ -172,16 +212,18 @@ They know nothing of segments, channels or prompts.
   notes can end up in chat.
 - `prompts/digest.md` instructs the model that writes digests. It names the `NOTHING` reply that
   `chat.digest` turns into an empty digest, so change them together.
-- `tests/` is flat, one file per module, named after the module except `test_answer_log` and
-  `test_answer_service`. `test_process` uses real child processes, `test_chat_downloader` pins the
+- `tests/` is flat, one file per module, named after the module except `test_answer_log`,
+  `test_answer_service` and the three `test_backup_*` files. `test_process` uses real child processes, `test_chat_downloader` pins the
   command line, `test_capture` replaces `download_chat` with an in-process fake, `test_claude`
   hands `Claude` a fake SDK object, `test_nightbot` gives the HTTP client a mock transport,
-  `test_object_storage` runs the client on obstore's in-memory store and on an address nothing
-  listens to, and
+  `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an
+  address nothing listens to, and
   `test_streamlink` and `test_consolidation` replace the process reader, the streaming check and
-  the Claude client, so no test reaches the network. `tests/chat_samples.py` builds the chat
-  messages and JSONL lines the tests share, and `tests/fixtures/chat.jsonl` holds real
-  ChatDownloader line shapes with names, IDs and text replaced.
+  the Claude client, so no test reaches the network. `tests/listening.py` finds a free port and
+  tells whether one is listened on, for the two tests that open a real listener.
+  `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share, and
+  `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes with names, IDs and text
+  replaced.
 
 ## Design
 
@@ -191,8 +233,9 @@ They know nothing of segments, channels or prompts.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
 - Files on the volume are the only state kept across restarts: chat segments and digests under
-  `<data_dir>/chat/<channel>`, and the answer log under `<data_dir>/answers`. No database. Chat block ends live in memory, so a
-  restart costs one cache miss.
+  `<data_dir>/chat/<channel>`, and the answer log under `<data_dir>/answers`. No database. With
+  `[backup]` they are mirrored to a bucket. Chat block ends live in memory, so a restart costs
+  one cache miss.
 
 ### Request path
 
@@ -289,24 +332,31 @@ They know nothing of segments, channels or prompts.
   fallback model within the same call. If the whole chain declines, `stop_reason` is `refusal`
   and the answer text is empty.
 
-### Backup (agreed; only the client is built)
+### Backup
 
 - Storage is a Tigris bucket, the S3-compatible object storage built into Fly. The disk stays the
   working copy and the bucket mirrors the data folder under the same relative paths.
-- New and changed files are uploaded every few minutes and at shutdown.
-- On start, whatever the bucket has and the disk lacks is downloaded before capture begins, so a
-  machine with an empty volume restores itself.
-- Hand edits are made in the bucket. When the bucket's copy differs from what the service last
-  uploaded and the local file has not changed since, the bucket's copy replaces the local one.
-  When both changed the local file wins, which is always the case for the segment being written.
-- The service remembers the ETag of each upload for this, so nothing depends on an ETag being a
-  content hash. Deletions are not propagated in either direction.
+- Changed files are uploaded every `minutes_between_uploads` and once more at shutdown, after
+  chat-downloader has exited. A file counts as changed when its size or modification time differs
+  from what the manifest recorded at its last upload.
+- On start, before capture begins, whatever the bucket has and the disk lacks is downloaded, so a
+  machine with an empty volume restores itself and capture carries on in the restored newest
+  segment. A restore never overwrites a file that is on disk.
+- The bucket is listed only at start. Uploads are decided from the disk and the manifest alone,
+  because a listing costs one request per 1,000 objects.
+- The manifest, `<data_dir>/.backup-manifest.json`, records the ETag of each upload, so nothing
+  depends on an ETag being a content hash. It is local state and is not uploaded.
+- Deletions are not propagated in either direction, with one exception: a file whose object is
+  missing from the bucket at start is uploaded again.
 - Channel notes and instructions stay in git; changing them is a commit and a deploy.
-- Open points for the sync: a listing costs one request per 1,000 objects, so the periodic pass
-  should decide uploads from local state and list the bucket only at start and for hand edits;
-  the file a digest is written to before its rename must not be uploaded; a key from the bucket
-  must not lead outside the data folder; Fly stops a machine 5 seconds after SIGTERM unless
-  `kill_timeout` says otherwise, which bounds the upload at shutdown.
+- Not built yet, as agreed: hand edits are made in the bucket. When the bucket's copy differs
+  from what the service last uploaded and the local file has not changed since, the bucket's copy
+  replaces the local one. When both changed the local file wins, which is always the case for the
+  segment being written.
+- Known limits: a restore that fails at start is not tried again until the next start; files are
+  uploaded and restored one at a time; the manifest is rewritten whole after every pass that
+  uploaded something; Fly stops a machine 5 seconds after SIGTERM unless `kill_timeout` says
+  otherwise, which bounds the upload at shutdown.
 
 ### Archive answers (proposed)
 
@@ -379,9 +429,17 @@ They know nothing of segments, channels or prompts.
   out two lines that tried to instruct the bot. Three throwaway lines came back as `NOTHING`. A
   question the next day was answered from the digest alone.
 - Hypercorn 0.18: `serve(app, config, shutdown_trigger=...)` installs no signal handlers when a
-  trigger is given. Its own types are loose, so `supervisor` imports `serve` with a pyright
-  ignore and passes the app through a cast. Given a `logging.Logger` as `errorlog` it logs each
-  line once; with the default it also writes to stderr itself, and with `None` it logs nothing.
+  trigger is given; without one it installs its own for SIGINT and SIGTERM, replacing any
+  already there. Its shutdown runs in a `finally`, so cancelling the task does exactly what the
+  trigger does: with a request and a background task in flight, both finished and the listener
+  closed in 0.8 seconds either way, and only the task's outcome differed. It waits at most
+  `graceful_timeout`, 3 seconds by default. Its own types are loose, so `server` imports `serve`
+  with a pyright ignore and passes the app through a cast. Given a `logging.Logger` as
+  `errorlog` it logs each line once; with the default it also writes to stderr itself, and with
+  `None` it logs nothing.
+- Real run after the supervisor treated every job alike: stopped by SIGTERM and by SIGINT right
+  after a question was accepted, the process exited with code 0 within 2 seconds, the answer
+  was still produced and recorded, the port was closed and no chat-downloader was left.
 - Local run of the whole service on a busy live channel: 250 chat lines were captured in 20
   seconds, `POST /ask` returned 202 and an unknown channel 404, and the answer was recorded
   with a 6522-token cache write. The response URL was deliberately not Nightbot's, so the
@@ -409,6 +467,14 @@ They know nothing of segments, channels or prompts.
   and for a 12 MB upload in three parts (an ETag ending `-3`); the same content uploaded again
   keeps its ETag and changed content changes it. Downloads were byte-identical. A missing
   object and a missing bucket were raised as `ObjectStorageError`. Not yet run against Tigris.
+- Run of the whole service with `[backup]` against a local S3 server (moto). With a
+  three-second interval the open segment was in the bucket within seconds and the manifest was
+  not, and a line appended to the segment was uploaded on the next pass. Started again on an
+  empty data folder, it restored the segment before it began listening, and chat-downloader
+  carried on in the restored segment instead of starting a new one. With a ten-minute interval,
+  a line appended just before SIGTERM was in the bucket after exit. The bucket was listed once
+  per start. moto answers 403 to an unsigned GET of an object although an unsigned listing
+  works, so read objects back through the client when checking.
 - Tigris on Fly (docs): `fly storage create` sets `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`
   (`https://fly.storage.tigris.dev`), `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` on the app
   and no region; the region to use is `auto`. `https://t3.storage.dev` is the newer endpoint for

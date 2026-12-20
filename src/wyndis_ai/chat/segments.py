@@ -6,6 +6,7 @@ from pathlib import Path
 import msgspec
 
 from wyndis_ai.chat.messages import ChatMessage
+from wyndis_ai.partial_files import write_in_one_rename
 
 _LOG = logging.getLogger(__name__)
 _STEM = "%Y%m%dT%H%M%SZ"
@@ -29,9 +30,7 @@ class Segment:
         return [message for message in messages if message and message.at <= until]
 
     def save_digest(self, text: str) -> None:
-        partial = self.digest_file.with_suffix(".md.partial")
-        partial.write_text(text, "utf-8")
-        partial.replace(self.digest_file)
+        write_in_one_rename(self.digest_file, text.encode("utf-8"))
 
     def _parse_one_message(self, line: bytes) -> ChatMessage | None:
         try:

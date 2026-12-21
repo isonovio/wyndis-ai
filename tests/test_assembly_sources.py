@@ -1,7 +1,7 @@
 import unittest
 
 from wyndis_ai.answer.config import AnswerConfig
-from wyndis_ai.assembly import web_pages
+from wyndis_ai.assembly.sources import web_pages
 from wyndis_ai.config import Config
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.config import JournalConfig

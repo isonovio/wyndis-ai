@@ -161,7 +161,7 @@ class RunTests(unittest.TestCase):
     def run_with(self, environment: dict[str, str]) -> Result:
         with (
             patch("wyndis_ai.cli.logging.basicConfig"),
-            patch("wyndis_ai.assembly.Claude.from_environment"),
+            patch("wyndis_ai.client.claude.Claude.from_environment"),
             patch.dict(os.environ, environment, clear=True),
         ):
             return CliRunner().invoke(app, ["run", "--config", str(self.config)])
@@ -185,7 +185,9 @@ def _transcriber_with(transcribe: AsyncMock) -> Callable[[httpx2.AsyncClient], T
 
 class TranscribeTests(unittest.TestCase):
     def transcribe(self, transcribe: AsyncMock) -> Result:
-        with patch("wyndis_ai.assembly.CloudflareWhisper.from_environment", _transcriber_with(transcribe)):
+        with patch(
+            "wyndis_ai.client.cloudflare_whisper.CloudflareWhisper.from_environment", _transcriber_with(transcribe)
+        ):
             return CliRunner().invoke(app, ["transcribe", "chunk.flac"])
 
     def test_prints_each_utterance_after_its_start_in_seconds(self) -> None:

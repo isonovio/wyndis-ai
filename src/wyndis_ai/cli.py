@@ -9,7 +9,8 @@ from typing import Annotated
 import typer
 
 from wyndis_ai.answer.prompt import Prompt, Question
-from wyndis_ai.assembly import channel_prompt_composer, transcriber
+from wyndis_ai.assembly.answer import channel_prompt_composer
+from wyndis_ai.assembly.speech import transcriber
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.object_storage import ObjectStorageError
 from wyndis_ai.client.transcription import TranscriptionError, Utterance

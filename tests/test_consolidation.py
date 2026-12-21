@@ -8,11 +8,11 @@ from typing import cast
 from unittest.mock import AsyncMock
 
 from chat_samples import chat_line
+from folders import folder_at
 from wyndis_ai.client.claude import ClaudeError
 from wyndis_ai.journal.consolidation import Capture, ClosingRule, Consolidator, Memory
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.records.chat import Author, ChatMessage
-from wyndis_ai.state.lock import MemoryLock
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _ROOM_STATE = b'{"message_type": "room_state", "channel_id": "100000001"}\n'
@@ -32,8 +32,7 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(Path(temp.name) / "alice", ChatMessage.parse)
-        self.memory_lock = MemoryLock(Path(temp.name) / ".memory.lock")
+        self.segments = Segments(folder_at(Path(temp.name) / "alice"), ChatMessage.parse)
         self.remembered: list[Segment[ChatMessage]] = []
         self.remember = AsyncMock(side_effect=self.mark_as_digested)
         self.allows_closing = AsyncMock(return_value=False)
@@ -52,7 +51,6 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
             closing_rule=cast(ClosingRule[ChatMessage], SimpleNamespace(allows_closing=self.allows_closing)),
             capture=cast(Capture, SimpleNamespace(switch_to_new_segment=self.switch_to_new_segment)),
             memory=cast(Memory[ChatMessage], SimpleNamespace(remember=self.remember)),
-            memory_lock=self.memory_lock,
             seconds_between_checks=seconds_between_checks,
         )
 
@@ -102,16 +100,6 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         self.segment(20, 1)
         await self.consolidator().consolidate_once()
         self.assertEqual(self.remembered, [first, second])
-
-    async def test_files_a_closed_segment_only_once_nobody_else_holds_the_memory_lock(self) -> None:
-        closed = self.segment(60, 50)
-        self.segment(20, 1)
-        async with self.memory_lock.held():
-            consolidating = asyncio.create_task(self.consolidator().consolidate_once())
-            await asyncio.sleep(0.3)
-            self.assertEqual(self.remembered, [])
-        await consolidating
-        self.assertEqual(self.remembered, [closed])
 
     async def test_a_failure_stops_the_pass_and_the_rest_is_retried_on_the_next_check(self) -> None:
         first, second = self.segment(120, 110), self.segment(60, 50)

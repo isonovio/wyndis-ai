@@ -5,11 +5,9 @@ from typing import Self
 
 import msgspec
 
-from wyndis_ai.client.object_storage import ObjectStorage
 from wyndis_ai.notes.store import is_notes_file
 from wyndis_ai.state.backup.files import belongs_in_backup
-from wyndis_ai.state.lock import MemoryLock
-from wyndis_ai.state.partial_files import write_in_one_rename
+from wyndis_ai.state.folder import Batch, State
 
 _FINGERPRINTS_FILE = "fingerprints.json"
 _FILES_FOLDER = "files"
@@ -83,20 +81,18 @@ class ImportedPush:
 
 @dataclass(frozen=True)
 class MemoryImporter:
+    state: State
     memory_files: MemoryFiles
-    memory_lock: MemoryLock
-    storage: ObjectStorage | None
 
-    async def import_push(self, push: ReviewPush) -> ImportedPush:
-        """Makes every edit of the push, or none when a file changed since it was pulled; deletes in the bucket too."""
+    def import_push(self, push: ReviewPush) -> ImportedPush:
+        """Makes every edit of the push in one batch, or none when a file changed since it was pulled."""
         contents = {key: push.content_of(key) for key in push.pulled_fingerprints}
         self._refuse_what_is_not_memory(list(contents))
         self._refuse_what_is_not_text(contents)
-        async with self.memory_lock.held():
+        with self.state.batch() as batch:
             self._refuse_what_changed_since_the_pull(push.pulled_fingerprints)
             imported = self._sort_out(push.pulled_fingerprints, contents)
-            await self._delete_in_the_bucket(imported.deleted)
-            self._write_on_disk(imported, contents)
+            self._make(imported, contents, batch)
         return imported
 
     def _refuse_what_is_not_memory(self, keys: list[str]) -> None:
@@ -135,21 +131,13 @@ class MemoryImporter:
                         replaced.append(key)
         return ImportedPush(replaced, created, deleted)
 
-    async def _delete_in_the_bucket(self, keys: list[str]) -> None:
-        if self.storage is None:
-            return
-        for key in keys:
-            await self.storage.delete(key)
-
-    def _write_on_disk(self, imported: ImportedPush, contents: dict[str, bytes | None]) -> None:
+    def _make(self, imported: ImportedPush, contents: dict[str, bytes | None], batch: Batch) -> None:
         to_write = {*imported.replaced, *imported.created}
         for key, content in contents.items():
             if key in to_write and content is not None:
-                file = self.memory_files.file_of(key)
-                file.parent.mkdir(parents=True, exist_ok=True)
-                write_in_one_rename(file, content)
+                batch.write(self.memory_files.file_of(key), content)
         for key in imported.deleted:
-            self.memory_files.file_of(key).unlink()
+            batch.delete(self.memory_files.file_of(key))
 
 
 def _is_utf8(content: bytes) -> bool:

@@ -115,7 +115,7 @@ def import_memory(
 ) -> None:
     """Make a review's edits to the digests and notes, unless one of those files changed since the pull."""
     with _a_failure_ends_the_command():
-        typer.echo(_format_imported_push(asyncio.run(import_review_push(load_config(config_path), folder))))
+        typer.echo(_format_imported_push(import_review_push(load_config(config_path), folder)))
 
 
 @app.command()

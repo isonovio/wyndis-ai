@@ -8,7 +8,7 @@ from typing import Protocol
 
 import msgspec
 
-from wyndis_ai.state.partial_files import write_in_one_rename
+from wyndis_ai.state.folder import Folder
 
 _LOG = logging.getLogger(__name__)
 _STEM = "%Y%m%dT%H%M%SZ"
@@ -26,6 +26,14 @@ def _stem(moment: datetime) -> str:
 
 def _text_or_empty(file: Path) -> str:
     return file.read_text("utf-8").strip() if file.exists() else ""
+
+
+def _entries_in(digest: str) -> list[str]:
+    return _BLANK_LINES.split(digest.strip()) if digest.strip() else []
+
+
+def _with_entry(digest: str, entry: str) -> str:
+    return "\n\n".join([*_entries_in(digest), entry.strip()]) + "\n"
 
 
 @dataclass(frozen=True)
@@ -48,8 +56,12 @@ class Segment[Entry: Timestamped]:
 
 @dataclass(frozen=True)
 class Segments[Entry: Timestamped]:
-    root: Path
+    folder: Folder
     parse_entry: Callable[[bytes], Entry | None]
+
+    @property
+    def root(self) -> Path:
+        return self.folder.path
 
     @property
     def digest_file(self) -> Path:
@@ -78,15 +90,13 @@ class Segments[Entry: Timestamped]:
         return [*self.closed_segments_awaiting_digest(moment), *self.before(moment)[-1:]]
 
     def digest_entries(self) -> list[str]:
-        digest = _text_or_empty(self.digest_file)
-        return _BLANK_LINES.split(digest) if digest else []
+        return _entries_in(_text_or_empty(self.digest_file))
 
     def record_digest_of(self, segment: Segment[Entry], digest_entry: str) -> None:
         """Appends the entry, if there is one, and marks the segment and every older one as digested."""
         if digest_entry.strip():
-            digest = "\n\n".join([*self.digest_entries(), digest_entry.strip()])
-            write_in_one_rename(self.digest_file, f"{digest}\n".encode())
-        write_in_one_rename(self._digested_until_file, segment.file.stem.encode())
+            self.folder.rewrite(self.digest_file, lambda digest: _with_entry(digest, digest_entry))
+        self.folder.write(self._digested_until_file, segment.file.stem.encode())
 
     @property
     def _segments_folder(self) -> Path:

@@ -12,6 +12,7 @@ import httpx2
 from typer.testing import CliRunner, Result
 
 from chat_samples import chat_line, chat_message_at, minute_after_start
+from folders import folder_at
 from wyndis_ai.cli import app
 from wyndis_ai.client.claude import ClaudeResponse
 from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utterance
@@ -58,7 +59,7 @@ class ReplayTests(unittest.TestCase):
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "alice.md").write_text("KNOWLEDGE", "utf-8")
         lines = chat_line(chat_message_at(1, "early")) + chat_line(chat_message_at(30, "late"))
-        segments = Segments(folder / "data" / "chat" / "alice", ChatMessage.parse)
+        segments = Segments(folder_at(folder / "data" / "chat" / "alice"), ChatMessage.parse)
         segments.start_segment(minute_after_start(0)).file.write_bytes(lines)
 
     def replay(self, *arguments: str, channel: str = "alice") -> Result:
@@ -77,7 +78,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result.output, expected)
 
     def test_prints_the_channel_s_speech_digests_and_its_speech_among_the_chat(self) -> None:
-        segments = Segments(self.config.parent / "data" / "speech" / "alice", SpeechEntry.parse)
+        segments = Segments(folder_at(self.config.parent / "data" / "speech" / "alice"), SpeechEntry.parse)
         segments.record_digest_of(segments.start_segment(minute_after_start(-600)), "STREAM")
         said = [SpeechEntry(minute_after_start(minute), text) for minute, text in ((0, "Hello chat."), (2, "Nice."))]
         segments.start_segment(minute_after_start(0)).file.write_bytes(b"".join(entry.to_line() for entry in said))
@@ -100,7 +101,7 @@ class ReplayTests(unittest.TestCase):
         url = "https://archive.example/summary.txt"
         self.config.write_text(_CONFIG + f'reference_files = ["{url}"]\n', "utf-8")
         self.assertIn("=== context 1/1\n<chat_and_speech", self.replay("--at", "2026-12-19T20:10").output)
-        WebMirror(self.config.parent / "data" / "web-mirror").save(url, "2026-12-19 Alpha 2-1 Beta\n")
+        WebMirror(folder_at(self.config.parent / "data" / "web-mirror")).save(url, "2026-12-19 Alpha 2-1 Beta\n")
         output = self.replay("--at", "2026-12-19T20:10").output
         reference = f'=== context 1/2\n<reference source="{url}">\n2026-12-19 Alpha 2-1 Beta\n</reference>\n'
         self.assertIn(f"{reference}=== context 2/2\n<chat_and_speech", output)

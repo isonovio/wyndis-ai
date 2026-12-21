@@ -7,6 +7,7 @@ from typing import cast
 from unittest.mock import AsyncMock
 
 from chat_samples import START, minute_after_start
+from folders import folder_at
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment, Segments
@@ -28,7 +29,7 @@ class SpeechMemoryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(Path(temp.name) / "speech" / "demo", SpeechEntry.parse)
+        self.segments = Segments(folder_at(Path(temp.name) / "speech" / "demo"), SpeechEntry.parse)
         self.send_message = AsyncMock(return_value=_reply("SUMMARY"))
         claude = cast(Claude, SimpleNamespace(send_message=self.send_message))
         self.memory = SpeechMemory(

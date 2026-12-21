@@ -1,13 +1,12 @@
 import asyncio
 import logging
 from dataclasses import dataclass
-from pathlib import Path
 from typing import NoReturn
 
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
 from wyndis_ai.state.backup.files import FileState, belongs_in_backup, file_states
 from wyndis_ai.state.backup.manifest import Manifest
-from wyndis_ai.state.lock import MemoryLock
+from wyndis_ai.state.folder import State
 from wyndis_ai.state.partial_files import partial_file_for
 
 _LOG = logging.getLogger(__name__)
@@ -17,26 +16,12 @@ _MISSING_A_FILE = "refusing to start without a file that the backup has and the 
 
 @dataclass(frozen=True)
 class BackupService:
-    data_folder: Path
+    state: State
     storage: ObjectStorage
     manifest: Manifest
-    memory_lock: MemoryLock
     seconds_between_uploads: float
 
     async def restore_missing_files(self) -> None:
-        async with self.memory_lock.held():
-            await self._restore_missing_files()
-
-    async def upload_changed_files(self) -> None:
-        async with self.memory_lock.held():
-            await self._upload_changed_files()
-
-    async def keep_uploading(self) -> NoReturn:
-        while True:
-            await asyncio.sleep(self.seconds_between_uploads)
-            await self.upload_changed_files()
-
-    async def _restore_missing_files(self) -> None:
         try:
             stored_keys = set(await self.storage.list_keys())
         except ObjectStorageError as error:
@@ -45,22 +30,43 @@ class BackupService:
             _LOG.error("nothing restored: %s", error)
             return
         self.manifest.keep_only(stored_keys)
-        for key in self._keys_without_a_file(stored_keys):
+        for key in self._keys_without_a_file(stored_keys - set(self.state.deleted_keys())):
             await self._download(key)
         self.manifest.save()
 
-    async def _upload_changed_files(self) -> None:
-        unsynced = self.manifest.unsynced(file_states(self.data_folder))
-        for key, state in unsynced.items():
-            await self._upload(key, state)
-        if unsynced:
+    async def upload_changed_files(self) -> None:
+        deleted = await self._delete_what_was_deleted()
+        unsynced = self.manifest.unsynced(file_states(self.state.root))
+        for key, file_state in unsynced.items():
+            await self._upload(key, file_state)
+        if deleted or unsynced:
             self.manifest.save()
 
+    async def keep_uploading(self) -> NoReturn:
+        while True:
+            await asyncio.sleep(self.seconds_between_uploads)
+            await self.upload_changed_files()
+
+    async def _delete_what_was_deleted(self) -> list[str]:
+        """Removes the copy of each file deleted on purpose, unless it has been written again since."""
+        deleted = self.state.deleted_keys()
+        for key in deleted:
+            if not (self.state.root / key).exists():
+                try:
+                    await self.storage.delete(key)
+                except ObjectStorageError as error:
+                    _LOG.warning("%s: deletion failed and will be retried: %s", key, error)
+                    continue
+                self.manifest.forget(key)
+                _LOG.info("%s: deleted", key)
+            self.state.forget_deletion(key)
+        return deleted
+
     def _keys_without_a_file(self, keys: set[str]) -> list[str]:
-        return sorted(key for key in keys if belongs_in_backup(key) and not (self.data_folder / key).exists())
+        return sorted(key for key in keys if belongs_in_backup(key) and not (self.state.root / key).exists())
 
     async def _download(self, key: str) -> None:
-        file = self.data_folder / key
+        file = self.state.root / key
         partial = partial_file_for(file)
         file.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -72,10 +78,13 @@ class BackupService:
         self.manifest.record(key, FileState.of(file))
         _LOG.info("%s: restored", key)
 
-    async def _upload(self, key: str, state: FileState) -> None:
+    async def _upload(self, key: str, file_state: FileState) -> None:
+        """Skips a file deleted since the scan; the next pass carries out its deletion."""
         try:
-            await self.storage.upload_file(self.data_folder / key, key)
+            await self.storage.upload_file(self.state.root / key, key)
+        except FileNotFoundError:
+            return
         except ObjectStorageError as error:
             _LOG.warning("%s: upload failed and will be retried: %s", key, error)
             return
-        self.manifest.record(key, state)
+        self.manifest.record(key, file_state)

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 import msgspec
 
 from chat_samples import START, chat_line, minute_after_start
+from folders import folder_at
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.journal.digest import DigestComposer
@@ -43,8 +44,8 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(Path(temp.name) / "chat" / "demo", ChatMessage.parse)
-        self.notes = Notes(Path(temp.name) / "notes" / "demo", UTC)
+        self.segments = Segments(folder_at(Path(temp.name) / "chat" / "demo"), ChatMessage.parse)
+        self.notes = Notes(folder_at(Path(temp.name) / "notes" / "demo"), UTC)
         self.send_message = AsyncMock(side_effect=[_reply("SUMMARY"), _statements()])
         self.memory = ChatMemory(
             segments=self.segments,

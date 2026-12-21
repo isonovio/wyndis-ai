@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from folders import folder_at
 from wyndis_ai.state.web_mirror.sources import Sources, is_web_address
 from wyndis_ai.state.web_mirror.store import WebMirror
 
@@ -14,7 +15,7 @@ class SourcesTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
-        self.mirror = WebMirror(self.folder / "web-mirror")
+        self.mirror = WebMirror(folder_at(self.folder / "web-mirror"))
         self.sources = Sources(self.mirror)
         self.notes = self.folder / "alice.md"
         self.notes.write_text("CHANNEL NOTES\n", "utf-8")

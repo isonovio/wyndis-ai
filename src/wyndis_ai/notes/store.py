@@ -5,7 +5,7 @@ from datetime import datetime, tzinfo
 from pathlib import Path, PurePath
 
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
-from wyndis_ai.state.partial_files import write_in_one_rename
+from wyndis_ai.state.folder import Folder
 
 _RENAME = "now goes by"
 _NAME_IN_A_RENAME_LINE = re.compile(rf"^\S+ \S+ {_RENAME} (\S+)$", re.MULTILINE)
@@ -18,6 +18,10 @@ def _id_in(viewer_file: Path) -> str:
 def _names_in(viewer_file: Path) -> list[str]:
     name_at_first_sight = viewer_file.stem.rsplit("-", 1)[0]
     return [name_at_first_sight, *_NAME_IN_A_RENAME_LINE.findall(viewer_file.read_text("utf-8"))]
+
+
+def _with_lines(notes: str, new_lines: list[str]) -> str:
+    return "".join(f"{line}\n" for line in [*notes.strip().splitlines(), *new_lines])
 
 
 def _names_a_subject(subject: Callable[[], Subject]) -> bool:
@@ -42,8 +46,12 @@ def is_notes_file(path_in_notes_folder: PurePath) -> bool:
 
 @dataclass(frozen=True)
 class Notes:
-    root: Path
+    folder: Folder
     timezone: tzinfo
+
+    @property
+    def root(self) -> Path:
+        return self.folder.path
 
     def topics(self) -> list[Topic]:
         names = sorted(file.stem for file in (self.root / "topics").glob("*.md"))
@@ -71,10 +79,7 @@ class Notes:
         self.append([Statement(viewer, at, f"{_RENAME} {viewer.name}") for viewer in renamed])
 
     def _append_lines(self, subject: Subject, new_lines: list[str]) -> None:
-        file = self._file_of(subject)
-        file.parent.mkdir(parents=True, exist_ok=True)
-        lines = [*self.read(subject).splitlines(), *new_lines]
-        write_in_one_rename(file, "".join(f"{line}\n" for line in lines).encode())
+        self.folder.rewrite(self._file_of(subject), lambda notes: _with_lines(notes, new_lines))
 
     def _file_of(self, subject: Subject) -> Path:
         match subject:

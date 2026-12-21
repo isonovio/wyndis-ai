@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from folders import folder_at
 from wyndis_ai.state.web_mirror.store import WebMirror
 
 _SUMMARY = "https://archive.example/summary.txt"
@@ -13,7 +14,7 @@ class WebMirrorTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name) / "mirror"
-        self.mirror = WebMirror(self.root)
+        self.mirror = WebMirror(folder_at(self.root))
 
     def test_a_page_that_was_never_saved_reads_as_empty(self) -> None:
         self.assertEqual(self.mirror.read(_SUMMARY), "")

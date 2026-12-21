@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from chat_samples import START, chat_line, chat_message_at, minute_after_start
+from folders import folder_at
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.records.chat import ChatMessage
 
@@ -14,7 +15,7 @@ class SegmentsTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(Path(temp.name) / "channel", ChatMessage.parse)
+        self.segments = Segments(folder_at(Path(temp.name) / "channel"), ChatMessage.parse)
 
     def write(self, minute: int, *messages: ChatMessage, digest: str | None = None) -> Segment[ChatMessage]:
         segment = self.segments.start_segment(minute_after_start(minute))

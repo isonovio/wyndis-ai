@@ -4,6 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from chat_samples import chat_line, chat_message_at, minute_after_start
+from folders import folder_at
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import Prompt, Question
@@ -29,11 +30,11 @@ class ChannelPromptComposerTests(unittest.TestCase):
         (folder / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
         knowledge_files = [str(folder / "shared.md"), str(folder / "alice.md")]
         channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam", [_ARCHIVE])
-        self.segments = Segments(folder / "chat", ChatMessage.parse)
-        self.speech_segments = Segments(folder / "speech", SpeechEntry.parse)
+        self.segments = Segments(folder_at(folder / "chat"), ChatMessage.parse)
+        self.speech_segments = Segments(folder_at(folder / "speech"), SpeechEntry.parse)
         config = AnswerConfig(str(folder / "instructions.md"))
-        self.notes = Notes(folder / "notes", channel.zone_info)
-        self.web_mirror = WebMirror(folder / "web-mirror")
+        self.notes = Notes(folder_at(folder / "notes"), channel.zone_info)
+        self.web_mirror = WebMirror(folder_at(folder / "web-mirror"))
         self.composer = ChannelPromptComposer(
             config, channel, self.segments, self.speech_segments, self.notes, Sources(self.web_mirror)
         )

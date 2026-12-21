@@ -5,6 +5,7 @@ from pathlib import Path
 
 import msgspec
 
+from folders import folder_at
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
@@ -45,7 +46,7 @@ class StatementExtractorTests(unittest.TestCase):
     def test_the_request_shows_every_topic_and_the_speakers_notes_under_their_chat_names(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        notes = Notes(Path(temp.name), _ONE_HOUR_AHEAD)
+        notes = Notes(folder_at(Path(temp.name) / "notes"), _ONE_HOUR_AHEAD)
         absent = Viewer("60000009", "bob")
         notes.append(
             [

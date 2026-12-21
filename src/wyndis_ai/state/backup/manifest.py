@@ -42,3 +42,6 @@ class Manifest:
     def keep_only(self, keys: set[str]) -> None:
         for key in self.synced.keys() - keys:
             del self.synced[key]
+
+    def forget(self, key: str) -> None:
+        self.synced.pop(key, None)

@@ -35,7 +35,7 @@ from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.speech.memory import SpeechMemory
 from wyndis_ai.state.backup.manifest import Manifest
 from wyndis_ai.state.backup.service import BackupService
-from wyndis_ai.state.lock import MemoryLock
+from wyndis_ai.state.folder import State
 from wyndis_ai.state.review import ImportedPush, MemoryFiles, MemoryImporter, ReviewPush
 from wyndis_ai.state.web_mirror.service import WebMirrorService
 from wyndis_ai.state.web_mirror.sources import Sources
@@ -53,12 +53,11 @@ type _Job = Callable[[], Coroutine[None, None, None]]
 
 async def run_service(config: Config) -> None:
     claude = Claude.from_environment(config.claude)
-    memory_lock = MemoryLock(config.memory_lock_file)
     async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_A_TRANSCRIPT) as http:
-        jobs = _capture_and_answer_jobs(config, claude, _transcriber(http), memory_lock)
+        jobs = _capture_and_answer_jobs(config, claude, _transcriber(http))
         if config.web_pages:
             jobs.append(partial(_keep_mirroring_web_pages, config))
-        backup = _backup_service(config, memory_lock)
+        backup = _backup_service(config)
         if backup:
             await backup.restore_missing_files()
             jobs.append(backup.keep_uploading)
@@ -67,13 +66,8 @@ async def run_service(config: Config) -> None:
             await backup.upload_changed_files()
 
 
-async def import_review_push(config: Config, folder: Path) -> ImportedPush:
-    importer = MemoryImporter(
-        memory_files=_memory_files(config),
-        memory_lock=MemoryLock(config.memory_lock_file),
-        storage=ObjectStorage.from_environment() if config.backup else None,
-    )
-    return await importer.import_push(ReviewPush.read(folder))
+def import_review_push(config: Config, folder: Path) -> ImportedPush:
+    return MemoryImporter(_state(config), _memory_files(config)).import_push(ReviewPush.read(folder))
 
 
 async def transcribe_file(audio_file: Path) -> list[Utterance]:
@@ -92,20 +86,15 @@ async def _run_until_a_stop_signal(jobs: list[_Job]) -> None:
             task.cancel()
 
 
-def _capture_and_answer_jobs(
-    config: Config, claude: Claude, transcriber: Transcriber, memory_lock: MemoryLock
-) -> list[_Job]:
+def _capture_and_answer_jobs(config: Config, claude: Claude, transcriber: Transcriber) -> list[_Job]:
     chat_captures = {channel.name: _chat_capture(config, channel) for channel in config.channels}
     speech_captures = {channel.name: _speech_capture(config, channel, transcriber) for channel in config.channels}
     chat_consolidators = [
-        _chat_consolidator(
-            config, channel, chat_captures[channel.name], speech_captures[channel.name], claude, memory_lock
-        )
+        _chat_consolidator(config, channel, chat_captures[channel.name], speech_captures[channel.name], claude)
         for channel in config.channels
     ]
     speech_consolidators = [
-        _speech_consolidator(config, channel, speech_captures[channel.name], claude, memory_lock)
-        for channel in config.channels
+        _speech_consolidator(config, channel, speech_captures[channel.name], claude) for channel in config.channels
     ]
     return [
         *(capture.keep_downloading for capture in chat_captures.values()),
@@ -130,7 +119,7 @@ async def _keep_mirroring_web_pages(config: Config) -> None:
 def _web_mirror_service(config: Config, web: Web) -> WebMirrorService:
     return WebMirrorService(
         web=web,
-        mirror=WebMirror(config.web_mirror_folder),
+        mirror=_web_mirror(config),
         urls=config.web_pages,
         seconds_between_refreshes=config.web_mirror.minutes_between_refreshes * 60,
     )
@@ -140,14 +129,13 @@ def _transcriber(http: httpx2.AsyncClient) -> Transcriber:
     return CloudflareWhisper.from_environment(http)
 
 
-def _backup_service(config: Config, memory_lock: MemoryLock) -> BackupService | None:
+def _backup_service(config: Config) -> BackupService | None:
     if config.backup is None:
         return None
     return BackupService(
-        data_folder=Path(config.data_dir),
+        state=_state(config),
         storage=ObjectStorage.from_environment(),
         manifest=Manifest.load(config.backup_manifest_file),
-        memory_lock=memory_lock,
         seconds_between_uploads=config.backup.minutes_between_uploads * 60,
     )
 
@@ -165,16 +153,28 @@ def _memory_files(config: Config) -> MemoryFiles:
     )
 
 
+def _state(config: Config) -> State:
+    return State(Path(config.data_dir))
+
+
+def _web_mirror(config: Config) -> WebMirror:
+    return WebMirror(_state(config).folder(config.web_mirror_folder))
+
+
 def _sources(config: Config) -> Sources:
-    return Sources(WebMirror(config.web_mirror_folder))
+    return Sources(_web_mirror(config))
+
+
+def _notes(config: Config, channel: Channel) -> Notes:
+    return Notes(_state(config).folder(config.notes_folder(channel)), channel.zone_info)
 
 
 def _chat_segments(config: Config, channel: Channel) -> Segments[ChatMessage]:
-    return Segments(config.chat_folder(channel), ChatMessage.parse)
+    return Segments(_state(config).folder(config.chat_folder(channel)), ChatMessage.parse)
 
 
 def _speech_segments(config: Config, channel: Channel) -> Segments[SpeechEntry]:
-    return Segments(config.speech_folder(channel), SpeechEntry.parse)
+    return Segments(_state(config).folder(config.speech_folder(channel)), SpeechEntry.parse)
 
 
 def _chat_capture(config: Config, channel: Channel) -> ChatCapture:
@@ -192,32 +192,25 @@ def _speech_capture(config: Config, channel: Channel, transcriber: Transcriber) 
 
 
 def _chat_consolidator(
-    config: Config,
-    channel: Channel,
-    chat_capture: ChatCapture,
-    speech_capture: SpeechCapture,
-    claude: Claude,
-    memory_lock: MemoryLock,
+    config: Config, channel: Channel, chat_capture: ChatCapture, speech_capture: SpeechCapture, claude: Claude
 ) -> Consolidator[ChatMessage]:
     return Consolidator(
         segments=chat_capture.segments,
         closing_rule=_closing_rule(config.chat, speech_capture),
         capture=chat_capture,
         memory=_chat_memory(config, channel, chat_capture.segments, claude),
-        memory_lock=memory_lock,
         seconds_between_checks=config.chat.minutes_between_checks * 60,
     )
 
 
 def _speech_consolidator(
-    config: Config, channel: Channel, speech_capture: SpeechCapture, claude: Claude, memory_lock: MemoryLock
+    config: Config, channel: Channel, speech_capture: SpeechCapture, claude: Claude
 ) -> Consolidator[SpeechEntry]:
     return Consolidator(
         segments=speech_capture.segments,
         closing_rule=_closing_rule(config.speech, speech_capture),
         capture=speech_capture,
         memory=_speech_memory(config, channel, speech_capture.segments, claude),
-        memory_lock=memory_lock,
         seconds_between_checks=config.speech.minutes_between_checks * 60,
     )
 
@@ -232,7 +225,7 @@ def _chat_memory(config: Config, channel: Channel, segments: Segments[ChatMessag
     read_knowledge = partial(_sources(config).texts, channel.knowledge_files)
     return ChatMemory(
         segments=segments,
-        notes=Notes(config.notes_folder(channel), channel.zone_info),
+        notes=_notes(config, channel),
         claude=claude,
         digest_composer=DigestComposer(digest_instructions, read_knowledge, channel.zone_info),
         statement_extractor=StatementExtractor(notes_instructions, read_knowledge, channel.zone_info),
@@ -252,7 +245,7 @@ def channel_prompt_composer(config: Config, channel: Channel) -> ChannelPromptCo
         channel=channel,
         chat_segments=_chat_segments(config, channel),
         speech_segments=_speech_segments(config, channel),
-        notes=Notes(config.notes_folder(channel), channel.zone_info),
+        notes=_notes(config, channel),
         sources=_sources(config),
     )
 

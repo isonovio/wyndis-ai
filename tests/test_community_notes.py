@@ -4,6 +4,7 @@ from datetime import UTC
 from pathlib import Path
 
 from chat_samples import minute_after_start
+from folders import folder_at
 from wyndis_ai.answer.community_notes import render_community_notes
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
 from wyndis_ai.notes.store import Notes
@@ -17,7 +18,7 @@ class RenderCommunityNotesTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.notes = Notes(Path(temp.name), UTC)
+        self.notes = Notes(folder_at(Path(temp.name) / "notes"), UTC)
 
     def note(self, subject: Subject, text: str) -> None:
         self.notes.append([Statement(subject, minute_after_start(0), text)])

@@ -14,6 +14,7 @@ import httpx2
 from obstore.store import MemoryStore
 
 from chat_samples import chat_line
+from folders import folder_at
 from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.client.claude import ClaudeConfig, ClaudeResponse
@@ -120,7 +121,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.replace("wyndis_ai.supervisor.Consolidator.keep_consolidating", _KEEP_CONSOLIDATING)
 
     def quiet_chat_of(self, channel: Channel) -> Segments[ChatMessage]:
-        segments = Segments(self.config.chat_folder(channel), ChatMessage.parse)
+        segments = Segments(folder_at(self.config.chat_folder(channel)), ChatMessage.parse)
         an_hour_ago = (datetime.now(UTC) - timedelta(hours=1) - _EPOCH) // timedelta(microseconds=1)
         message = ChatMessage(an_hour_ago, Author("200000001", "viewer1", "Viewer1"), "13-9 gg")
         segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(chat_line(message))
@@ -148,7 +149,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(service, return_exceptions=True)
 
     def quiet_speech_of(self, channel: Channel) -> Segments[SpeechEntry]:
-        segments = Segments(self.config.speech_folder(channel), SpeechEntry.parse)
+        segments = Segments(folder_at(self.config.speech_folder(channel)), SpeechEntry.parse)
         entry = SpeechEntry(datetime.now(UTC) - timedelta(hours=1), "That was the last game, good night.")
         segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(entry.to_line())
         return segments
@@ -191,10 +192,11 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.replace("wyndis_ai.supervisor.Web.fetch_text", fetch_text)
         service = await self.start()
         async with asyncio.timeout(10):
-            while WebMirror(self.config.web_mirror_folder).read(_ARCHIVE) != "2026-12-19 Alpha 2-1 Beta":
+            while WebMirror(folder_at(self.config.web_mirror_folder)).read(_ARCHIVE) != "2026-12-19 Alpha 2-1 Beta":
                 await asyncio.sleep(0.01)
         fetch_text.assert_awaited_once_with(_ARCHIVE)
-        self.assertEqual([file.parent for file in self.data.rglob("*") if file.is_file()], [self.data / "web-mirror"])
+        mirrored = [file.parent for file in self.data.rglob("*") if file.is_file() and not file.name.startswith(".")]
+        self.assertEqual(mirrored, [self.data / "web-mirror"])
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
 
@@ -225,7 +227,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             await run_service(self.config)
         self.assertEqual(self.started, [])
         self.assertFalse(await is_listening(self.config.server.port))
-        self.assertEqual([path.name for path in self.data.iterdir()], [".memory.lock"])
+        self.assertFalse(self.data.exists())
 
     async def test_with_a_backup_it_uploads_on_a_timer_while_running(self) -> None:
         self.back_up_every(minutes=0.0001)

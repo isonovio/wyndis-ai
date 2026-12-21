@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from folders import folder_at
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.records.chat import ChatMessage
@@ -43,7 +44,7 @@ class ChatCaptureTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(Path(temp.name) / "channel", ChatMessage.parse)
+        self.segments = Segments(folder_at(Path(temp.name) / "channel"), ChatMessage.parse)
         self.capture = ChatCapture("https://www.twitch.tv/alice", self.segments, 0.01)
 
     async def start_downloading(self, download: _Download) -> asyncio.Task[None]:

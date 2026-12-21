@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
+from folders import folder_at
 from wyndis_ai.client.streamlink import AudioChunk, AudioStream
 from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utterance
 from wyndis_ai.journal.segments import Segment, Segments
@@ -44,7 +45,7 @@ class SpeechCaptureTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(Path(temp.name) / "alice", SpeechEntry.parse)
+        self.segments = Segments(folder_at(Path(temp.name) / "alice"), SpeechEntry.parse)
         self.streams = [_Stream(), _Stream(), _Stream()]
         self.opened: list[str] = []
         self.heard: list[tuple[str, bytes]] = []

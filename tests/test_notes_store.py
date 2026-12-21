@@ -3,6 +3,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+from folders import folder_at
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
 from wyndis_ai.notes.store import Notes, is_notes_file
 
@@ -24,7 +25,7 @@ class NotesTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name) / "notes" / "demo"
-        self.notes = Notes(self.root, UTC)
+        self.notes = Notes(folder_at(self.root), UTC)
 
     def files(self) -> list[str]:
         return sorted(path.relative_to(self.root).as_posix() for path in self.root.rglob("*") if path.is_file())

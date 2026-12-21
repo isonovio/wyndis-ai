@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx2
 
+from folders import folder_at
 from wyndis_ai.client.web import Web
 from wyndis_ai.state.web_mirror.service import WebMirrorService
 from wyndis_ai.state.web_mirror.store import WebMirror
@@ -19,8 +20,8 @@ class WebMirrorServiceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
-        self.mirror = WebMirror(self.root)
+        self.root = Path(temp.name) / "mirror"
+        self.mirror = WebMirror(folder_at(self.root))
         self.texts_by_url = {_SUMMARY: "summary\n", _RULES: "rules\n"}
         self.http = httpx2.AsyncClient(transport=httpx2.MockTransport(self.respond))
         self.addAsyncCleanup(self.http.aclose)

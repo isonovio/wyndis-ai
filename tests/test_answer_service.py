@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import msgspec
 
 from chat_samples import chat_line
+from folders import folder_at
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.log import AnswerLog, AnswerRecord
@@ -42,11 +43,11 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         channel = Channel(
             "alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")], reference_files=[_ARCHIVE]
         )
-        segments = Segments(folder / "chat", ChatMessage.parse)
+        segments = Segments(folder_at(folder / "chat"), ChatMessage.parse)
         self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).file
-        speech_segments = Segments(folder / "speech", SpeechEntry.parse)
-        notes = Notes(folder / "notes", UTC)
-        self.web_mirror = WebMirror(folder / "web-mirror")
+        speech_segments = Segments(folder_at(folder / "speech"), SpeechEntry.parse)
+        notes = Notes(folder_at(folder / "notes"), UTC)
+        self.web_mirror = WebMirror(folder_at(folder / "web-mirror"))
         config = AnswerConfig(str(folder / "instructions.md"))
         prompt_composer = ChannelPromptComposer(
             config, channel, segments, speech_segments, notes, Sources(self.web_mirror)

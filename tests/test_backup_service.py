@@ -8,15 +8,17 @@ import obstore
 from obstore.store import MemoryStore, S3Store
 
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
+from wyndis_ai.state.backup.files import FileState
 from wyndis_ai.state.backup.manifest import Manifest
 from wyndis_ai.state.backup.service import BackupService
-from wyndis_ai.state.lock import MemoryLock
+from wyndis_ai.state.folder import State
 from wyndis_ai.state.partial_files import partial_file_for
 
 _LOGGER = "wyndis_ai.state.backup.service"
 _SEGMENT = "chat/alice/20261219T190000Z.jsonl"
 _DIGEST = "chat/alice/20261219T190000Z.md"
 _ANSWERS = "answers/2026-12-19.jsonl"
+_NOTES = "notes/alice/viewers/viewer_one-1001.md"
 
 
 def _storage_nothing_listens_to() -> ObjectStorage:
@@ -40,9 +42,7 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
         self.data = self.root / "data"
         self.bucket = MemoryStore()
         self.storage = ObjectStorage(self.bucket)
-        lock_folder = tempfile.TemporaryDirectory()
-        self.addCleanup(lock_folder.cleanup)
-        self.memory_lock = MemoryLock(Path(lock_folder.name) / ".memory.lock")
+        self.state = State(self.data)
         self.uploaded = self.keys_uploaded_from_now_on()
 
     def keys_uploaded_from_now_on(self) -> list[str]:
@@ -60,7 +60,7 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def service(self, storage: ObjectStorage | None = None, seconds_between_uploads: float = 60) -> BackupService:
         manifest = Manifest.load(self.data / ".backup-manifest.json")
-        return BackupService(self.data, storage or self.storage, manifest, self.memory_lock, seconds_between_uploads)
+        return BackupService(self.state, storage or self.storage, manifest, seconds_between_uploads)
 
     def write(self, key: str, content: bytes) -> Path:
         file = self.data / key
@@ -79,16 +79,49 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
     def files(self) -> list[str]:
         return sorted(path.relative_to(self.data).as_posix() for path in self.data.rglob("*") if path.is_file())
 
+    def delete_on_purpose(self, key: str) -> None:
+        with self.state.batch() as batch:
+            batch.delete(self.data / key)
+
 
 class UploadTests(BackupServiceTests):
-    async def test_uploads_only_once_nobody_else_holds_the_memory_lock(self) -> None:
+    async def test_deletes_the_copy_of_a_file_deleted_on_purpose_and_forgets_the_deletion(self) -> None:
+        self.write(_NOTES, b"2026-12-01 10:00 likes tea\n")
         self.write(_SEGMENT, b"one\n")
-        async with self.memory_lock.held():
-            uploading = asyncio.create_task(self.service().upload_changed_files())
-            await asyncio.sleep(0.3)
-            self.assertEqual(self.uploaded, [])
-        await uploading
-        self.assertEqual(self.uploaded, [_SEGMENT])
+        service = self.service()
+        await service.upload_changed_files()
+        self.delete_on_purpose(_NOTES)
+        with self.assertLogs(_LOGGER, "INFO") as logs:
+            await service.upload_changed_files()
+        self.assertEqual(logs.output, [f"INFO:{_LOGGER}:{_NOTES}: deleted"])
+        self.assertEqual(await self.storage.list_keys(), [_SEGMENT])
+        self.assertEqual(self.state.deleted_keys(), [])
+        self.assertNotIn(_NOTES, Manifest.load(self.data / ".backup-manifest.json").synced)
+
+    async def test_keeps_the_copy_of_a_file_written_again_after_its_deletion(self) -> None:
+        self.write(_NOTES, b"2026-12-01 10:00 likes tea\n")
+        service = self.service()
+        await service.upload_changed_files()
+        self.delete_on_purpose(_NOTES)
+        self.write(_NOTES, b"2026-12-09 10:00 likes coffee\n")
+        await service.upload_changed_files()
+        self.assertEqual(await self.stored_content(_NOTES), b"2026-12-09 10:00 likes coffee\n")
+        self.assertEqual(self.state.deleted_keys(), [])
+
+    async def test_a_failed_deletion_is_logged_and_tried_again_on_the_next_pass(self) -> None:
+        self.write(_NOTES, b"x\n")
+        self.delete_on_purpose(_NOTES)
+        with self.assertLogs(_LOGGER, "WARNING") as logs:
+            await self.service(storage=_storage_nothing_listens_to()).upload_changed_files()
+        self.assertIn(f"{_NOTES}: deletion failed and will be retried", logs.output[0])
+        self.assertEqual(self.state.deleted_keys(), [_NOTES])
+
+    async def test_a_file_gone_since_the_scan_is_skipped(self) -> None:
+        gone = {_NOTES: FileState(1, 1)}
+        with patch("wyndis_ai.state.backup.service.file_states", return_value=gone):
+            await self.service().upload_changed_files()
+        self.assertEqual(self.uploaded, [_NOTES])
+        self.assertEqual(await self.storage.list_keys(), [])
 
     async def test_uploads_every_file_under_its_path_in_the_data_folder(self) -> None:
         self.write(_SEGMENT, b"one\n")
@@ -152,13 +185,13 @@ class UploadTests(BackupServiceTests):
 
 
 class RestoreTests(BackupServiceTests):
-    async def test_restores_only_once_nobody_else_holds_the_memory_lock(self) -> None:
+    async def test_does_not_restore_a_file_deleted_on_purpose(self) -> None:
+        await self.store(_NOTES, b"2026-12-01 10:00 likes tea\n")
         await self.store(_SEGMENT, b"one\n")
-        async with self.memory_lock.held():
-            restoring = asyncio.create_task(self.service().restore_missing_files())
-            await asyncio.sleep(0.3)
-            self.assertFalse((self.data / _SEGMENT).exists())
-        await restoring
+        self.write(_NOTES, b"2026-12-01 10:00 likes tea\n")
+        self.delete_on_purpose(_NOTES)
+        await self.service().restore_missing_files()
+        self.assertFalse((self.data / _NOTES).exists())
         self.assertEqual((self.data / _SEGMENT).read_bytes(), b"one\n")
 
     async def test_restores_the_files_the_disk_lacks(self) -> None:

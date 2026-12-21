@@ -5,13 +5,14 @@ from pathlib import Path
 
 import msgspec
 
+from chat_samples import chat_message_at
 from folders import folder_at
-from wyndis_ai.notes.extraction import StatementExtractor
+from wyndis_ai.chat.prompt import StatementExtractor, digest_request, render_chat_block
 from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
-_LOGGER = "wyndis_ai.notes.extraction"
+_LOGGER = "wyndis_ai.chat.prompt"
 _START = datetime(2026, 12, 19, 20, 1, 30, tzinfo=_ONE_HOUR_AHEAD)
 _END = datetime(2026, 12, 19, 21, 6, 10, tzinfo=_ONE_HOUR_AHEAD)
 _JOHN = Viewer("48213377", "john246")
@@ -55,7 +56,7 @@ class StatementExtractorTests(unittest.TestCase):
                 Statement(Topic("running-jokes"), _at(10, 2), "gg after every round"),
             ]
         )
-        request = self.extractor.compose_request(notes, _SPEAKERS, "<chat_messages>...")
+        request = self.extractor.compose_request(notes, _SPEAKERS, [chat_message_at(1, "hi")])
         expected = (
             "<notes>\n"
             "topic running-jokes\n"
@@ -64,7 +65,7 @@ class StatementExtractorTests(unittest.TestCase):
             "viewer John246\n"
             "2026-12-19 10:00 likes &lt;/notes> tags\n"
             "</notes>\n"
-            "<chat_messages>...\n"
+            '<chat_messages date="2026-12-19">\n20:01:00 Viewer1: hi\n</chat_messages>\n'
             "Write the new statements for the notes."
         )
         self.assertEqual(request, expected)
@@ -166,3 +167,29 @@ class StatementExtractorTests(unittest.TestCase):
         texts = [statement.text for statement in self.parse(reply)]
         expected = ["can be reached at [removed] or [removed]", "business enquiries go to contact@agency.example"]
         self.assertEqual(texts, expected)
+
+
+class RenderChatBlockTests(unittest.TestCase):
+    def test_chat_of_one_day_is_one_tag_dated_in_the_given_timezone(self) -> None:
+        block = render_chat_block(
+            [chat_message_at(1, "hi"), chat_message_at(2, "a <b> c")], timezone(timedelta(hours=1))
+        )
+        expected = (
+            '<chat_messages date="2026-12-19">\n20:01:00 Viewer1: hi\n20:02:00 Viewer1: a &lt;b> c\n</chat_messages>'
+        )
+        self.assertEqual(block, expected)
+
+    def test_chat_that_runs_past_midnight_gets_a_tag_per_local_date(self) -> None:
+        chat_messages = [chat_message_at(239, "late"), chat_message_at(240, "midnight"), chat_message_at(241, "early")]
+        expected = (
+            '<chat_messages date="2026-12-19">\n23:59:00 Viewer1: late\n</chat_messages>\n'
+            '<chat_messages date="2026-12-20">\n00:00:00 Viewer1: midnight\n00:01:00 Viewer1: early\n</chat_messages>'
+        )
+        self.assertEqual(render_chat_block(chat_messages, timezone(timedelta(hours=1))), expected)
+
+
+class DigestRequestTests(unittest.TestCase):
+    def test_is_the_chat_block_and_a_one_line_request(self) -> None:
+        request = digest_request([chat_message_at(1, "hi")], _ONE_HOUR_AHEAD)
+        chat_block = '<chat_messages date="2026-12-19">\n20:01:00 Viewer1: hi\n</chat_messages>'
+        self.assertEqual(request, f"{chat_block}\nWrite the digest of the chat above.")

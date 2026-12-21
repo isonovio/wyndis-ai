@@ -7,10 +7,10 @@ from wyndis_ai.client.claude import Claude, ClaudeError
 from wyndis_ai.journal.consolidation import NotRememberedYet
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment
-from wyndis_ai.records.speech import SpeechEntry, render_speech_block
+from wyndis_ai.records.speech import SpeechEntry
+from wyndis_ai.speech.prompt import digest_request
 
 _LOG = logging.getLogger(__name__)
-_DIGEST_REQUEST = "Write the digest of the speech above."
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class SpeechMemory:
 
     async def _digest(self, segment_file: Path, entries: list[SpeechEntry]) -> str:
         composer = self.digest_composer
-        request = f"{render_speech_block(entries, composer.timezone)}\n{_DIGEST_REQUEST}"
+        request = digest_request(entries, composer.timezone)
         try:
             response = await self.claude.send_message(
                 system_blocks=composer.system_blocks, cached_user_blocks=[], uncached_user_block=request

@@ -3,18 +3,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from wyndis_ai.chat.prompt import StatementExtractor, digest_request
 from wyndis_ai.chat.viewers import viewers_by_chat_name
 from wyndis_ai.client.claude import Claude, ClaudeError
 from wyndis_ai.journal.consolidation import NotRememberedYet
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment
-from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.statements import Statement, Viewer
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.records.chat import ChatMessage, render_chat_block
+from wyndis_ai.records.chat import ChatMessage
 
 _LOG = logging.getLogger(__name__)
-_DIGEST_REQUEST = "Write the digest of the chat above."
 
 
 @dataclass(frozen=True)
@@ -38,16 +37,14 @@ class ChatMemory:
 
     async def _digest(self, segment_file: Path, chat_messages: list[ChatMessage]) -> str:
         composer = self.digest_composer
-        request = f"{render_chat_block(chat_messages, composer.timezone)}\n{_DIGEST_REQUEST}"
-        reply = await self._ask(segment_file, composer.system_blocks, request)
+        reply = await self._ask(segment_file, composer.system_blocks, digest_request(chat_messages, composer.timezone))
         return composer.compose_digest(chat_messages, reply)
 
     async def _extract_statements(
         self, segment_file: Path, chat_messages: list[ChatMessage], speakers: dict[str, Viewer]
     ) -> list[Statement]:
         extractor = self.statement_extractor
-        chat_block = render_chat_block(chat_messages, extractor.timezone)
-        request = extractor.compose_request(self.notes, speakers, chat_block)
+        request = extractor.compose_request(self.notes, speakers, chat_messages)
         reply = await self._ask(segment_file, extractor.system_blocks, request, extractor.reply_schema)
         return extractor.parse_statements(reply, speakers, chat_messages[0].at, chat_messages[-1].at)
 

@@ -2,11 +2,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from wyndis_ai.answer.community_notes import render_community_notes
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import BlockEnd, Prompt, PromptComposer, Question
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
+from wyndis_ai.notes.prompt import render_notes
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
@@ -40,7 +40,7 @@ class ChannelPromptComposer:
             reference_texts=self.sources.read(self.channel.reference_files),
             speech_digests=self.speech_segments.digest_entries(),
             chat_digests=self.chat_segments.digest_entries(),
-            community_notes=render_community_notes(self.notes),
+            community_notes=render_notes(self.notes, {viewer.name: viewer for viewer in self.notes.viewers()}),
             chat_messages=chat_messages,
             speech_entries=speech_entries,
             block_ends=self._block_ends,

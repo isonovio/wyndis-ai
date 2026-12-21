@@ -5,7 +5,7 @@ from pathlib import Path
 
 from chat_samples import minute_after_start
 from folders import folder_at
-from wyndis_ai.answer.community_notes import render_community_notes
+from wyndis_ai.notes.prompt import render_notes
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
 from wyndis_ai.notes.store import Notes
 
@@ -14,7 +14,7 @@ _ALICE = Viewer("51000002", "alice")
 _JOKES = Topic("running-jokes")
 
 
-class RenderCommunityNotesTests(unittest.TestCase):
+class RenderNotesTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -23,11 +23,14 @@ class RenderCommunityNotesTests(unittest.TestCase):
     def note(self, subject: Subject, text: str) -> None:
         self.notes.append([Statement(subject, minute_after_start(0), text)])
 
+    def render_with_every_viewer(self) -> str:
+        return render_notes(self.notes, {viewer.name: viewer for viewer in self.notes.viewers()})
+
     def headings(self) -> list[str]:
-        return [section.splitlines()[0] for section in render_community_notes(self.notes).split("\n\n")]
+        return [section.splitlines()[0] for section in self.render_with_every_viewer().split("\n\n")]
 
     def test_without_notes_there_is_nothing(self) -> None:
-        self.assertEqual(render_community_notes(self.notes), "")
+        self.assertEqual(self.render_with_every_viewer(), "")
 
     def test_every_subject_is_its_heading_and_its_statements_with_topics_first(self) -> None:
         self.note(_JOHN, "comes from Germany")
@@ -38,7 +41,19 @@ class RenderCommunityNotesTests(unittest.TestCase):
             "viewer alice\n2026-12-19 19:00 plays support\n\n"
             "viewer john123\n2026-12-19 19:00 comes from Germany"
         )
-        self.assertEqual(render_community_notes(self.notes), expected)
+        self.assertEqual(self.render_with_every_viewer(), expected)
+
+    def test_viewers_are_only_the_given_ones_under_the_names_given_for_them(self) -> None:
+        self.note(_JOHN, "comes from Germany")
+        self.note(_JOKES, "gg after every round")
+        self.note(_ALICE, "plays support")
+        self.note(Viewer("60000009", "kim"), "plays entry")
+        speakers = {"John123": _JOHN, "Newcomer": Viewer("70000001", "newcomer")}
+        expected = (
+            "topic running-jokes\n2026-12-19 19:00 gg after every round\n\n"
+            "viewer John123\n2026-12-19 19:00 comes from Germany"
+        )
+        self.assertEqual(render_notes(self.notes, speakers), expected)
 
     def test_a_renamed_viewer_is_headed_by_the_new_name_and_keeps_their_place(self) -> None:
         self.note(_JOHN, "comes from Germany")

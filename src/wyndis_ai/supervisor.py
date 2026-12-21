@@ -12,6 +12,7 @@ from wyndis_ai.answer.log import AnswerLog
 from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.memory import ChatMemory
+from wyndis_ai.chat.prompt import StatementExtractor
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.cloudflare_whisper import CloudflareWhisper
 from wyndis_ai.client.nightbot import Nightbot
@@ -25,7 +26,6 @@ from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segments
-from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry

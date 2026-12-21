@@ -1,10 +1,7 @@
-from datetime import UTC, date, datetime, timedelta, tzinfo
-from itertools import groupby
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Self
 
 import msgspec
-
-from wyndis_ai.utils.escaping import escape_tags
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -35,13 +32,3 @@ class ChatMessage(msgspec.Struct, frozen=True):
 
     def render(self, timezone: tzinfo) -> str:
         return f"{self.at.astimezone(timezone):%H:%M:%S} {self.author.display_name}: {self.message}"
-
-
-def _render_one_date(local_date: date, chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
-    lines = (escape_tags(message.render(timezone)) for message in chat_messages)
-    return "\n".join([f'<chat_messages date="{local_date}">', *lines, "</chat_messages>"])
-
-
-def render_chat_block(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
-    by_local_date = groupby(chat_messages, key=lambda message: message.at.astimezone(timezone).date())
-    return "\n".join(_render_one_date(local_date, list(on_date), timezone) for local_date, on_date in by_local_date)

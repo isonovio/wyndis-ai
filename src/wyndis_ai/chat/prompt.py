@@ -1,20 +1,24 @@
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import date, datetime, tzinfo
+from itertools import groupby
 from typing import Annotated, Literal
 
 import msgspec
 
+from wyndis_ai.notes.prompt import render_notes
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
 from wyndis_ai.notes.store import Notes
+from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.utils.escaping import escape_tags
 from wyndis_ai.utils.redaction import remove_emails_and_long_numbers
 
 type _Kind = Literal["topic", "viewer"]
 
 _LOG = logging.getLogger(__name__)
-_REQUEST = "Write the new statements for the notes."
+_DIGEST_REQUEST = "Write the digest of the chat above."
+_STATEMENTS_REQUEST = "Write the new statements for the notes."
 _TIME_FORMAT = "%Y-%m-%d %H:%M"
 _TIME_PATTERN = r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$"
 _LONGEST_STATEMENT = 300
@@ -37,8 +41,19 @@ def _json_schema_with_an_object_at_its_root(reply_type: type) -> dict[str, objec
     return {**root, "$defs": definitions}
 
 
-def _heading(kind: _Kind, name: str) -> str:
-    return f"{kind} {name}"
+def _render_one_date(local_date: date, chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
+    lines = (escape_tags(message.render(timezone)) for message in chat_messages)
+    return "\n".join([f'<chat_messages date="{local_date}">', *lines, "</chat_messages>"])
+
+
+def render_chat_block(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
+    by_local_date = groupby(chat_messages, key=lambda message: message.at.astimezone(timezone).date())
+    return "\n".join(_render_one_date(local_date, list(on_date), timezone) for local_date, on_date in by_local_date)
+
+
+def digest_request(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
+    """The chat followed by a one-line request for its digest entry."""
+    return f"{render_chat_block(chat_messages, timezone)}\n{_DIGEST_REQUEST}"
 
 
 def _topic_named(name: str) -> Topic:
@@ -77,11 +92,12 @@ class StatementExtractor:
     def reply_schema(self) -> dict[str, object]:
         return _json_schema_with_an_object_at_its_root(_Reply)
 
-    def compose_request(self, notes: Notes, speakers: dict[str, Viewer], chat_block: str) -> str:
-        about_topics = [(_heading("topic", topic.name), notes.read(topic)) for topic in notes.topics()]
-        about_speakers = [(_heading("viewer", chat_name), notes.read(viewer)) for chat_name, viewer in speakers.items()]
-        known = "\n\n".join(f"{heading}\n{text}" for heading, text in (*about_topics, *about_speakers) if text)
-        return f"<notes>\n{escape_tags(known)}\n</notes>\n{chat_block}\n{_REQUEST}"
+    def compose_request(self, notes: Notes, speakers: dict[str, Viewer], chat_messages: list[ChatMessage]) -> str:
+        """Every topic's notes and the speakers' notes under the chat names they use now, then the chat and a
+        one-line request."""
+        known = escape_tags(render_notes(notes, speakers))
+        chat_block = render_chat_block(chat_messages, self.timezone)
+        return f"<notes>\n{known}\n</notes>\n{chat_block}\n{_STATEMENTS_REQUEST}"
 
     def parse_statements(
         self, model_reply: str, speakers: dict[str, Viewer], start: datetime, end: datetime

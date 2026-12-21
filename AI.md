@@ -241,8 +241,8 @@ supervisor runs the mirror's refreshes as a job of their own.
 
 ### `notes`: dated statements per subject
 
-`chat.memory` writes to it when a segment closes, and `answer.community_notes` reads it for
-every question.
+`chat.memory` writes to it when a segment closes, and the answer and statement prompts read it
+through `render_notes`.
 
 - `statements`: a subject is a `Topic(name)` or a `Viewer(id, name)`, where `id` is the Twitch
   account ID and `name` the login. Each raises `ValueError` unless it could be part of a plain
@@ -260,19 +260,10 @@ every question.
   Every read goes through `read_text`. A file in `topics/` or `viewers/` whose name, or last name in
   a `now goes by` line, breaks the rules of `Topic` or `Viewer` is left out of its list with a
   warning; a merge may have made it.
-- `extraction`: `StatementExtractor(instructions, read_knowledge, timezone)` is pure but for reading
-  notes and the knowledge, which it reads for every request. `speakers` maps each chat name in a
-  stretch to its `Viewer`. `compose_request(notes, speakers, chat_block)` puts every topic's notes
-  and the speakers' notes, headed by the chat names they use now, inside `<notes>`, then the chat
-  and a one-line request. The reply is JSON: an object holding `statements`, each with `kind`
-  (`topic` or `viewer`), `name`, `time` (`YYYY-MM-DD HH:MM`) and `statement`. One msgspec type
-  describes it: `reply_schema` is the JSON schema generated from that type, with an object at its
-  root, and `parse_statements(model_reply, speakers, start, end)` decodes the reply with it. A reply
-  that does not follow the schema is dropped whole. Each written statement is then checked and
-  dropped on its own when the topic name is not valid, the viewer is not among the speakers (a name
-  is matched whatever its case), the time is outside the stretch, or the text is empty, over 300
-  characters or more than one line. Warnings never quote what the model wrote. Email addresses and
-  long numbers are removed from the text.
+- `prompt`: `render_notes(notes, viewers)` is how notes appear in any prompt: every topic's notes
+  under `topic <name>`, by name, then the notes of the given viewers under `viewer <name>`, with
+  the name and in the order the mapping gives; a subject without notes is left out. Nothing in it
+  depends on the question, so it stays the same until notes are written.
 - `config`: `NotesConfig` is the `[notes]` table: `instructions_file` (required).
 
 ### `journal`: segments of timestamped entries and their digest
@@ -329,19 +320,15 @@ every question.
   the login and the name shown in chat); every other field is ignored. `ChatMessage.parse(line)`
   returns `None` when `message_type` is not `text_message` and raises `msgspec.DecodeError` for
   every line it cannot read, malformed text messages included. `at` is the aware UTC time;
-  `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
-  `render_chat_block(chat_messages, timezone)` is the rendering of chat on its own, for the digest
-  and notes requests: a `<chat_messages date="...">` tag per local date, so chat that runs past
-  midnight gets two. A channel's chat is a `Segments[ChatMessage]`, built with `ChatMessage.parse`
-  as its parser.
+  `render(timezone)` gives `HH:MM:SS name: message` in the given timezone. A channel's chat is a
+  `Segments[ChatMessage]`, built with `ChatMessage.parse` as its parser.
 - `speech`: `SpeechEntry(at, text)` is a msgspec struct and one line of a speech segment:
   `{"at":"2026-12-19T19:00:03Z","text":"..."}`. `at` must carry an offset. `parse(line)` raises
   `msgspec.DecodeError` for a line it cannot read, and `to_line()` writes one. A channel's speech is
   a `Segments[SpeechEntry]`, built with `SpeechEntry.parse` as its parser. `join_by_minute(entries)`
   returns one entry for each minute in which something was said, at the start of that minute and
-  holding all of it, in order of first mention. `render_speech_block(entries, timezone)` is the
-  rendering of speech on its own, for the digest request: a `<speech date="...">` tag per local
-  date, holding one `HH:MM text` line for each of those minutes.
+  holding all of it, in order of first mention; the speech prompt and the answer's timeline both
+  use it.
 
 ### `chat`: what was said, stored and digested
 
@@ -354,10 +341,27 @@ every question.
 - `viewers`: `viewers_by_chat_name(chat_messages)` maps each author's name as shown in chat to
   the `Viewer` behind it, in order of first appearance. An author whose ID or login is not in
   Twitch's form is left out with a warning.
+- `prompt`: the chat's prompts. `render_chat_block(chat_messages, timezone)` is chat on its own: a
+  `<chat_messages date="...">` tag per local date, so chat that runs past midnight gets two.
+  `digest_request(chat_messages, timezone)` is that block followed by a one-line request for the
+  digest entry. `StatementExtractor(instructions, read_knowledge, timezone)` is the statement
+  prompt, pure but for reading notes and the knowledge, which it reads for every request.
+  `speakers` maps each chat name in a stretch to its `Viewer`. `compose_request(notes, speakers,
+  chat_messages)` puts `render_notes` of every topic and of the speakers, headed by the chat names
+  they use now, inside `<notes>`, then the chat block and a one-line request. The reply is JSON: an
+  object holding `statements`, each with `kind` (`topic` or `viewer`), `name`, `time`
+  (`YYYY-MM-DD HH:MM`) and `statement`. One msgspec type describes it: `reply_schema` is the JSON
+  schema generated from that type, with an object at its root, and `parse_statements(model_reply,
+  speakers, start, end)` decodes the reply with it. A reply that does not follow the schema is
+  dropped whole. Each written statement is then checked and dropped on its own when the topic name
+  is not valid, the viewer is not among the speakers (a name is matched whatever its case), the
+  time is outside the stretch, or the text is empty, over 300 characters or more than one line.
+  Warnings never quote what the model wrote. Email addresses and long numbers are removed from the
+  text.
 - `memory`: `ChatMemory` holds one channel's notes, Claude client, digest composer and statement
   extractor. `remember(segment)` records new names of the viewers who wrote, asks the model for the
-  digest entry as text, sending the chat block followed by a one-line request, and then for the
-  statements under the extractor's reply schema. Only when both replies are in does it file the
+  digest entry as text with `digest_request`, and then for the statements under the extractor's
+  reply schema. Only when both replies are in does it file the
   statements; it returns the digest entry for the consolidator to file. A segment without chat
   returns an empty entry without asking the model. A Claude failure is raised as
   `NotRememberedYet`, with nothing filed. A reply that did not end normally is used as it is, with
@@ -376,10 +380,14 @@ every question.
   chunk of a stream until the stream ends or the capture is cancelled. After a stream ends the
   capture waits `seconds_before_restart` and opens the audio stream again. `switch_to_new_segment()`
   starts a segment named after the current time, and what is transcribed next is appended there.
+- `prompt`: the speech's prompt. `render_speech_block(entries, timezone)` is speech on its own: a
+  `<speech date="...">` tag per local date, holding one `HH:MM text` line for each minute in which
+  something was said. `digest_request(entries, timezone)` is that block followed by a one-line
+  request for the digest entry.
 - `memory`: `SpeechMemory(claude, digest_composer)`. `remember(segment)` asks the model for the
-  digest entry as text, sending the speech block followed by a one-line request, and returns it for
-  the consolidator to file. Speech adds nothing to the notes. A segment without speech returns an
-  empty entry without asking the model. A Claude failure is raised as `NotRememberedYet`.
+  digest entry as text with `digest_request` and returns it for the consolidator to file. Speech
+  adds nothing to the notes. A segment without speech returns an empty entry without asking the
+  model. A Claude failure is raised as `NotRememberedYet`.
 
 ### `answer`: a question in, a chat line out
 
@@ -391,21 +399,18 @@ every question.
   messages and speech entries an earlier question saw. The trusted texts are the system blocks and
   the text of each reference: what a reply may take links and numbers from. `Question` is the asker,
   the text and when it was asked. It knows nothing of files or of any model vendor.
-- `timeline`: `render_timeline_block(chat_messages, speech_entries, timezone)` is the rendering of
-  chat and speech together: a `<chat_and_speech date="...">` tag per local date, holding each chat
-  message as `chat` renders it and one `HH:MM [speech] text` line for each minute of speech, in
-  order of time, a minute's speech before that minute's chat.
-- `community_notes`: `render_community_notes(notes)` returns the text of every subject's
-  notes, each headed `topic <name>` or `viewer <login>`: the topics by name, then the viewers
-  in the order of their files. Nothing in it depends on the question, so it stays the same
-  until notes are written.
+  `render_timeline_block(chat_messages, speech_entries, timezone)` is chat and speech together: a
+  `<chat_and_speech date="...">` tag per local date, holding each chat message as `ChatMessage`
+  renders it and one `HH:MM [speech] text` line for each minute of speech, in order of time, a
+  minute's speech before that minute's chat.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
   sources).compose(question)` reads the instructions file, the channel's knowledge and references
   through `sources`, the digest entries of speech and of chat, all notes and the live segments of
-  both as of `question.asked_at`, and composes the prompt. It is the one place files meet
-  composition, and it keeps the block ends between questions: each call ends a block at the numbers
-  of chat messages and speech entries it saw, and the ends are forgotten when the first live segment
-  of either source changes. `replay` uses a fresh composer, which has no ends.
+  both as of `question.asked_at`, and composes the prompt. The community notes are `render_notes` of
+  every viewer with notes, under their logins in the order of their files. It is the one place files
+  meet composition, and it keeps the block ends between questions: each call ends a block at the
+  numbers of chat messages and speech entries it saw, and the ends are forgotten when the first live
+  segment of either source changes. `replay` uses a fresh composer, which has no ends.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
@@ -501,24 +506,24 @@ every question.
   ten lines and no title, since the entry's first line is the period.
 - `prompts/notes.md` instructs the model that extracts statements for the notes. It names the
   `<notes>` tag and explains the four parts of a statement, whose shape is fixed by the reply
-  type in `notes.extraction`, so change them together.
+  type in `chat.prompt`, so change them together.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
-  `test_answer_service`, the two `test_backup_*` files, the three `test_notes_*` files, the two
-  `test_server_*` files, the three `test_state_*` files, the three `test_speech_*` files and the
-  three `test_sources_*` files. `test_process` uses real child processes, `test_chat_downloader`
-  pins the command line, `test_capture` replaces `download_chat` with an in-process fake,
-  `test_claude` hands `Claude` a fake SDK object, `test_nightbot`, `test_web` and
-  `test_sources_web_mirror_service` give the HTTP client a mock transport, `test_object_storage` and
-  `test_backup_service` run on obstore's in-memory store and on an address nothing listens to,
-  `test_streamlink` feeds the audio stream by hand, `test_speech_capture` replaces the audio stream
-  and the transcriber, `test_state_folder` and `test_state_merge` hold the lock from a second
-  thread, as another process would, `test_consolidation` gives the loop a stand-in rule, capture and
-  memory, and `test_supervisor` replaces the page fetch, so no test reaches the network.
-  `tests/listening.py` finds a free port and tells whether one is listened on, for the two tests
-  that open a real listener. `tests/chat_samples.py` builds the chat messages and JSONL lines the
-  tests share, `tests/folders.py` gives a test that builds one owner of files a folder in a state of
-  its own, and `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes with names, IDs and
-  text replaced.
+  `test_answer_prompt`, `test_answer_service`, `test_chat_prompt`, the two `test_backup_*` files,
+  the three `test_notes_*` files, the two `test_server_*` files, the three `test_state_*` files, the
+  four `test_speech_*` files and the three `test_sources_*` files. `test_process` uses real child
+  processes, `test_chat_downloader` pins the command line, `test_capture` replaces `download_chat`
+  with an in-process fake, `test_claude` hands `Claude` a fake SDK object, `test_nightbot`,
+  `test_web` and `test_sources_web_mirror_service` give the HTTP client a mock transport,
+  `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an address
+  nothing listens to, `test_streamlink` feeds the audio stream by hand, `test_speech_capture`
+  replaces the audio stream and the transcriber, `test_state_folder` and `test_state_merge` hold the
+  lock from a second thread, as another process would, `test_consolidation` gives the loop a
+  stand-in rule, capture and memory, and `test_supervisor` replaces the page fetch, so no test
+  reaches the network. `tests/listening.py` finds a free port and tells whether one is listened on,
+  for the two tests that open a real listener. `tests/chat_samples.py` builds the chat messages and
+  JSONL lines the tests share, `tests/folders.py` gives a test that builds one owner of files a
+  folder in a state of its own, and `tests/fixtures/chat.jsonl` holds real ChatDownloader line
+  shapes with names, IDs and text replaced.
 
 ## Design
 

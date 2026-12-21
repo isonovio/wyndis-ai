@@ -12,11 +12,11 @@ import msgspec
 from chat_samples import chat_line, minute_after_start
 from folders import folder_at
 from wyndis_ai.chat.memory import ChatMemory
+from wyndis_ai.chat.prompt import StatementExtractor
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.journal.consolidation import NotRememberedYet
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.statements import Topic, Viewer
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import Author, ChatMessage
@@ -114,7 +114,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         segment = self.closed_segment(0, _message(1, _ALICE, "john123 lives in Oslo"))
         about_john = _statements(("viewer", "John123", "2026-12-19 19:01", "lives in Oslo"))
         self.send_message.side_effect = [_reply("NOTHING"), about_john]
-        with self.assertLogs("wyndis_ai.notes.extraction", "WARNING"):
+        with self.assertLogs("wyndis_ai.chat.prompt", "WARNING"):
             await self.memory.remember(segment)
         self.assertFalse(self.notes.root.exists())
 

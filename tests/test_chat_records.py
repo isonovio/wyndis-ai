@@ -4,8 +4,7 @@ from pathlib import Path
 
 import msgspec
 
-from chat_samples import chat_message_at
-from wyndis_ai.records.chat import Author, ChatMessage, render_chat_block
+from wyndis_ai.records.chat import Author, ChatMessage
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "chat.jsonl"
 
@@ -43,22 +42,3 @@ class ChatMessageTests(unittest.TestCase):
         for line in (missing_fields, b"{}", b"[1]", b'{"message_type": "text_mes', b""):
             with self.subTest(line=line), self.assertRaises(msgspec.DecodeError):
                 ChatMessage.parse(line)
-
-
-class RenderChatBlockTests(unittest.TestCase):
-    def test_chat_of_one_day_is_one_tag_dated_in_the_given_timezone(self) -> None:
-        block = render_chat_block(
-            [chat_message_at(1, "hi"), chat_message_at(2, "a <b> c")], timezone(timedelta(hours=1))
-        )
-        expected = (
-            '<chat_messages date="2026-12-19">\n20:01:00 Viewer1: hi\n20:02:00 Viewer1: a &lt;b> c\n</chat_messages>'
-        )
-        self.assertEqual(block, expected)
-
-    def test_chat_that_runs_past_midnight_gets_a_tag_per_local_date(self) -> None:
-        chat_messages = [chat_message_at(239, "late"), chat_message_at(240, "midnight"), chat_message_at(241, "early")]
-        expected = (
-            '<chat_messages date="2026-12-19">\n23:59:00 Viewer1: late\n</chat_messages>\n'
-            '<chat_messages date="2026-12-20">\n00:00:00 Viewer1: midnight\n00:01:00 Viewer1: early\n</chat_messages>'
-        )
-        self.assertEqual(render_chat_block(chat_messages, timezone(timedelta(hours=1))), expected)

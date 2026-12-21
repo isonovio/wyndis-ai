@@ -5,10 +5,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import NoReturn, Protocol
 
-from wyndis_ai.client.claude import ClaudeError
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 
 _LOG = logging.getLogger(__name__)
+
+
+class NotRememberedYet(Exception):
+    """Raised by a memory that cannot remember a segment now; the segment is tried again at a later check."""
 
 
 class ClosingRule[Entry: Timestamped](Protocol):
@@ -22,8 +25,9 @@ class Capture(Protocol):
 
 
 class Memory[Entry: Timestamped](Protocol):
-    async def remember(self, segment: Segment[Entry]) -> None:
-        """Files what is worth keeping of a closed segment and marks it as digested; a Claude failure is raised."""
+    async def remember(self, segment: Segment[Entry]) -> str:
+        """Files what else is worth keeping of a closed segment and returns its digest entry, empty when nothing is
+        worth keeping; raises `NotRememberedYet` when it cannot remember the segment now."""
         ...
 
 
@@ -54,7 +58,8 @@ class Consolidator[Entry: Timestamped]:
     async def _remember_closed_segments_in_order(self) -> None:
         for segment in self.segments.closed_segments_awaiting_digest(datetime.now(UTC)):
             try:
-                await self.memory.remember(segment)
-            except ClaudeError as error:
+                digest_entry = await self.memory.remember(segment)
+            except NotRememberedYet as error:
                 _LOG.warning("%s: not digested yet and will be retried: %s", segment.file.name, error)
                 return
+            self.segments.record_digest_of(segment, digest_entry)

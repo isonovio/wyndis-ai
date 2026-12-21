@@ -9,8 +9,7 @@ from unittest.mock import AsyncMock
 
 from chat_samples import chat_line
 from folders import folder_at
-from wyndis_ai.client.claude import ClaudeError
-from wyndis_ai.journal.consolidation import Capture, ClosingRule, Consolidator, Memory
+from wyndis_ai.journal.consolidation import Capture, ClosingRule, Consolidator, Memory, NotRememberedYet
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.records.chat import Author, ChatMessage
 
@@ -34,13 +33,13 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temp.cleanup)
         self.segments = Segments(folder_at(Path(temp.name) / "alice"), ChatMessage.parse)
         self.remembered: list[Segment[ChatMessage]] = []
-        self.remember = AsyncMock(side_effect=self.mark_as_digested)
+        self.remember = AsyncMock(side_effect=self.remember_with_an_entry)
         self.allows_closing = AsyncMock(return_value=False)
         self.switch_to_new_segment = AsyncMock(side_effect=self.start_segment_now)
 
-    async def mark_as_digested(self, segment: Segment[ChatMessage]) -> None:
+    async def remember_with_an_entry(self, segment: Segment[ChatMessage]) -> str:
         self.remembered.append(segment)
-        self.segments.record_digest_of(segment, "")
+        return f"entry of {segment.file.stem}"
 
     async def start_segment_now(self) -> None:
         self.segments.start_segment(datetime.now(UTC))
@@ -101,15 +100,23 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         await self.consolidator().consolidate_once()
         self.assertEqual(self.remembered, [first, second])
 
+    async def test_files_the_entry_the_memory_returns_and_marks_the_segment_as_digested(self) -> None:
+        closed = self.segment(120, 110)
+        self.segment(20, 1)
+        await self.consolidator().consolidate_once()
+        self.assertEqual(self.segments.digest_entries(), [f"entry of {closed.file.stem}"])
+        self.assertEqual(self.segments.closed_segments_awaiting_digest(datetime.now(UTC)), [])
+
     async def test_a_failure_stops_the_pass_and_the_rest_is_retried_on_the_next_check(self) -> None:
         first, second = self.segment(120, 110), self.segment(60, 50)
         self.segment(20, 1)
-        self.remember.side_effect = ClaudeError("overloaded")
+        self.remember.side_effect = NotRememberedYet("overloaded")
         with self.assertLogs(_LOGGER, "WARNING") as logs:
             await self.consolidator().consolidate_once()
         self.assertIn("not digested yet and will be retried: overloaded", logs.output[0])
         self.assertEqual(self.remember.await_count, 1)
-        self.remember.side_effect = self.mark_as_digested
+        self.assertEqual(self.segments.closed_segments_awaiting_digest(datetime.now(UTC)), [first, second])
+        self.remember.side_effect = self.remember_with_an_entry
         await self.consolidator().consolidate_once()
         self.assertEqual(self.remembered, [first, second])
 

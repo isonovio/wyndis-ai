@@ -4,7 +4,6 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Refactor into layers
 
-- [ ] Journal owns its bookkeeping: `Memory.digest(segment)` returns the entry and the consolidator files it and marks the segment; the journal's own error for a segment not remembered yet in place of the Claude error
 - [ ] Prompts: each service's prompt in its own `prompt.py`, the statement prompt with chat, `render_chat_block` and `render_speech_block` out of `records` into the chat and speech prompts that use them, and notes rendered for a prompt in one place
 - [ ] Supervisor split: `assembly` builds the services from the config, for `run` and for the one-shot commands, and `supervisor` only gathers their jobs and runs them, with the backup's restore before and last upload after
 

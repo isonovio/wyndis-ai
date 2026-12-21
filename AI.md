@@ -308,9 +308,13 @@ every question.
   `keep_consolidating()` sleeps and calls `consolidate_once()`. That asks the rule
   `allows_closing(entries, now)` with the entries of the newest segment, has the capture
   `switch_to_new_segment()` when the answer is yes, and then has the memory
-  `remember(segment)` each closed segment awaiting a digest, oldest first. A newest segment
-  without entries stays open and the rule is not asked. When Claude fails it logs and ends
-  the pass, so a later segment is never digested before an earlier one.
+  `remember(segment)` each closed segment awaiting a digest, oldest first, and files the digest
+  entry it returns and marks the segment as digested with `Segments.record_digest_of`. Only the
+  journal touches the digest file and `digested-until.txt`. A newest segment without entries stays
+  open and the rule is not asked. A memory that cannot remember a segment now raises
+  `NotRememberedYet`, the journal's own error: the loop logs it and ends the pass with nothing
+  filed, so a later segment is never digested before an earlier one. The journal knows nothing of
+  Claude.
 - `closing`: `QuietOfflineClosingRule(quiet_period, channel_is_live)` is the closing rule of both
   sources: a segment may be closed when its last entry is at least the quiet period old and the
   channel is not live. `channel_is_live` is a function the supervisor hands in.
@@ -350,13 +354,14 @@ every question.
 - `viewers`: `viewers_by_chat_name(chat_messages)` maps each author's name as shown in chat to
   the `Viewer` behind it, in order of first appearance. An author whose ID or login is not in
   Twitch's form is left out with a warning.
-- `memory`: `ChatMemory` holds one channel's segments, notes, Claude client, digest composer and
-  statement extractor. `remember(segment)` records new names of the viewers who wrote, asks
-  the model for the digest entry as text, sending the chat block followed by a one-line
-  request, and then for the statements under the extractor's reply schema. Only when both
-  replies are in does it file the statements, add the entry and mark the segment as
-  digested. A segment without chat is marked without asking the model. A Claude failure is
-  raised, with nothing filed.
+- `memory`: `ChatMemory` holds one channel's notes, Claude client, digest composer and statement
+  extractor. `remember(segment)` records new names of the viewers who wrote, asks the model for the
+  digest entry as text, sending the chat block followed by a one-line request, and then for the
+  statements under the extractor's reply schema. Only when both replies are in does it file the
+  statements; it returns the digest entry for the consolidator to file. A segment without chat
+  returns an empty entry without asking the model. A Claude failure is raised as
+  `NotRememberedYet`, with nothing filed. A reply that did not end normally is used as it is, with
+  a warning that names the segment's file.
 
 ### `speech`: what was said on stream, stored and digested
 
@@ -371,10 +376,10 @@ every question.
   chunk of a stream until the stream ends or the capture is cancelled. After a stream ends the
   capture waits `seconds_before_restart` and opens the audio stream again. `switch_to_new_segment()`
   starts a segment named after the current time, and what is transcribed next is appended there.
-- `memory`: `SpeechMemory(segments, claude, digest_composer)`. `remember(segment)` asks the model
-  for the digest entry as text, sending the speech block followed by a one-line request, then adds
-  the entry and marks the segment as digested. Speech adds nothing to the notes. A segment without
-  speech is marked without asking the model. A Claude failure is raised, with nothing filed.
+- `memory`: `SpeechMemory(claude, digest_composer)`. `remember(segment)` asks the model for the
+  digest entry as text, sending the speech block followed by a one-line request, and returns it for
+  the consolidator to file. Speech adds nothing to the notes. A segment without speech returns an
+  empty entry without asking the model. A Claude failure is raised as `NotRememberedYet`.
 
 ### `answer`: a question in, a chat line out
 

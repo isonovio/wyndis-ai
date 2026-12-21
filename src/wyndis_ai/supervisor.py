@@ -180,7 +180,7 @@ def _chat_consolidator(
         segments=chat_capture.segments,
         closing_rule=_closing_rule(config.chat, speech_capture),
         capture=chat_capture,
-        memory=_chat_memory(config, channel, chat_capture.segments, claude),
+        memory=_chat_memory(config, channel, claude),
         seconds_between_checks=config.chat.minutes_between_checks * 60,
     )
 
@@ -192,7 +192,7 @@ def _speech_consolidator(
         segments=speech_capture.segments,
         closing_rule=_closing_rule(config.speech, speech_capture),
         capture=speech_capture,
-        memory=_speech_memory(config, channel, speech_capture.segments, claude),
+        memory=_speech_memory(config, channel, claude),
         seconds_between_checks=config.speech.minutes_between_checks * 60,
     )
 
@@ -201,12 +201,11 @@ def _closing_rule(journal: JournalConfig, speech_capture: SpeechCapture) -> Quie
     return QuietOfflineClosingRule(timedelta(minutes=journal.quiet_minutes), lambda: speech_capture.is_live)
 
 
-def _chat_memory(config: Config, channel: Channel, segments: Segments[ChatMessage], claude: Claude) -> ChatMemory:
+def _chat_memory(config: Config, channel: Channel, claude: Claude) -> ChatMemory:
     digest_instructions = Path(config.chat.digest_instructions_file).read_text("utf-8").strip()
     notes_instructions = Path(config.notes.instructions_file).read_text("utf-8").strip()
     read_knowledge = partial(_sources(config).texts, channel.knowledge_files)
     return ChatMemory(
-        segments=segments,
         notes=_notes(config, channel),
         claude=claude,
         digest_composer=DigestComposer(digest_instructions, read_knowledge, channel.zone_info),
@@ -214,11 +213,11 @@ def _chat_memory(config: Config, channel: Channel, segments: Segments[ChatMessag
     )
 
 
-def _speech_memory(config: Config, channel: Channel, segments: Segments[SpeechEntry], claude: Claude) -> SpeechMemory:
+def _speech_memory(config: Config, channel: Channel, claude: Claude) -> SpeechMemory:
     digest_instructions = Path(config.speech.digest_instructions_file).read_text("utf-8").strip()
     read_knowledge = partial(_sources(config).texts, channel.knowledge_files)
     digest_composer = DigestComposer(digest_instructions, read_knowledge, channel.zone_info)
-    return SpeechMemory(segments, claude, digest_composer)
+    return SpeechMemory(claude, digest_composer)
 
 
 def channel_prompt_composer(config: Config, channel: Channel) -> ChannelPromptComposer:

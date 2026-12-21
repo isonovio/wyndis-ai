@@ -133,8 +133,9 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.config = replace(self.config, chat=replace(self.config.chat, minutes_between_checks=0.0001))
         remembered: list[Segment[ChatMessage]] = []
 
-        async def remember(_: object, segment: Segment[ChatMessage]) -> None:
+        async def remember(_: object, segment: Segment[ChatMessage]) -> str:
             remembered.append(segment)
+            return ""
 
         self.replace("wyndis_ai.supervisor.ChatMemory.remember", remember)
         self.consolidate_while_only_bob_is_live()

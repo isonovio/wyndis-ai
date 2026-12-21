@@ -1,6 +1,5 @@
 from dataclasses import dataclass, field
 from functools import cached_property
-from pathlib import Path
 from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -8,16 +7,16 @@ import msgspec
 
 _Name = Annotated[str, msgspec.Meta(pattern=r"^[A-Za-z0-9_]+$")]
 _TwitchUrl = Annotated[str, msgspec.Meta(pattern=r"^https://www\.twitch\.tv/[A-Za-z0-9_]+$")]
-_WebPageUrl = Annotated[str, msgspec.Meta(pattern=r"^https://[^\s\"<>]+$")]
+_Source = Annotated[str, msgspec.Meta(pattern=r"^(https://[^\s\"<>]+|(?!.*://).+)$")]
 
 
 @dataclass(frozen=True)
 class Channel:
     name: _Name
     url: _TwitchUrl
-    knowledge_files: Annotated[list[str], msgspec.Meta(min_length=1)]
+    knowledge_files: Annotated[list[_Source], msgspec.Meta(min_length=1)]
     timezone: str = "UTC"
-    web_pages: list[_WebPageUrl] = field(default_factory=list[str])
+    reference_files: list[_Source] = field(default_factory=list[str])
 
     def __post_init__(self) -> None:
         try:
@@ -33,5 +32,6 @@ class Channel:
     def twitch_login(self) -> str:
         return self.url.rsplit("/", 1)[-1].casefold()
 
-    def read_knowledge(self) -> list[str]:
-        return [Path(file).read_text("utf-8").strip() for file in self.knowledge_files]
+    @property
+    def sources(self) -> list[str]:
+        return [*self.knowledge_files, *self.reference_files]

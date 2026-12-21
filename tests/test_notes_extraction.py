@@ -32,7 +32,9 @@ def _reply(*statements: dict[str, str]) -> str:
 
 class StatementExtractorTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.extractor = StatementExtractor("INSTRUCTIONS", ["Business: contact@agency.example"], _ONE_HOUR_AHEAD)
+        self.extractor = StatementExtractor(
+            "INSTRUCTIONS", lambda: ["Business: contact@agency.example"], _ONE_HOUR_AHEAD
+        )
 
     def parse(self, model_reply: str) -> list[Statement]:
         return self.extractor.parse_statements(model_reply, _SPEAKERS, _START, _END)

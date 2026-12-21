@@ -53,7 +53,7 @@ class PromptComposer:
 
     def compose(
         self,
-        web_page_texts: dict[str, str],
+        reference_texts: dict[str, str],
         speech_digests: list[str],
         chat_digests: list[str],
         community_notes: str,
@@ -63,7 +63,7 @@ class PromptComposer:
         question: Question,
     ) -> Prompt:
         system_blocks = [self.instructions, *self.knowledge]
-        web_page_blocks = self._render_web_page_blocks(web_page_texts)
+        reference_blocks = self._render_reference_blocks(reference_texts)
         speech_digest_blocks = self._render_digest_blocks("speech_digests", speech_digests)
         chat_digest_blocks = self._render_digest_blocks("chat_digests", chat_digests)
         notes_blocks = self._render_notes_blocks(community_notes)
@@ -71,19 +71,19 @@ class PromptComposer:
         return Prompt(
             system_blocks=system_blocks,
             context_blocks=[
-                *web_page_blocks,
+                *reference_blocks,
                 *speech_digest_blocks,
                 *chat_digest_blocks,
                 *notes_blocks,
                 *timeline_blocks,
             ],
             question_block=self._render_question_block(question),
-            trusted_texts=[*system_blocks, *web_page_texts.values()],
+            trusted_texts=[*system_blocks, *reference_texts.values()],
         )
 
-    def _render_web_page_blocks(self, web_page_texts: dict[str, str]) -> list[str]:
-        pages = web_page_texts.items()
-        return [f'<web_page url="{url}">\n{escape_tags(text)}\n</web_page>' for url, text in pages if text]
+    def _render_reference_blocks(self, reference_texts: dict[str, str]) -> list[str]:
+        references = reference_texts.items()
+        return [f'<reference source="{source}">\n{escape_tags(text)}\n</reference>' for source, text in references]
 
     def _render_digest_blocks(self, tag: str, digests: list[str]) -> list[str]:
         stripped = [digest.strip() for digest in digests]

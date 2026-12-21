@@ -59,7 +59,7 @@ layers = [
     "supervisor",
     "config",
     "server",
-    "chat | speech | answer | web_mirror",
+    "chat | speech | answer",
     "journal | notes | records",
     "state",
     "client",

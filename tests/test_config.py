@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
 from wyndis_ai.state.backup.config import BackupConfig
-from wyndis_ai.web_mirror.config import WebMirrorConfig
+from wyndis_ai.state.web_mirror.config import WebMirrorConfig
 
 _LAYERS = """
 [chat]
@@ -62,6 +63,11 @@ class LoadConfigTests(unittest.TestCase):
         expected = [str(self.folder / "prompts/shared.md"), str(self.folder / "prompts/alice.md")]
         self.assertEqual(config.channels[0].knowledge_files, expected)
 
+    def test_a_path_among_the_sources_is_resolved_and_a_web_address_is_kept(self) -> None:
+        alice = _ALICE + f'reference_files = ["{_ARCHIVE}", "prompts/rules.md"]\n'
+        references = self.load(_LAYERS + alice).channels[0].reference_files
+        self.assertEqual(references, [_ARCHIVE, str(self.folder / "prompts/rules.md")])
+
     def test_defaults(self) -> None:
         config = self.load(_ONE_CHANNEL)
         self.assertEqual(config.data_dir, str(self.folder))
@@ -71,7 +77,7 @@ class LoadConfigTests(unittest.TestCase):
         self.assertEqual(config.server, ServerConfig(8080))
         self.assertEqual(config.claude, ClaudeConfig("claude-opus-5-5", "low"))
         self.assertEqual(config.channels[0].timezone, "UTC")
-        self.assertEqual(config.channels[0].web_pages, [])
+        self.assertEqual(config.channels[0].reference_files, [])
         self.assertEqual(config.web_mirror, WebMirrorConfig(60))
         self.assertIsNone(config.backup)
 
@@ -119,22 +125,23 @@ minutes_between_refreshes = 1440
         config = self.load(_ONE_CHANNEL + "[backup]\nminutes_between_uploads = 0.5\n")
         self.assertEqual(config.backup, BackupConfig(0.5))
 
-    def test_a_channel_reads_the_text_of_each_knowledge_file(self) -> None:
-        (self.folder / "prompts").mkdir()
-        for name in ("shared.md", "alice.md"):
-            (self.folder / "prompts" / name).write_text(f"{name}\n", "utf-8")
-        self.assertEqual(self.load(_ONE_CHANNEL).channels[0].read_knowledge(), ["shared.md", "alice.md"])
+    def test_the_config_lists_each_web_address_among_the_sources_once(self) -> None:
+        alice = _ALICE + f'reference_files = ["{_ARCHIVE}", "prompts/rules.md"]\n'
+        bob = (
+            _BOB.replace('["prompts/bob.md"]', f'["prompts/bob.md", "{_RULES}"]')
+            + f'reference_files = ["{_ARCHIVE}"]\n'
+        )
+        self.assertEqual(self.load(_LAYERS + alice + bob).web_pages, [_ARCHIVE, _RULES])
 
-    def test_a_channel_lists_web_pages_by_address_and_the_config_lists_each_address_once(self) -> None:
-        alice = _ALICE + f'web_pages = ["{_ARCHIVE}", "{_RULES}"]\n'
-        config = self.load(_LAYERS + alice + _BOB + f'web_pages = ["{_ARCHIVE}"]\n')
-        self.assertEqual([channel.web_pages for channel in config.channels], [[_ARCHIVE, _RULES], [_ARCHIVE]])
-        self.assertEqual(config.web_pages, [_ARCHIVE, _RULES])
-
-    def test_rejects_a_web_page_that_is_not_one_https_address(self) -> None:
-        for url in ("http://archive.example/summary.txt", "prompts/summary.txt", "https://a.example/a b", ""):
-            with self.subTest(url=url), self.assertRaises(ValueError):
-                self.load(_ONE_CHANNEL + f'web_pages = ["{url}"]\n')
+    def test_rejects_a_source_that_is_empty_or_an_address_that_is_not_one_https_address(self) -> None:
+        for source in ("http://archive.example/summary.txt", "https://a.example/a b", 'https://a.example/"x"', ""):
+            as_knowledge = f'knowledge_files = ["prompts/alice.md", {json.dumps(source)}]\n'
+            as_reference = f'knowledge_files = ["prompts/alice.md"]\nreference_files = [{json.dumps(source)}]\n'
+            for sources in (as_knowledge, as_reference):
+                with self.subTest(sources=sources), self.assertRaises(ValueError):
+                    self.load(
+                        _LAYERS + '[[channels]]\nname = "alice"\nurl = "https://www.twitch.tv/alice_tv"\n' + sources
+                    )
 
     def test_data_folders_are_under_the_data_dir(self) -> None:
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
@@ -143,7 +150,7 @@ minutes_between_refreshes = 1440
         self.assertEqual(config.notes_folder(config.channels[0]), self.folder / "data/notes/alice")
         self.assertEqual(config.answers_folder, self.folder / "data/answers")
         self.assertEqual(config.backup_manifest_file, self.folder / "data/.backup-manifest.json")
-        self.assertEqual(config.web_mirror_folder, self.folder / "data/.web-mirror")
+        self.assertEqual(config.web_mirror_folder, self.folder / "data/web-mirror")
 
     def test_channel_finds_by_name(self) -> None:
         config = self.load(_ONE_CHANNEL)

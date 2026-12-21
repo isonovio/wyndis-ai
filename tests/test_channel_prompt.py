@@ -13,7 +13,8 @@ from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
-from wyndis_ai.web_mirror.store import WebMirror
+from wyndis_ai.state.web_mirror.sources import Sources
+from wyndis_ai.state.web_mirror.store import WebMirror
 
 _ARCHIVE = "https://archive.example/summary.txt"
 
@@ -34,7 +35,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.notes = Notes(folder / "notes", channel.zone_info)
         self.web_mirror = WebMirror(folder / "web-mirror")
         self.composer = ChannelPromptComposer(
-            config, channel, self.segments, self.speech_segments, self.notes, self.web_mirror
+            config, channel, self.segments, self.speech_segments, self.notes, Sources(self.web_mirror)
         )
 
     def compose_at(self, minute: int) -> Prompt:
@@ -150,13 +151,13 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.append_chat(segment, 6, "one")
         self.assertEqual(len(self.compose_at(10).context_blocks), 1)
 
-    def test_the_mirrored_copy_of_a_web_page_is_the_first_block_and_its_text_is_trusted(self) -> None:
+    def test_a_reference_page_once_mirrored_is_the_first_block_and_its_text_is_trusted(self) -> None:
         self.segments.record_digest_of(self.segments.start_segment(minute_after_start(-60)), "SUMMARY")
         self.assertEqual(len(self.compose_at(5).context_blocks), 1)
         self.web_mirror.save(_ARCHIVE, "2026-12-19 Alpha 2-1 Beta\n")
         prompt = self.compose_at(5)
-        web_page, digests = prompt.context_blocks
-        self.assertEqual(web_page, f'<web_page url="{_ARCHIVE}">\n2026-12-19 Alpha 2-1 Beta\n</web_page>')
+        reference, digests = prompt.context_blocks
+        self.assertEqual(reference, f'<reference source="{_ARCHIVE}">\n2026-12-19 Alpha 2-1 Beta\n</reference>')
         self.assertIn("SUMMARY", digests)
         self.assertEqual(prompt.trusted_texts, [*prompt.system_blocks, "2026-12-19 Alpha 2-1 Beta"])
 

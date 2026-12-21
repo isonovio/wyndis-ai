@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Annotated, Literal
@@ -65,12 +66,12 @@ def _subject_of(written: _WrittenStatement, speakers: dict[str, Viewer]) -> Subj
 @dataclass(frozen=True)
 class StatementExtractor:
     instructions: str
-    knowledge: list[str]
+    read_knowledge: Callable[[], list[str]]
     timezone: tzinfo
 
     @property
     def system_blocks(self) -> list[str]:
-        return [self.instructions, *self.knowledge]
+        return [self.instructions, *self.read_knowledge()]
 
     @property
     def reply_schema(self) -> dict[str, object]:

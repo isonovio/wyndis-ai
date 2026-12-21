@@ -36,8 +36,9 @@ from wyndis_ai.state.backup.manifest import Manifest
 from wyndis_ai.state.backup.service import BackupService
 from wyndis_ai.state.lock import MemoryLock
 from wyndis_ai.state.review import ImportedPush, MemoryFiles, MemoryImporter, ReviewPush
-from wyndis_ai.web_mirror.service import WebMirrorService
-from wyndis_ai.web_mirror.store import WebMirror
+from wyndis_ai.state.web_mirror.service import WebMirrorService
+from wyndis_ai.state.web_mirror.sources import Sources
+from wyndis_ai.state.web_mirror.store import WebMirror
 
 _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD = 15
 _SECONDS_OF_AUDIO_PER_CHUNK = 30
@@ -163,6 +164,10 @@ def _memory_files(config: Config) -> MemoryFiles:
     )
 
 
+def _sources(config: Config) -> Sources:
+    return Sources(WebMirror(config.web_mirror_folder))
+
+
 def _chat_segments(config: Config, channel: Channel) -> Segments[ChatMessage]:
     return Segments(config.chat_folder(channel), ChatMessage.parse)
 
@@ -223,19 +228,20 @@ def _closing_rule(journal: JournalConfig, speech_capture: SpeechCapture) -> Quie
 def _chat_memory(config: Config, channel: Channel, segments: Segments[ChatMessage], claude: Claude) -> ChatMemory:
     digest_instructions = Path(config.chat.digest_instructions_file).read_text("utf-8").strip()
     notes_instructions = Path(config.notes.instructions_file).read_text("utf-8").strip()
-    knowledge = channel.read_knowledge()
+    read_knowledge = partial(_sources(config).texts, channel.knowledge_files)
     return ChatMemory(
         segments=segments,
         notes=Notes(config.notes_folder(channel), channel.zone_info),
         claude=claude,
-        digest_composer=DigestComposer(digest_instructions, knowledge, channel.zone_info),
-        statement_extractor=StatementExtractor(notes_instructions, knowledge, channel.zone_info),
+        digest_composer=DigestComposer(digest_instructions, read_knowledge, channel.zone_info),
+        statement_extractor=StatementExtractor(notes_instructions, read_knowledge, channel.zone_info),
     )
 
 
 def _speech_memory(config: Config, channel: Channel, segments: Segments[SpeechEntry], claude: Claude) -> SpeechMemory:
     digest_instructions = Path(config.speech.digest_instructions_file).read_text("utf-8").strip()
-    digest_composer = DigestComposer(digest_instructions, channel.read_knowledge(), channel.zone_info)
+    read_knowledge = partial(_sources(config).texts, channel.knowledge_files)
+    digest_composer = DigestComposer(digest_instructions, read_knowledge, channel.zone_info)
     return SpeechMemory(segments, claude, digest_composer)
 
 
@@ -246,7 +252,7 @@ def channel_prompt_composer(config: Config, channel: Channel) -> ChannelPromptCo
         chat_segments=_chat_segments(config, channel),
         speech_segments=_speech_segments(config, channel),
         notes=Notes(config.notes_folder(channel), channel.zone_info),
-        web_pages=WebMirror(config.web_mirror_folder),
+        sources=_sources(config),
     )
 
 

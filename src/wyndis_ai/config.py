@@ -11,7 +11,8 @@ from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server import ServerConfig
 from wyndis_ai.state.backup.config import BackupConfig
-from wyndis_ai.web_mirror.config import WebMirrorConfig
+from wyndis_ai.state.web_mirror.config import WebMirrorConfig
+from wyndis_ai.state.web_mirror.sources import is_web_address
 
 
 @dataclass(frozen=True)
@@ -64,19 +65,29 @@ class Config:
 
     @property
     def web_mirror_folder(self) -> Path:
-        return Path(self.data_dir) / ".web-mirror"
+        return Path(self.data_dir) / "web-mirror"
 
     @property
     def web_pages(self) -> list[str]:
-        return list(dict.fromkeys(url for channel in self.channels for url in channel.web_pages))
+        """Every web page that a channel lists as a source, each address once."""
+        addresses = (source for channel in self.channels for source in channel.sources if is_web_address(source))
+        return list(dict.fromkeys(addresses))
 
 
 def _resolve_digest_instructions(journal: JournalConfig, folder: Path) -> JournalConfig:
     return replace(journal, digest_instructions_file=str(folder / journal.digest_instructions_file))
 
 
-def _resolve_knowledge_files(channel: Channel, folder: Path) -> Channel:
-    return replace(channel, knowledge_files=[str(folder / file) for file in channel.knowledge_files])
+def _resolve(sources: list[str], folder: Path) -> list[str]:
+    return [source if is_web_address(source) else str(folder / source) for source in sources]
+
+
+def _resolve_sources(channel: Channel, folder: Path) -> Channel:
+    return replace(
+        channel,
+        knowledge_files=_resolve(channel.knowledge_files, folder),
+        reference_files=_resolve(channel.reference_files, folder),
+    )
 
 
 def load_config(path: Path) -> Config:
@@ -89,5 +100,5 @@ def load_config(path: Path) -> Config:
         speech=_resolve_digest_instructions(config.speech, folder),
         notes=replace(config.notes, instructions_file=str(folder / config.notes.instructions_file)),
         answer=replace(config.answer, instructions_file=str(folder / config.answer.instructions_file)),
-        channels=[_resolve_knowledge_files(channel, folder) for channel in config.channels],
+        channels=[_resolve_sources(channel, folder) for channel in config.channels],
     )

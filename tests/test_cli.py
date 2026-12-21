@@ -19,7 +19,7 @@ from wyndis_ai.journal.segments import Segments
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.state.review import fingerprint_of
-from wyndis_ai.web_mirror.store import WebMirror
+from wyndis_ai.state.web_mirror.store import WebMirror
 
 _VIEWER_NOTES = "notes/alice/viewers/viewer_one-1001.md"
 _TOPIC_NOTES = "notes/alice/topics/schedule.md"
@@ -96,14 +96,14 @@ class ReplayTests(unittest.TestCase):
         notes_block = f"=== context 1/2\n<community_notes>\n{statements}\n</community_notes>\n"
         self.assertIn(f"{notes_block}=== context 2/2\n<chat_and_speech", output)
 
-    def test_prints_the_mirrored_copy_of_a_listed_web_page_as_the_first_context_block(self) -> None:
+    def test_prints_the_mirrored_copy_of_a_reference_page_as_the_first_context_block(self) -> None:
         url = "https://archive.example/summary.txt"
-        self.config.write_text(_CONFIG + f'web_pages = ["{url}"]\n', "utf-8")
+        self.config.write_text(_CONFIG + f'reference_files = ["{url}"]\n', "utf-8")
         self.assertIn("=== context 1/1\n<chat_and_speech", self.replay("--at", "2026-12-19T20:10").output)
-        WebMirror(self.config.parent / "data" / ".web-mirror").save(url, "2026-12-19 Alpha 2-1 Beta\n")
+        WebMirror(self.config.parent / "data" / "web-mirror").save(url, "2026-12-19 Alpha 2-1 Beta\n")
         output = self.replay("--at", "2026-12-19T20:10").output
-        web_page = f'=== context 1/2\n<web_page url="{url}">\n2026-12-19 Alpha 2-1 Beta\n</web_page>\n'
-        self.assertIn(f"{web_page}=== context 2/2\n<chat_and_speech", output)
+        reference = f'=== context 1/2\n<reference source="{url}">\n2026-12-19 Alpha 2-1 Beta\n</reference>\n'
+        self.assertIn(f"{reference}=== context 2/2\n<chat_and_speech", output)
 
     def test_a_moment_with_an_offset_is_taken_as_given(self) -> None:
         result = self.replay("--at", "2026-12-19T19:10:00+00:00")

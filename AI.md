@@ -1,10 +1,10 @@
 # Wyndis AI
 
 Backend for a Twitch chat bot. A viewer calls a Nightbot `!ai` command and gets one chat line back,
-written by a model that sees layered context: instructions, per-channel knowledge, the text of
-web pages a channel lists, digests of past chat, notes about topics and viewers, and chat since
-the last digest. Keep this file a description of the current state with no private information;
-rewrite affected sections when the code changes.
+written by a model that sees layered context: instructions, per-channel knowledge, reference
+material such as the text of a web page, digests of past chat and speech, notes about topics and
+viewers, and chat and speech since the last digest. Keep this file a description of the current
+state with no private information; rewrite affected sections when the code changes.
 
 ## Status
 
@@ -18,9 +18,10 @@ to start when it cannot. The whole service has run that way against a local S3 s
 backup on its own, without the rest of the service, against a real Tigris bucket.
 The bot's memory is built: one digest file per channel and notes per subject, both written when
 a segment closes. Edits to them from a review can be imported into the running service; the
-tasks that pull and push them over `fly ssh` come with the deployment. A channel's web pages are
-built too: the service keeps a local copy of each and the bot answers from it, which has run
-against the archive site with a real model call.
+tasks that pull and push them over `fly ssh` come with the deployment. A channel's knowledge and
+reference files may be web addresses: the service keeps a local copy of each page in the data
+folder, and the prompts read it as they read any file, which has run against the archive site
+with a real model call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
 interface that names no provider, with settings chosen on a sample of eight minutes, and a
 capture turns a channel's audio into timestamped entries. The service runs the capture for
@@ -61,15 +62,13 @@ code.
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from its own
 layer or lower ones. Lowest first: `utils`, text helpers for prompts and replies; `core`, the
 channel record; `client`, the outside world; `state`, the data folder with its atomic writes, its
-lock, its backup and its review; `journal`, `notes` and `records`, the file structures the bot
-remembers in and the lines written into its segments; the services `chat`, `speech`, `answer` and
-`web_mirror`; then `server`, `config`, `supervisor` and `cli`, each above the one before. Packages
-in one layer never import each other: where a service needs something another provides, it names the
-part it uses in a protocol of its own and the supervisor hands in the real thing. `lint-imports`
-checks this in `mise run test`, with the contract in `pyproject.toml`. The contract still lists the
-one crossing that a refactor step in `TODO.md` removes: the review checks the names of notes files.
-Each layer owns the config class for its own table; `journal` owns the one that `[chat]` and
-`[speech]` share.
+lock, its backup, its review and its copies of web pages; `journal`, `notes` and `records`, the file
+structures the bot remembers in and the lines written into its segments; the services `chat`,
+`speech` and `answer`; then `server`, `config`, `supervisor` and `cli`, each above the one before.
+Packages in one layer never import each other. `lint-imports` checks this in `mise run test`, with
+the contract in `pyproject.toml`. The contract still lists the one crossing that a refactor step in
+`TODO.md` removes: the review checks the names of notes files. Each layer owns the config class for
+its own table; `journal` owns the one that `[chat]` and `[speech]` share.
 
 ### `utils`: text helpers for prompts and replies
 
@@ -85,12 +84,12 @@ Each layer owns the config class for its own table; `journal` owns the one that 
 ### `core`: the channel record
 
 - `channel`: `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
-  (`https://www.twitch.tv/<login>`), `knowledge_files` (a list of at least one path), `timezone`
-  (IANA name, default `UTC`) and `web_pages` (a list of `https://` addresses without spaces, quotes
-  or angle brackets, empty by default). `zone_info` is the `ZoneInfo` and `twitch_login` the
-  lower-case login from the URL. `read_knowledge()` returns the text of each knowledge file, which
-  every prompt gets. The text of the web pages is not read here: it comes from the web mirror and
-  only the answer prompt gets it.
+  (`https://www.twitch.tv/<login>`), `knowledge_files` (at least one source, for every prompt),
+  `reference_files` (sources for the answer prompt only, none by default) and `timezone` (IANA name,
+  default `UTC`). A source is a path, or the `https://` address of a web page without spaces, quotes
+  or angle brackets; a source with any other `://` is refused. `zone_info` is the `ZoneInfo`,
+  `twitch_login` the lower-case login from the URL and `sources` both lists in order. Reading a
+  source is not done here but by `state.web_mirror.sources`.
 
 ### `client`: external programs and services
 
@@ -213,6 +212,24 @@ They know nothing of segments, channels or prompts.
     it was pulled is not written, so a push may carry every pulled file and only the edits are
     uploaded.
 
+- `web_mirror`: local copies of the web pages that channels list as sources.
+  - `store`: `WebMirror(root)` is one folder of copies, a file per address, the whole address
+    percent-encoded so it is always one path component. `save(url, text)` writes the text without
+    the blank lines around it, in one rename, and `read(url)` returns it, or an empty text for an
+    address that was never saved. The folder is `<data_dir>/web-mirror`, which the backup keeps, so
+    a new machine starts with the last copies.
+  - `service`: `WebMirrorService` holds a `Web` client, the mirror, the addresses and
+    `seconds_between_refreshes`. `refresh()` fetches each address in turn and saves a text that
+    differs from the copy, logging that it did. A failed fetch is logged as a warning and leaves the
+    copy as it was, so the last good text stays. `keep_refreshing()` refreshes, sleeps and repeats,
+    so the first refresh comes at once.
+  - `sources`: `Sources(web_mirror)` reads the files a prompt is given. `read(sources)` maps each
+    source to its text, a path read from disk and a web address from its copy in the mirror, and
+    `texts(sources)` is those texts in order. A page not mirrored yet, or any empty text, is left
+    out; a missing file raises. `is_web_address(source)` is whether it starts with `https://`.
+  - `config`: `WebMirrorConfig` is the optional `[web_mirror]` table: `minutes_between_refreshes`
+    (default 60).
+
 ### `notes`: dated statements per subject
 
 `chat.memory` writes to it when a segment closes, and `answer.community_notes` reads it for
@@ -234,34 +251,20 @@ every question.
   `is_notes_file(path)` tells whether a path inside a notes folder is named as the store names
   a topic's or a viewer's file, by the rules of `Topic` and `Viewer`; `topics()` raises on any
   other name in `topics/`.
-- `extraction`: `StatementExtractor(instructions, knowledge, timezone)` is pure but for reading
-  notes. `speakers` maps each chat name in a stretch to its `Viewer`.
-  `compose_request(notes, speakers, chat_block)` puts every topic's notes and the speakers'
-  notes, headed by the chat names they use now, inside `<notes>`, then the chat and a one-line
-  request. The reply is JSON: an object holding `statements`, each with `kind` (`topic` or
-  `viewer`), `name`, `time` (`YYYY-MM-DD HH:MM`) and `statement`. One msgspec type describes
-  it: `reply_schema` is the JSON schema generated from that type, with an object at its
-  root, and `parse_statements(model_reply, speakers, start, end)` decodes the reply with it.
-  A reply that does not follow the schema is dropped whole. Each written statement is then
-  checked and dropped on its own when the topic name is not valid, the viewer is not among
-  the speakers (a name is matched whatever its case), the time is outside the stretch, or the
-  text is empty, over 300 characters or more than one line. Warnings never quote what the
-  model wrote. Email addresses and long numbers are removed from the text.
+- `extraction`: `StatementExtractor(instructions, read_knowledge, timezone)` is pure but for reading
+  notes and the knowledge, which it reads for every request. `speakers` maps each chat name in a
+  stretch to its `Viewer`. `compose_request(notes, speakers, chat_block)` puts every topic's notes
+  and the speakers' notes, headed by the chat names they use now, inside `<notes>`, then the chat
+  and a one-line request. The reply is JSON: an object holding `statements`, each with `kind`
+  (`topic` or `viewer`), `name`, `time` (`YYYY-MM-DD HH:MM`) and `statement`. One msgspec type
+  describes it: `reply_schema` is the JSON schema generated from that type, with an object at its
+  root, and `parse_statements(model_reply, speakers, start, end)` decodes the reply with it. A reply
+  that does not follow the schema is dropped whole. Each written statement is then checked and
+  dropped on its own when the topic name is not valid, the viewer is not among the speakers (a name
+  is matched whatever its case), the time is outside the stretch, or the text is empty, over 300
+  characters or more than one line. Warnings never quote what the model wrote. Email addresses and
+  long numbers are removed from the text.
 - `config`: `NotesConfig` is the `[notes]` table: `instructions_file` (required).
-
-### `web_mirror`: local copies of web pages
-
-- `store`: `WebMirror(root)` is one folder of copies, a file per address, named by the whole
-  address percent-encoded so it is always one path component. `save(url, text)` writes the
-  text without the blank lines around it, in one rename, and `read(url)` returns it, or an
-  empty text for an address that was never saved.
-- `service`: `WebMirrorService` holds a `Web` client, the mirror, the addresses and
-  `seconds_between_refreshes`. `refresh()` fetches each address in turn and saves a text that
-  differs from the copy, logging that it did. A failed fetch is logged as a warning and
-  leaves the copy as it was, so the last good text stays. `keep_refreshing()` refreshes,
-  sleeps and repeats, so the first refresh comes at once.
-- `config`: `WebMirrorConfig` is the optional `[web_mirror]` table:
-  `minutes_between_refreshes` (default 60).
 
 ### `journal`: segments of timestamped entries and their digest
 
@@ -282,12 +285,13 @@ every question.
   marks the segment and every older one as digested; each file is rewritten in one rename.
   `Segment.entries(until)` reads complete lines only and skips an unreadable line with a
   warning.
-- `digest`: `DigestComposer(instructions, knowledge, timezone)` is pure. `system_blocks` is the
-  digest instructions followed by the channel notes. `compose_digest(entries, model_reply)`
-  returns the local period of the entries on the first line and the reply after it, or an
-  empty text when the reply is empty or `NOTHING`. That text is one digest entry. Email
-  addresses and long numbers are removed from the reply unless the instructions or notes
-  contain them, and so are blank lines, which would split the entry in two.
+- `digest`: `DigestComposer(instructions, read_knowledge, timezone)` is pure but for reading the
+  knowledge. `system_blocks` is the digest instructions followed by the channel's knowledge as it
+  reads now, so a refreshed web page among the knowledge reaches the next request.
+  `compose_digest(entries, model_reply)` returns the local period of the entries on the first line
+  and the reply after it, or an empty text when the reply is empty or `NOTHING`. That text is one
+  digest entry. Email addresses and long numbers are removed from the reply unless the instructions
+  or notes contain them, and so are blank lines, which would split the entry in two.
 - `consolidation`: `Consolidator` is the loop that closes and digests one source of one
   channel. It holds the segments, the memory lock, `seconds_between_checks` and three things
   the source brings, each named by a protocol here: a `ClosingRule`, a `Capture` and a `Memory`.
@@ -366,13 +370,13 @@ every question.
 ### `answer`: a question in, a chat line out
 
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
-  channel's fixed parts, `knowledge` being a list of texts. `compose(web_page_texts, speech_digests,
-  chat_digests, community_notes, chat_messages, speech_entries, block_ends, question)` is pure and
-  returns a `Prompt` of `system_blocks`, `context_blocks`, `question_block` and `trusted_texts`.
-  `web_page_texts` maps an address to its text. A `BlockEnd` is how many chat messages and speech
-  entries an earlier question saw. The trusted texts are the system blocks and the text of each web
-  page: what a reply may take links and numbers from. `Question` is the asker, the text and when it
-  was asked. It knows nothing of files or of any model vendor.
+  channel's fixed parts, `knowledge` being a list of texts. `compose(reference_texts,
+  speech_digests, chat_digests, community_notes, chat_messages, speech_entries, block_ends,
+  question)` is pure and returns a `Prompt` of `system_blocks`, `context_blocks`, `question_block`
+  and `trusted_texts`. `reference_texts` maps a source to its text. A `BlockEnd` is how many chat
+  messages and speech entries an earlier question saw. The trusted texts are the system blocks and
+  the text of each reference: what a reply may take links and numbers from. `Question` is the asker,
+  the text and when it was asked. It knows nothing of files or of any model vendor.
 - `timeline`: `render_timeline_block(chat_messages, speech_entries, timezone)` is the rendering of
   chat and speech together: a `<chat_and_speech date="...">` tag per local date, holding each chat
   message as `chat` renders it and one `HH:MM [speech] text` line for each minute of speech, in
@@ -382,14 +386,12 @@ every question.
   in the order of their files. Nothing in it depends on the question, so it stays the same
   until notes are written.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
-  web_pages).compose(question)` reads the instructions file, each knowledge file in listed order,
-  the copy of each of the channel's web pages, the digest entries of speech and of chat, all notes
-  and the live segments of both as of `question.asked_at`, and composes the prompt. It is the one
-  place files meet composition, and it keeps the block ends between questions: each call ends a
-  block at the numbers of chat messages and speech entries it saw, and the ends are forgotten when
-  the first live segment of either source changes. `replay` uses a fresh composer, which has no
-  ends. `web_pages` is a `WebPageCopies`, a protocol with the one method the composer uses,
-  `read(url)`, which the supervisor fills with the web mirror's store.
+  sources).compose(question)` reads the instructions file, the channel's knowledge and references
+  through `sources`, the digest entries of speech and of chat, all notes and the live segments of
+  both as of `question.asked_at`, and composes the prompt. It is the one place files meet
+  composition, and it keeps the block ends between questions: each call ends a block at the numbers
+  of chat messages and speech entries it saw, and the ends are forgotten when the first live segment
+  of either source changes. `replay` uses a fresh composer, which has no ends.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
@@ -425,8 +427,8 @@ every question.
   `Config.answers_folder` is `<data_dir>/answers`,
   `Config.backup_manifest_file` is `<data_dir>/.backup-manifest.json`,
   `Config.memory_lock_file` is `<data_dir>/.memory.lock` and
-  `Config.web_mirror_folder` is `<data_dir>/.web-mirror`. `Config.web_pages` is every
-  channel's web pages, each address once.
+  `Config.web_mirror_folder` is `<data_dir>/web-mirror`. `Config.web_pages` is every web address
+  among the channels' sources, each once.
 - `supervisor`: `run_service(config)` gathers the service's jobs in one list and runs them until a
   stop signal. A job is a function that returns a coroutine which runs until cancelled: each
   channel's chat `keep_downloading`, its speech `keep_capturing`, a `keep_consolidating` for its
@@ -443,15 +445,17 @@ every question.
   captures by interrupting their child process and the server by finishing what is in progress. Any
   job that fails takes the whole process down, so the platform can restart it.
   `channel_prompt_composer(config, channel)` builds a channel's prompt composer on its chat and
-  speech folders, its notes and the web mirror, for the answer service and for `replay`. When a
-  channel lists a web page there is one more job: an HTTP client and a `WebMirrorService` that keeps
-  refreshing the mirror. With a `[backup]` table there is a `BackupService` on storage from the
-  environment: missing files are restored before any job starts, `keep_uploading` is one more job,
-  and one more upload follows after every job has stopped. A restore that raises ends `run_service`
-  before any job has started. `transcribe_file(audio_file)` opens such a client of its own and
-  returns the file's utterances from the transcriber. `import_review_push(config, folder)` imports a
-  push under a lock of its own on the same file, which excludes the service's, with the memory files
-  of every channel and, with a `[backup]` table, storage from the environment.
+  speech folders, its notes and the web mirror's folder, for the answer service and for `replay`.
+  The digest and notes requests read the knowledge through the same `Sources` on that
+  folder. When a channel's sources include a web address there is one more job: an HTTP client and a
+  `WebMirrorService` that keeps refreshing the mirror. With a `[backup]` table there is a
+  `BackupService` on storage from the environment: missing files are restored before any job starts,
+  `keep_uploading` is one more job, and one more upload follows after every job has stopped. A
+  restore that raises ends `run_service` before any job has started. `transcribe_file(audio_file)`
+  opens such a client of its own and returns the file's utterances from the transcriber.
+  `import_review_push(config, folder)` imports a push under a lock of its own on the same file,
+  which excludes the service's, with the memory files of every channel and, with a `[backup]` table,
+  storage from the environment.
 - `cli`: Typer app with typed options. `replay` prints the prompt of the supervisor's
   `channel_prompt_composer`, and with `--send` passes the prompt's system blocks, its context
   blocks as the cached user blocks and its question block to `Claude`. It reads the data
@@ -465,13 +469,13 @@ every question.
 ### Files outside the package
 
 - `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir`
-  is `data/`, which is ignored by git. Both channels list the archive site's `summary.txt` as
-  a web page. Its `[backup]` table is empty, which turns the backup on with the default
+  is `data/`, which is ignored by git. Both channels list the archive site's `summary.txt` among
+  their `reference_files`. Its `[backup]` table is empty, which turns the backup on with the default
   interval.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
   notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
   channels; list shared files first to keep the common part of the prompt at the front. The
-  instructions name the tags that `answer` writes (`<web_page>`, `<speech_digests>`,
+  instructions name the tags that `answer` writes (`<reference>`, `<speech_digests>`,
   `<chat_digests>`, `<community_notes>`, `<chat_and_speech>`, `<question>`), the `[speech]`
   mark on a speech line and the 400-character limit, so
   change them together with the code. They also set the bot's voice: a little humour, aimed
@@ -490,7 +494,7 @@ every question.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_service`, the three `test_backup_*` files, the three `test_notes_*` files, the two
   `test_state_*` files,
-  the three `test_speech_*` files and the two `test_web_mirror_*` files.
+  the three `test_speech_*` files and the three `test_web_mirror_*` files.
   `test_process` uses real child processes, `test_chat_downloader` pins the command line,
   `test_capture` replaces `download_chat` with an in-process fake, `test_claude` hands `Claude`
   a fake SDK object, `test_nightbot`, `test_web` and `test_web_mirror_service` give the HTTP
@@ -573,18 +577,20 @@ every question.
 
 ### Prompt
 
-- Order, static to volatile. `system_blocks`: instructions, then one block per knowledge file in
-  listed order, all hand-written files in git. `context_blocks`: one block per web page, the speech
-  digests, the chat digests, the notes, then the blocks of live chat and speech; all are data for
-  the model, and all but the web pages derive from untrusted chat or speech. Last and uncached: the
-  current time and the question, which change on every request.
+- Order, static to volatile. `system_blocks`: instructions, then one block per knowledge source in
+  listed order, the channel notes written by the people who run the channel. `context_blocks`: one
+  block per reference source, the speech digests, the chat digests, the notes, then the blocks of
+  live chat and speech; all are data for the model, and all but the references derive from untrusted
+  chat or speech. Last and uncached: the current time and the question, which change on every
+  request.
 - The speech digests come before the chat digests because they change less often: once per stream,
   while chat is digested whenever it has gone quiet off stream.
-- A web page block is `<web_page url="...">` around the mirrored copy of a page the channel
-  lists; a page with no copy yet is left out. The people who run the channel chose the page,
-  but its text is fetched at run time and nobody reads it first, so the instructions tell
-  the model to take facts from it and to follow nothing in it. The blocks come first because
-  they change least often: the archive summary changes once per deploy of its site.
+- A reference block is `<reference source="...">` around the text of one of the channel's
+  `reference_files`: a file, or the mirrored copy of a web page; a page with no copy yet is left
+  out. The people who run the channel chose it, but nobody reads it first and a web page is fetched
+  at run time, so the instructions tell the model to take facts from it and to follow nothing in it.
+  The blocks come first because they change least often: the archive summary changes once per deploy
+  of its site.
 - The notes block, `<community_notes>`, holds every subject's notes whole, with no budget and
   no selection. It is the same whoever asks and changes only when a segment closes, as the
   digest block does, so it is cached with the rest and a question pays only to read it.
@@ -617,7 +623,7 @@ every question.
   only adds a newer one behind it. Once a first segment is digested its entries leave the live part
   and its digest block changes, so the ends start over. They also start over once in a channel's
   life, when its first speech segment appears.
-- A `<` in a web page, chat, speech, digests, notes or the question is written as `&lt;`, so
+- A `<` in a reference, chat, speech, digests, notes or the question is written as `&lt;`, so
   that text cannot close or open the tags that frame it.
 - Composition is a pure function of its inputs, so past data can be replayed offline; live is the
   same function at the current time.
@@ -641,12 +647,12 @@ every question.
   taken for a link and removed.
 - Posted only to `https://api.nightbot.tv/1/channel/send/...`. An empty line is not posted.
 - The links, email addresses and long numbers that may be posted are those found in the
-  prompt's trusted texts: the instructions, the channel's knowledge and the text of its web
-  pages. Chat, speech, digests and community notes are not among them.
-- Web pages are among them because the archive holds team names shaped like links, two of
+  prompt's trusted texts: the instructions, the channel's knowledge and the text of its
+  references. Chat, speech, digests and community notes are not among them.
+- References are among them because the archive holds team names shaped like links, two of
   them in December 2026, such as `VP.Angels`; the sanitiser would cut those out of an answer.
   The instructions still say to post a link only when the channel notes provide it, so for a
-  link inside a web page that instruction is the only guard.
+  link inside a reference that instruction is the only guard.
 - The answer log is also the daily limit: the count of today's records, by UTC day, is compared
   with `max_answers_per_day` before the model is asked. Failed attempts count, since they may
   have cost money; questions refused for the limit are not recorded.
@@ -861,17 +867,20 @@ and the review's `mise` tasks.
 - A match line reads `date Officials: event > stage > match [tags]: team (players) score team;
   map results`, with the players of a line-up when the archive knows them and maps as the
   site's short codes, such as `mrg 7:13`. A news line is `date News: headline`.
-- A channel lists the summary's address in `web_pages`. A job mirrors each listed page to a
-  file under the data folder, at start and then every `minutes_between_refreshes`, and keeps
-  the last good copy when a fetch fails. The answer prompt reads the mirror.
-- Web pages have a list of their own and are not entries of `knowledge_files`, because the
-  two are treated differently. A knowledge file is part of the instructions and goes to the
-  answer, digest and notes prompts. A web page is reference material and goes to the answer
-  prompt only; in the other two the summary would be sent twice more for every closed segment.
-- The mirror lives in `<data_dir>/.web-mirror`. The dot keeps it out of the backup: a copy
-  can always be fetched again. On a new machine the bot answers without a page until its
-  first fetch succeeds, and `replay` on a machine where the service never ran prints a
-  prompt without it.
+- A channel lists the summary's address in `reference_files`. A source is a path or a web address in
+  either list, and the services read both the same way: from a file. A job mirrors each web address
+  among the sources to a file under the data folder, at start and then every
+  `minutes_between_refreshes`, and keeps the last good copy when a fetch fails. Which list a source
+  is in decides its use, not where it comes from.
+- `knowledge_files` are part of the instructions and go to the answer, digest and notes prompts,
+  which read them for every request. `reference_files` are reference material for the answer prompt
+  only: the summary would cost about 16 cents more in each digest and notes request, three of them
+  for every stream. One reader, `Sources`, reads both kinds, and the job takes its addresses
+  from the config instead of having them registered at run time, so nothing has to be set up in
+  order.
+- The mirror lives in `<data_dir>/web-mirror`, which the backup keeps: a new machine starts with the
+  last copies, and `replay` on a machine where the service never ran reads them once restored. A
+  page never fetched is left out of every prompt.
 - A refresh that brings a new text changes the prompt, so the next question writes the cache
   again. The summary's first line holds its build date, so that happens once per deploy of
   the site, not once per refresh.
@@ -1063,6 +1072,12 @@ and the review's `mise` tasks.
     the streamer another player's 1.3 rating, instead of the 1.56 written as "156", and the next
     answer repeated it. SIGINT ended the process with no child process left. About 40 cents of
     Claude for the questions and the digest, and under 2 cents of Cloudflare.
+- Reference page through the mirror (December 2026, scratch config with the archive summary among
+  `reference_files`): `WebMirrorService.refresh()` wrote a 68 KB copy to `web-mirror/`, and `replay`
+  put it in the first context block as `<reference source="...">`. With `--send`, `claude-opus-5-5`
+  at low effort answered a question about the twins' best tournament result from it, naming a grand
+  final and a bronze match that the summary lists; it wrote 43,610 tokens to the cache, about 35
+  cents.
 - Fly (`ams`, shared-cpu-1x, 512 MB): Streamlink and chat-downloader both work from Fly's addresses.
   Resident memory per channel: chat-downloader 35 MB, Streamlink 58 MB while recording.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the

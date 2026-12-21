@@ -50,8 +50,8 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
             segments=self.segments,
             notes=self.notes,
             claude=cast(Claude, SimpleNamespace(send_message=self.send_message)),
-            digest_composer=DigestComposer("DIGEST INSTRUCTIONS", ["CHANNEL NOTES"], UTC),
-            statement_extractor=StatementExtractor("NOTES INSTRUCTIONS", ["CHANNEL NOTES"], UTC),
+            digest_composer=DigestComposer("DIGEST INSTRUCTIONS", lambda: ["CHANNEL NOTES"], UTC),
+            statement_extractor=StatementExtractor("NOTES INSTRUCTIONS", lambda: ["CHANNEL NOTES"], UTC),
         )
 
     def closed_segment(self, minute: int, *chat_messages: ChatMessage) -> Segment[ChatMessage]:

@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import tzinfo
 
@@ -11,12 +11,12 @@ _NOTHING_TO_KEEP = "NOTHING"
 @dataclass(frozen=True)
 class DigestComposer:
     instructions: str
-    knowledge: list[str]
+    read_knowledge: Callable[[], list[str]]
     timezone: tzinfo
 
     @property
     def system_blocks(self) -> list[str]:
-        return [self.instructions, *self.knowledge]
+        return [self.instructions, *self.read_knowledge()]
 
     def compose_digest(self, entries: Sequence[Timestamped], model_reply: str) -> str:
         without_private_numbers = remove_emails_and_long_numbers(model_reply, self.system_blocks)

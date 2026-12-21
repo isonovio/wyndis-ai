@@ -1,7 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
 
 from wyndis_ai.answer.community_notes import render_community_notes
 from wyndis_ai.answer.config import AnswerConfig
@@ -11,12 +10,7 @@ from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
-
-
-class WebPageCopies(Protocol):
-    def read(self, url: str) -> str:
-        """The text of the newest copy of the page at this address, empty when there is none."""
-        ...
+from wyndis_ai.state.web_mirror.sources import Sources
 
 
 def _entries_of[Entry: Timestamped](segments: list[Segment[Entry]], until: datetime) -> list[Entry]:
@@ -30,7 +24,7 @@ class ChannelPromptComposer:
     chat_segments: Segments[ChatMessage]
     speech_segments: Segments[SpeechEntry]
     notes: Notes
-    web_pages: WebPageCopies
+    sources: Sources
     _first_live_files: list[Path] = field(default_factory=list[Path], init=False, repr=False)
     _block_ends: list[BlockEnd] = field(default_factory=list[BlockEnd], init=False, repr=False)
 
@@ -43,7 +37,7 @@ class ChannelPromptComposer:
             [*(segment.file for segment in live_chat[:1]), *(segment.file for segment in live_speech[:1])]
         )
         prompt = self._read_fixed_parts().compose(
-            web_page_texts={url: self.web_pages.read(url) for url in self.channel.web_pages},
+            reference_texts=self.sources.read(self.channel.reference_files),
             speech_digests=self.speech_segments.digest_entries(),
             chat_digests=self.chat_segments.digest_entries(),
             community_notes=render_community_notes(self.notes),
@@ -58,7 +52,7 @@ class ChannelPromptComposer:
     def _read_fixed_parts(self) -> PromptComposer:
         return PromptComposer(
             instructions=Path(self.config.instructions_file).read_text("utf-8").strip(),
-            knowledge=self.channel.read_knowledge(),
+            knowledge=self.sources.texts(self.channel.knowledge_files),
             timezone=self.channel.zone_info,
             max_digest_characters=self.config.max_digest_characters,
         )

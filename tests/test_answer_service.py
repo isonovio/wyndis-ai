@@ -20,7 +20,8 @@ from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import Author, ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
-from wyndis_ai.web_mirror.store import WebMirror
+from wyndis_ai.state.web_mirror.sources import Sources
+from wyndis_ai.state.web_mirror.store import WebMirror
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
@@ -38,14 +39,18 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         folder = Path(temp.name)
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "alice.md").write_text("Sister streams at twitch.tv/bob.", "utf-8")
-        channel = Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")], web_pages=[_ARCHIVE])
+        channel = Channel(
+            "alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")], reference_files=[_ARCHIVE]
+        )
         segments = Segments(folder / "chat", ChatMessage.parse)
         self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).file
         speech_segments = Segments(folder / "speech", SpeechEntry.parse)
         notes = Notes(folder / "notes", UTC)
         self.web_mirror = WebMirror(folder / "web-mirror")
         config = AnswerConfig(str(folder / "instructions.md"))
-        prompt_composer = ChannelPromptComposer(config, channel, segments, speech_segments, notes, self.web_mirror)
+        prompt_composer = ChannelPromptComposer(
+            config, channel, segments, speech_segments, notes, Sources(self.web_mirror)
+        )
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))
         self.post_chat_message = AsyncMock()
         self.log = AnswerLog(folder / "answers")
@@ -85,7 +90,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.ask()
         self.post_chat_message.assert_awaited_once_with(_RESPONSE_URL, "She is at twitch.tv/bob right now.")
 
-    async def test_a_name_shaped_like_a_link_is_kept_when_a_web_page_contains_it(self) -> None:
+    async def test_a_name_shaped_like_a_link_is_kept_when_a_reference_contains_it(self) -> None:
         self.send_message.return_value = _response("They beat VP.Angels 2-1.")
         await self.ask()
         self.web_mirror.save(_ARCHIVE, "2023-09-28 Alpha 2-1 VP.Angels")

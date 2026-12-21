@@ -21,8 +21,8 @@ from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import Author, ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
-from wyndis_ai.state.web_mirror.sources import Sources
-from wyndis_ai.state.web_mirror.store import WebMirror
+from wyndis_ai.sources.reader import Sources
+from wyndis_ai.sources.web_mirror import WebMirror
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"

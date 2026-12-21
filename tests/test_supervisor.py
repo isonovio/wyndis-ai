@@ -27,10 +27,10 @@ from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.records.chat import Author, ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.server.http import ServerConfig
+from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.state.backup.config import BackupConfig
 from wyndis_ai.state.folder import State
-from wyndis_ai.state.web_mirror.store import WebMirror
 from wyndis_ai.supervisor import run_service
 
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"

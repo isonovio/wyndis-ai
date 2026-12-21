@@ -8,10 +8,10 @@ import httpx2
 
 from folders import folder_at
 from wyndis_ai.client.web import Web
-from wyndis_ai.state.web_mirror.service import WebMirrorService
-from wyndis_ai.state.web_mirror.store import WebMirror
+from wyndis_ai.sources.web_mirror import WebMirror
+from wyndis_ai.sources.web_mirror_service import WebMirrorService
 
-_LOGGER = "wyndis_ai.state.web_mirror.service"
+_LOGGER = "wyndis_ai.sources.web_mirror_service"
 _SUMMARY = "https://archive.example/summary.txt"
 _RULES = "https://archive.example/rules.txt"
 

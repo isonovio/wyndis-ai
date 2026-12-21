@@ -14,8 +14,8 @@ from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
-from wyndis_ai.state.web_mirror.sources import Sources
-from wyndis_ai.state.web_mirror.store import WebMirror
+from wyndis_ai.sources.reader import Sources
+from wyndis_ai.sources.web_mirror import WebMirror
 
 _ARCHIVE = "https://archive.example/summary.txt"
 

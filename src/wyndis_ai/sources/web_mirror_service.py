@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import NoReturn
 
 from wyndis_ai.client.web import Web, WebError
-from wyndis_ai.state.web_mirror.store import WebMirror
+from wyndis_ai.sources.web_mirror import WebMirror
 
 _LOG = logging.getLogger(__name__)
 

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from folders import folder_at
-from wyndis_ai.state.web_mirror.store import WebMirror
+from wyndis_ai.sources.web_mirror import WebMirror
 
 _SUMMARY = "https://archive.example/summary.txt"
 _SEARCH = "https://archive.example/a/../b.txt?year=2026"

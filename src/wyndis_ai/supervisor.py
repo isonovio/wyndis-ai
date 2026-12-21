@@ -31,14 +31,14 @@ from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.server.ask import ask_route
 from wyndis_ai.server.http import create_app, keep_serving
+from wyndis_ai.sources.reader import Sources
+from wyndis_ai.sources.web_mirror import WebMirror
+from wyndis_ai.sources.web_mirror_service import WebMirrorService
 from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.speech.memory import SpeechMemory
 from wyndis_ai.state.backup.manifest import Manifest
 from wyndis_ai.state.backup.service import BackupService
 from wyndis_ai.state.folder import State
-from wyndis_ai.state.web_mirror.service import WebMirrorService
-from wyndis_ai.state.web_mirror.sources import Sources
-from wyndis_ai.state.web_mirror.store import WebMirror
 
 _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD = 15
 _SECONDS_OF_AUDIO_PER_CHUNK = 30

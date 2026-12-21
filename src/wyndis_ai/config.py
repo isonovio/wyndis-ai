@@ -10,9 +10,9 @@ from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server.http import ServerConfig
+from wyndis_ai.sources.config import WebMirrorConfig
+from wyndis_ai.sources.reader import is_web_address
 from wyndis_ai.state.backup.config import BackupConfig
-from wyndis_ai.state.web_mirror.config import WebMirrorConfig
-from wyndis_ai.state.web_mirror.sources import is_web_address
 
 
 @dataclass(frozen=True)

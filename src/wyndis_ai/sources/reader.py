@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from wyndis_ai.state.web_mirror.store import WebMirror
+from wyndis_ai.sources.web_mirror import WebMirror
 
 
 def is_web_address(source: str) -> bool:

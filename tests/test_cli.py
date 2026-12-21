@@ -18,9 +18,9 @@ from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utte
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
+from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.folder import State
 from wyndis_ai.state.merge import fingerprint_of
-from wyndis_ai.state.web_mirror.store import WebMirror
 
 _VIEWER_NOTES = "notes/alice/viewers/viewer_one-1001.md"
 _TOPIC_NOTES = "notes/alice/topics/schedule.md"

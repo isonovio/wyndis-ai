@@ -3,8 +3,8 @@ import unittest
 from pathlib import Path
 
 from folders import folder_at
-from wyndis_ai.state.web_mirror.sources import Sources, is_web_address
-from wyndis_ai.state.web_mirror.store import WebMirror
+from wyndis_ai.sources.reader import Sources, is_web_address
+from wyndis_ai.sources.web_mirror import WebMirror
 
 _ARCHIVE = "https://archive.example/summary.txt"
 _RULES = "https://archive.example/rules.txt"

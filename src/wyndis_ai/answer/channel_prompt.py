@@ -10,7 +10,7 @@ from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
-from wyndis_ai.state.web_mirror.sources import Sources
+from wyndis_ai.sources.reader import Sources
 
 
 def _entries_of[Entry: Timestamped](segments: list[Segment[Entry]], until: datetime) -> list[Entry]:

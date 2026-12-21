@@ -61,15 +61,14 @@ code.
 
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from its own
 layer or lower ones. Lowest first: `utils`, text helpers for prompts and replies; `core`, the
-channel record; `client`, the outside world; `state`, the state folder with its paths, lock and
-file helpers, its backup, merges into it and its copies of web pages; `journal`, `notes` and
-`records`, the file
-structures the bot remembers in and the lines written into its segments; the services `chat`,
-`speech` and `answer`; then `server`, whose `ask` route sits above its generic `http` module, then
-`config`, `supervisor` and `cli`, each above the one before. Packages in one layer never import each
-other. `lint-imports` checks this in `mise run test`, with the contract in `pyproject.toml`. Each
-layer owns the config class for its own table; `journal` owns the one that `[chat]` and `[speech]`
-share.
+channel record; `client`, the outside world; `state`, the state folder with its paths, lock and file
+helpers, its backup and merges into it; `journal`, `notes`, `records` and `sources`, the file
+structures the bot remembers in, the lines written into its segments and the files its prompts are
+given, web pages included; the services `chat`, `speech` and `answer`; then `server`, whose `ask`
+route sits above its generic `http` module, then `config`, `supervisor` and `cli`, each above the
+one before. Packages in one layer never import each other. `lint-imports` checks this in `mise run
+test`, with the contract in `pyproject.toml`. Each layer owns the config class for its own table;
+`journal` owns the one that `[chat]` and `[speech]` share.
 
 ### `utils`: text helpers for prompts and replies
 
@@ -90,7 +89,7 @@ share.
   default `UTC`). A source is a path, or the `https://` address of a web page without spaces, quotes
   or angle brackets; a source with any other `://` is refused. `zone_info` is the `ZoneInfo`,
   `twitch_login` the lower-case login from the URL and `sources` both lists in order. Reading a
-  source is not done here but by `state.web_mirror.sources`.
+  source is not done here but by `sources.reader`.
 
 ### `client`: external programs and services
 
@@ -217,24 +216,28 @@ They know nothing of segments, channels or prompts.
   - `config`: `BackupConfig` is the optional `[backup]` table: `minutes_between_uploads` (default
     5). The table being there is what turns the backup on.
 
-- `web_mirror`: local copies of the web pages that channels list as sources.
-  - `store`: `WebMirror(folder)` is one folder of copies, a file per address, the whole address
-    percent-encoded so it is always one path component. `save(url, text)` writes the text without
-    the blank lines around it, in one rename and without the lock, since only the mirror writes the
-    copies, and `read(url)` returns it with `read_text`, or an empty text for an address that was
-    never saved. The folder is `web-mirror` in the state, which the backup keeps, so a new machine
-    starts with the last copies.
-  - `service`: `WebMirrorService` holds a `Web` client, the mirror, the addresses and
-    `seconds_between_refreshes`. `refresh()` fetches each address in turn and saves a text that
-    differs from the copy, logging that it did. A failed fetch is logged as a warning and leaves the
-    copy as it was, so the last good text stays. `keep_refreshing()` refreshes, sleeps and repeats,
-    so the first refresh comes at once.
-  - `sources`: `Sources(web_mirror)` reads the files a prompt is given. `read(sources)` maps each
-    source to its text, a path read from disk and a web address from its copy in the mirror, and
-    `texts(sources)` is those texts in order. A page not mirrored yet, or any empty text, is left
-    out; a missing file raises. `is_web_address(source)` is whether it starts with `https://`.
-  - `config`: `WebMirrorConfig` is the optional `[web_mirror]` table: `minutes_between_refreshes`
-    (default 60).
+### `sources`: the files a prompt is given
+
+The answer, digest and notes prompts read a channel's knowledge and reference files through it; the
+supervisor runs the mirror's refreshes as a job of their own.
+
+- `reader`: `Sources(web_mirror)` reads the files a prompt is given. `read(sources)` maps each
+  source to its text, a path read from disk and a web address from its copy in the mirror, and
+  `texts(sources)` is those texts in order. A page not mirrored yet, or any empty text, is left
+  out; a missing file raises. `is_web_address(source)` is whether it starts with `https://`.
+- `web_mirror`: `WebMirror(folder)` is one folder of local copies of web pages, a file per address,
+  the whole address percent-encoded so it is always one path component. `save(url, text)` writes the
+  text without the blank lines around it, in one rename and without the lock, since only the mirror
+  writes the copies, and `read(url)` returns it with `read_text`, or an empty text for an address
+  that was never saved. The folder is `web-mirror` in the state, which the backup keeps, so a new
+  machine starts with the last copies.
+- `web_mirror_service`: `WebMirrorService` holds a `Web` client, the mirror, the addresses and
+  `seconds_between_refreshes`. `refresh()` fetches each address in turn and saves a text that
+  differs from the copy, logging that it did. A failed fetch is logged as a warning and leaves the
+  copy as it was, so the last good text stays. `keep_refreshing()` refreshes, sleeps and repeats,
+  so the first refresh comes at once.
+- `config`: `WebMirrorConfig` is the optional `[web_mirror]` table: `minutes_between_refreshes`
+  (default 60).
 
 ### `notes`: dated statements per subject
 
@@ -497,10 +500,10 @@ every question.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_service`, the two `test_backup_*` files, the three `test_notes_*` files, the two
   `test_server_*` files, the three `test_state_*` files, the three `test_speech_*` files and the
-  three `test_web_mirror_*` files. `test_process` uses real child processes, `test_chat_downloader`
+  three `test_sources_*` files. `test_process` uses real child processes, `test_chat_downloader`
   pins the command line, `test_capture` replaces `download_chat` with an in-process fake,
   `test_claude` hands `Claude` a fake SDK object, `test_nightbot`, `test_web` and
-  `test_web_mirror_service` give the HTTP client a mock transport, `test_object_storage` and
+  `test_sources_web_mirror_service` give the HTTP client a mock transport, `test_object_storage` and
   `test_backup_service` run on obstore's in-memory store and on an address nothing listens to,
   `test_streamlink` feeds the audio stream by hand, `test_speech_capture` replaces the audio stream
   and the transcriber, `test_state_folder` and `test_state_merge` hold the lock from a second

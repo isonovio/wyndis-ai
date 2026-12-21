@@ -5,7 +5,7 @@ from pathlib import Path
 import msgspec
 
 from chat_samples import chat_message_at
-from wyndis_ai.chat.messages import Author, ChatMessage, render_chat_block
+from wyndis_ai.records.chat import Author, ChatMessage, render_chat_block
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "chat.jsonl"
 

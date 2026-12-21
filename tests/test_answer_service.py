@@ -13,13 +13,13 @@ from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.log import AnswerLog, AnswerRecord
 from wyndis_ai.answer.service import AnswerService
-from wyndis_ai.chat.messages import Author, ChatMessage
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.speech.entries import SpeechEntry
+from wyndis_ai.records.chat import Author, ChatMessage
+from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.web_mirror.store import WebMirror
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)

@@ -4,11 +4,10 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Refactor into layers
 
-- [ ] Records below the services: the chat message and the speech entry move down beside the journal, and the answer reads web page copies through a protocol of its own, so `chat`, `speech`, `answer` and `web_mirror` never import each other
 - [ ] Server split: `server/http.py` keeps what any route needs (the config, building the app from routes, serving it), and `server/ask.py` holds the `/ask` route with its request body, renamed so it is not confused with the answer's `Question`
 - [ ] State folder: the owners of files get a folder from `state` instead of a path; the lock is taken inside rewrites and deletes only; a delete leaves a marker that the backup carries out in the bucket and honours at restore; the consolidator and the backup stop taking the lock, and the import stops touching the bucket
 - [ ] Review without knowledge of the files: readers skip a badly named or undecodable notes file with a warning; the import keeps only path hygiene and the fingerprint check, and skips the check for a file pushed unchanged
-- [ ] Prompts: each service's prompt in its own `prompt.py`, the statement prompt with chat
+- [ ] Prompts: each service's prompt in its own `prompt.py`, the statement prompt with chat, and `render_chat_block` and `render_speech_block` out of `records` into the chat and speech prompts that use them
 - [ ] Supervisor split: `assembly` builds the services from the config, for `run` and for the one-shot commands, and `supervisor` only gathers their jobs and runs them, with the backup's restore before and last upload after
 
 ## Release

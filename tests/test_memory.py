@@ -11,13 +11,13 @@ import msgspec
 
 from chat_samples import START, chat_line, minute_after_start
 from wyndis_ai.chat.memory import ChatMemory
-from wyndis_ai.chat.messages import Author, ChatMessage
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.statements import Topic, Viewer
 from wyndis_ai.notes.store import Notes
+from wyndis_ai.records.chat import Author, ChatMessage
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _LOGGER = "wyndis_ai.chat.memory"

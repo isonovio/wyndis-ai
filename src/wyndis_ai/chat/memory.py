@@ -2,7 +2,6 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from wyndis_ai.chat.messages import ChatMessage, render_chat_block
 from wyndis_ai.chat.viewers import viewers_by_chat_name
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.journal.digest import DigestComposer
@@ -10,6 +9,7 @@ from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.statements import Statement, Viewer
 from wyndis_ai.notes.store import Notes
+from wyndis_ai.records.chat import ChatMessage, render_chat_block
 
 _LOG = logging.getLogger(__name__)
 _DIGEST_REQUEST = "Write the digest of the chat above."

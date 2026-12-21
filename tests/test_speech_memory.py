@@ -10,7 +10,7 @@ from chat_samples import START, minute_after_start
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.speech.entries import SpeechEntry
+from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.speech.memory import SpeechMemory
 
 _LOGGER = "wyndis_ai.speech.memory"

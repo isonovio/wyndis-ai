@@ -1,16 +1,22 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Protocol
 
 from wyndis_ai.answer.community_notes import render_community_notes
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import BlockEnd, Prompt, PromptComposer, Question
-from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.speech.entries import SpeechEntry
-from wyndis_ai.web_mirror.store import WebMirror
+from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.speech import SpeechEntry
+
+
+class WebPageCopies(Protocol):
+    def read(self, url: str) -> str:
+        """The text of the newest copy of the page at this address, empty when there is none."""
+        ...
 
 
 def _entries_of[Entry: Timestamped](segments: list[Segment[Entry]], until: datetime) -> list[Entry]:
@@ -24,7 +30,7 @@ class ChannelPromptComposer:
     chat_segments: Segments[ChatMessage]
     speech_segments: Segments[SpeechEntry]
     notes: Notes
-    web_mirror: WebMirror
+    web_pages: WebPageCopies
     _first_live_files: list[Path] = field(default_factory=list[Path], init=False, repr=False)
     _block_ends: list[BlockEnd] = field(default_factory=list[BlockEnd], init=False, repr=False)
 
@@ -37,7 +43,7 @@ class ChannelPromptComposer:
             [*(segment.file for segment in live_chat[:1]), *(segment.file for segment in live_speech[:1])]
         )
         prompt = self._read_fixed_parts().compose(
-            web_page_texts={url: self.web_mirror.read(url) for url in self.channel.web_pages},
+            web_page_texts={url: self.web_pages.read(url) for url in self.channel.web_pages},
             speech_digests=self.speech_segments.digest_entries(),
             chat_digests=self.chat_segments.digest_entries(),
             community_notes=render_community_notes(self.notes),

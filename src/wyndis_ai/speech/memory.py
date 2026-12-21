@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.speech.entries import SpeechEntry, render_speech_block
+from wyndis_ai.records.speech import SpeechEntry, render_speech_block
 
 _LOG = logging.getLogger(__name__)
 _DIGEST_REQUEST = "Write the digest of the speech above."

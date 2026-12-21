@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import msgspec
 
-from wyndis_ai.speech.entries import SpeechEntry, join_by_minute, render_speech_block
+from wyndis_ai.records.speech import SpeechEntry, join_by_minute, render_speech_block
 
 _AT = datetime(2026, 12, 19, 19, 0, 3, tzinfo=UTC)
 _LINE = b'{"at":"2026-12-19T19:00:03Z","text":"We lost the pistol round."}\n'

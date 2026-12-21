@@ -60,7 +60,7 @@ layers = [
     "config",
     "server",
     "chat | speech | answer | web_mirror",
-    "journal | notes",
+    "journal | notes | records",
     "state",
     "client",
     "core",
@@ -68,8 +68,5 @@ layers = [
 ]
 # Crossings that the refactor steps in TODO.md remove.
 ignored_imports = [
-    "wyndis_ai.answer.* -> wyndis_ai.chat.messages",
-    "wyndis_ai.answer.* -> wyndis_ai.speech.entries",
-    "wyndis_ai.answer.channel_prompt -> wyndis_ai.web_mirror.store",
     "wyndis_ai.state.review -> wyndis_ai.notes.store",
 ]

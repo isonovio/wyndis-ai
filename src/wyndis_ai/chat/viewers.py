@@ -1,7 +1,7 @@
 import logging
 
-from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.notes.statements import Viewer
+from wyndis_ai.records.chat import ChatMessage
 
 _LOG = logging.getLogger(__name__)
 

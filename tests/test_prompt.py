@@ -4,8 +4,8 @@ from datetime import timedelta, timezone
 
 from chat_samples import chat_message_at, minute_after_start
 from wyndis_ai.answer.prompt import BlockEnd, Prompt, PromptComposer, Question
-from wyndis_ai.chat.messages import ChatMessage
-from wyndis_ai.speech.entries import SpeechEntry
+from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.speech import SpeechEntry
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
 _ARCHIVE = "https://archive.example/summary.txt"

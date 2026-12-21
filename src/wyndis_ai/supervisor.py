@@ -12,7 +12,6 @@ from wyndis_ai.answer.log import AnswerLog
 from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.memory import ChatMemory
-from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.cloudflare_whisper import CloudflareWhisper
 from wyndis_ai.client.nightbot import Nightbot
@@ -28,9 +27,10 @@ from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.store import Notes
+from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.server import create_app, keep_serving
 from wyndis_ai.speech.capture import SpeechCapture
-from wyndis_ai.speech.entries import SpeechEntry
 from wyndis_ai.speech.memory import SpeechMemory
 from wyndis_ai.state.backup.manifest import Manifest
 from wyndis_ai.state.backup.service import BackupService
@@ -246,7 +246,7 @@ def channel_prompt_composer(config: Config, channel: Channel) -> ChannelPromptCo
         chat_segments=_chat_segments(config, channel),
         speech_segments=_speech_segments(config, channel),
         notes=Notes(config.notes_folder(channel), channel.zone_info),
-        web_mirror=WebMirror(config.web_mirror_folder),
+        web_pages=WebMirror(config.web_mirror_folder),
     )
 
 

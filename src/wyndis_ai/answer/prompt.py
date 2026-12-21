@@ -3,8 +3,8 @@ from datetime import datetime, tzinfo
 from itertools import pairwise
 
 from wyndis_ai.answer.timeline import render_timeline_block
-from wyndis_ai.chat.messages import ChatMessage
-from wyndis_ai.speech.entries import SpeechEntry
+from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.utils.escaping import escape_tags
 
 

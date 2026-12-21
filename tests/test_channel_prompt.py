@@ -7,12 +7,12 @@ from chat_samples import chat_line, chat_message_at, minute_after_start
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import Prompt, Question
-from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.speech.entries import SpeechEntry
+from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.web_mirror.store import WebMirror
 
 _ARCHIVE = "https://archive.example/summary.txt"

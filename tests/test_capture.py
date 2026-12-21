@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from wyndis_ai.chat.capture import ChatCapture
-from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.journal.segments import Segment, Segments
+from wyndis_ai.records.chat import ChatMessage
 
 type _Download = Callable[[str, Path], Awaitable[int]]
 

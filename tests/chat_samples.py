@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import msgspec
 
-from wyndis_ai.chat.messages import Author, ChatMessage
+from wyndis_ai.records.chat import Author, ChatMessage
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 START = datetime(2026, 12, 19, 19, tzinfo=UTC)

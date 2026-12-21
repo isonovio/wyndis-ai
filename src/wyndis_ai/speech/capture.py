@@ -10,7 +10,7 @@ from wyndis_ai.client import streamlink
 from wyndis_ai.client.streamlink import AudioChunk, AudioStream
 from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utterance
 from wyndis_ai.journal.segments import Segments
-from wyndis_ai.speech.entries import SpeechEntry
+from wyndis_ai.records.speech import SpeechEntry
 
 _LOG = logging.getLogger(__name__)
 

@@ -16,7 +16,6 @@ from obstore.store import MemoryStore
 from chat_samples import chat_line
 from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.answer.config import AnswerConfig
-from wyndis_ai.chat.messages import Author, ChatMessage
 from wyndis_ai.client.claude import ClaudeConfig, ClaudeResponse
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
 from wyndis_ai.config import Config
@@ -25,9 +24,10 @@ from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.config import NotesConfig
+from wyndis_ai.records.chat import Author, ChatMessage
+from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.server import ServerConfig
 from wyndis_ai.speech.capture import SpeechCapture
-from wyndis_ai.speech.entries import SpeechEntry
 from wyndis_ai.state.backup.config import BackupConfig
 from wyndis_ai.supervisor import run_service
 from wyndis_ai.web_mirror.store import WebMirror

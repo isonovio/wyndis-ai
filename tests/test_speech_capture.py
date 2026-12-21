@@ -12,8 +12,8 @@ from unittest.mock import patch
 from wyndis_ai.client.streamlink import AudioChunk, AudioStream
 from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utterance
 from wyndis_ai.journal.segments import Segment, Segments
+from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.speech.capture import SpeechCapture
-from wyndis_ai.speech.entries import SpeechEntry
 
 _URL = "https://www.twitch.tv/alice"
 _START = datetime(2026, 12, 19, 19, 0, 0, 250_000, tzinfo=UTC)

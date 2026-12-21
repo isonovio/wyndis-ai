@@ -61,13 +61,15 @@ code.
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from its own
 layer or lower ones. Lowest first: `utils`, text helpers for prompts and replies; `core`, the
 channel record; `client`, the outside world; `state`, the data folder with its atomic writes, its
-lock, its backup and its review; `journal` and `notes`, the file structures the bot remembers in;
-the services `chat`, `speech`, `answer` and `web_mirror`; then `server`, `config`, `supervisor` and
-`cli`, each above the one before. Packages in one layer never import each other. `lint-imports`
+lock, its backup and its review; `journal`, `notes` and `records`, the file structures the bot
+remembers in and the lines written into its segments; the services `chat`, `speech`, `answer` and
+`web_mirror`; then `server`, `config`, `supervisor` and `cli`, each above the one before. Packages
+in one layer never import each other: where a service needs something another provides, it names the
+part it uses in a protocol of its own and the supervisor hands in the real thing. `lint-imports`
 checks this in `mise run test`, with the contract in `pyproject.toml`. The contract still lists the
-crossings that the refactor steps in `TODO.md` remove: the answer reads the chat and speech records
-and the web mirror's store, and the review checks the names of notes files. Each layer owns the
-config class for its own table; `journal` owns the one that `[chat]` and `[speech]` share.
+one crossing that a refactor step in `TODO.md` removes: the review checks the names of notes files.
+Each layer owns the config class for its own table; `journal` owns the one that `[chat]` and
+`[speech]` share.
 
 ### `utils`: text helpers for prompts and replies
 
@@ -303,18 +305,29 @@ every question.
   `digest_instructions_file` (required), `minutes_between_checks` (default 60) and `quiet_minutes`
   (default 5).
 
+### `records`: the lines of chat and speech segments
+
+- `chat`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
+  microseconds, `message`, and the author's `id`, `name` and `display_name`: the Twitch account ID,
+  the login and the name shown in chat); every other field is ignored. `ChatMessage.parse(line)`
+  returns `None` when `message_type` is not `text_message` and raises `msgspec.DecodeError` for
+  every line it cannot read, malformed text messages included. `at` is the aware UTC time;
+  `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
+  `render_chat_block(chat_messages, timezone)` is the rendering of chat on its own, for the digest
+  and notes requests: a `<chat_messages date="...">` tag per local date, so chat that runs past
+  midnight gets two. A channel's chat is a `Segments[ChatMessage]`, built with `ChatMessage.parse`
+  as its parser.
+- `speech`: `SpeechEntry(at, text)` is a msgspec struct and one line of a speech segment:
+  `{"at":"2026-12-19T19:00:03Z","text":"..."}`. `at` must carry an offset. `parse(line)` raises
+  `msgspec.DecodeError` for a line it cannot read, and `to_line()` writes one. A channel's speech is
+  a `Segments[SpeechEntry]`, built with `SpeechEntry.parse` as its parser. `join_by_minute(entries)`
+  returns one entry for each minute in which something was said, at the start of that minute and
+  holding all of it, in order of first mention. `render_speech_block(entries, timezone)` is the
+  rendering of speech on its own, for the digest request: a `<speech date="...">` tag per local
+  date, holding one `HH:MM text` line for each of those minutes.
+
 ### `chat`: what was said, stored and digested
 
-- `messages`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
-  microseconds, `message`, and the author's `id`, `name` and `display_name`: the Twitch account
-  ID, the login and the name shown in chat); every other field is ignored.
-  `ChatMessage.parse(line)` returns `None` when `message_type` is not `text_message` and raises
-  `msgspec.DecodeError` for every line it cannot read, malformed text messages included. `at` is
-  the aware UTC time; `render(timezone)` gives `HH:MM:SS name: message` in the given timezone.
-  `render_chat_block(chat_messages, timezone)` is the rendering of chat on its own, for the
-  digest and notes requests: a `<chat_messages date="...">` tag per local date, so chat that
-  runs past midnight gets two.
-  A channel's chat is a `Segments[ChatMessage]`, built with `ChatMessage.parse` as its parser.
 - `capture`: `ChatCapture(channel_url, segments, seconds_before_restart)`. `keep_downloading()`
   downloads into the newest segment, starting the first one when none exists; a download that
   exits on its own is logged and restarted into the same segment after the delay.
@@ -334,15 +347,6 @@ every question.
 
 ### `speech`: what was said on stream, stored and digested
 
-- `entries`: `SpeechEntry(at, text)` is a msgspec struct and one line of a speech segment:
-  `{"at":"2026-12-19T19:00:03Z","text":"..."}`. `at` must carry an offset. `parse(line)` raises
-  `msgspec.DecodeError` for a line it cannot read, and `to_line()` writes one. A channel's speech is
-  a `Segments[SpeechEntry]`, built with `SpeechEntry.parse` as its parser.
-  `join_by_minute(entries)` returns one entry for each minute in which something was said,
-  at the start of that minute and holding all of it, in order of first mention.
-  `render_speech_block(entries, timezone)` is the rendering of speech on its own, for the
-  digest request: a `<speech date="...">` tag per local date, holding one `HH:MM text` line
-  for each of those minutes.
 - `capture`: `SpeechCapture(channel_url, segments, transcriber, seconds_per_chunk,
   seconds_before_restart)`. `keep_capturing()` opens the channel's audio stream, which waits for the
   channel to stream, and takes it a chunk at a time. A chunk is written to a temporary `.ts` file
@@ -378,13 +382,14 @@ every question.
   in the order of their files. Nothing in it depends on the question, so it stays the same
   until notes are written.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
-  web_mirror).compose(question)` reads the instructions file, each knowledge file in listed order,
-  the mirrored copy of each of the channel's web pages, the digest entries of speech and of chat,
-  all notes and the live segments of both as of `question.asked_at`, and composes the prompt. It is
-  the one place files meet composition, and it keeps the block ends between questions: each call
-  ends a block at the numbers of chat messages and speech entries it saw, and the ends are forgotten
-  when the first live segment of either source changes. `replay` uses a fresh composer, which has no
-  ends.
+  web_pages).compose(question)` reads the instructions file, each knowledge file in listed order,
+  the copy of each of the channel's web pages, the digest entries of speech and of chat, all notes
+  and the live segments of both as of `question.asked_at`, and composes the prompt. It is the one
+  place files meet composition, and it keeps the block ends between questions: each call ends a
+  block at the numbers of chat messages and speech entries it saw, and the ends are forgotten when
+  the first live segment of either source changes. `replay` uses a fresh composer, which has no
+  ends. `web_pages` is a `WebPageCopies`, a protocol with the one method the composer uses,
+  `read(url)`, which the supervisor fills with the web mirror's store.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
@@ -890,8 +895,9 @@ and the review's `mise` tasks.
 
 - The `journal` layer holds what is not about chat: segments of timestamped entries, the
   digest entry of a closed segment, the loop that closes and digests, and the closing rule,
-  which is the same for both sources. `chat` keeps its line format, its capture and its
-  memory; `speech` adds its own. The two never import each other.
+  which is the same for both sources. `records` holds the line format of each source, which
+  the answer reads too, and `chat` and `speech` each keep their capture and their memory. The two
+  never import each other.
 - Capture: Streamlink `audio_only`, cut into chunks of about 30 s, transcribed by hosted
   Whisper and appended as entries. Audio is not kept: a chunk lives in memory and in a
   temporary file for the length of its request. Cloudflare takes the stream's own MPEG-TS,

@@ -12,12 +12,12 @@ import httpx2
 from typer.testing import CliRunner, Result
 
 from chat_samples import chat_line, chat_message_at, minute_after_start
-from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.cli import app
 from wyndis_ai.client.claude import ClaudeResponse
 from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utterance
 from wyndis_ai.journal.segments import Segments
-from wyndis_ai.speech.entries import SpeechEntry
+from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.state.review import fingerprint_of
 from wyndis_ai.web_mirror.store import WebMirror
 

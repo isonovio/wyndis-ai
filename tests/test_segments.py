@@ -4,8 +4,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from chat_samples import START, chat_line, chat_message_at, minute_after_start
-from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.journal.segments import Segment, Segments
+from wyndis_ai.records.chat import ChatMessage
 
 _ROOM_STATE = b'{"message_type": "room_state", "channel_id": "100000001"}\n'
 

@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 from chat_samples import chat_message_at, minute_after_start
 from wyndis_ai.answer.timeline import render_timeline_block
-from wyndis_ai.speech.entries import SpeechEntry
+from wyndis_ai.records.speech import SpeechEntry
 
 _AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 

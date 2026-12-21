@@ -1,4 +1,5 @@
 import fcntl
+import logging
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -6,6 +7,7 @@ from pathlib import Path
 
 from wyndis_ai.state.partial_files import write_in_one_rename
 
+_LOG = logging.getLogger(__name__)
 _LOCK_FILE = ".state.lock"
 _DELETIONS_FOLDER = ".deleted"
 
@@ -44,6 +46,9 @@ class State:
     def key_of(self, file: Path) -> str:
         return file.relative_to(self.root).as_posix()
 
+    def file_of(self, key: str) -> Path:
+        return self.root / key
+
     @contextmanager
     def batch(self) -> Generator[Batch]:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -61,11 +66,24 @@ class State:
 
 @dataclass(frozen=True)
 class Folder:
-    """A folder in the data folder, handed to the code that owns the files in it. Reading and appending need
-    nothing from it; writing whole files goes through it."""
+    """A folder in the data folder, handed to the code that owns the files in it. Reading and writing whole
+    files go through it; appending needs nothing from it."""
 
     state: State
     path: Path
+
+    def read(self, file: Path) -> str:
+        """The file's text, empty for a missing file. A review may have pushed anything, so bytes that are not
+        UTF-8 read as replacement characters."""
+        try:
+            content = file.read_bytes()
+        except FileNotFoundError:
+            return ""
+        try:
+            return content.decode("utf-8")
+        except UnicodeDecodeError as error:
+            _LOG.warning("%s: reading with replacement characters: %s", self.state.key_of(file), error)
+            return content.decode("utf-8", errors="replace")
 
     def write(self, file: Path, content: bytes) -> None:
         with self.state.batch() as batch:
@@ -74,5 +92,4 @@ class Folder:
     def rewrite(self, file: Path, change: Callable[[str], str]) -> None:
         """Writes what `change` makes of the file's text, empty for a missing file, with no other change between."""
         with self.state.batch() as batch:
-            current = file.read_text("utf-8") if file.exists() else ""
-            batch.write(file, change(current).encode())
+            batch.write(file, change(self.read(file)).encode())

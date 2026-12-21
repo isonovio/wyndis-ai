@@ -28,6 +28,19 @@ class StateTests(unittest.TestCase):
         self.assertEqual(file.read_bytes(), b"2026-12-01 12:00 streams on Sundays\n")
         self.assertEqual([path.name for path in file.parent.iterdir()], ["schedule.md"])
 
+    def test_reads_a_file_s_text_and_nothing_for_a_missing_file(self) -> None:
+        file = self.folder.path / "notes.md"
+        self.assertEqual(self.folder.read(file), "")
+        self.folder.write(file, "2026-12-01 12:00 says “gg”\n".encode())
+        self.assertEqual(self.folder.read(file), "2026-12-01 12:00 says “gg”\n")
+
+    def test_reads_bytes_that_are_not_utf8_as_replacement_characters_with_a_warning(self) -> None:
+        file = self.folder.path / "notes.md"
+        self.folder.write(file, b"likes t\xffa\n")
+        with self.assertLogs("wyndis_ai.state.folder", "WARNING") as logs:
+            self.assertEqual(self.folder.read(file), "likes t\ufffda\n")
+        self.assertIn("notes/notes.md", logs.output[0])
+
     def test_rewrites_from_the_current_text_and_from_nothing_for_a_missing_file(self) -> None:
         file = self.folder.path / "notes.md"
         self.folder.rewrite(file, lambda text: text + "one\n")

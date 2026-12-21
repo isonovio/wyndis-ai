@@ -36,7 +36,7 @@ from wyndis_ai.speech.memory import SpeechMemory
 from wyndis_ai.state.backup.manifest import Manifest
 from wyndis_ai.state.backup.service import BackupService
 from wyndis_ai.state.folder import State
-from wyndis_ai.state.review import ImportedPush, MemoryFiles, MemoryImporter, ReviewPush
+from wyndis_ai.state.review import ImportedPush, MemoryImporter, ReviewPush
 from wyndis_ai.state.web_mirror.service import WebMirrorService
 from wyndis_ai.state.web_mirror.sources import Sources
 from wyndis_ai.state.web_mirror.store import WebMirror
@@ -67,7 +67,7 @@ async def run_service(config: Config) -> None:
 
 
 def import_review_push(config: Config, folder: Path) -> ImportedPush:
-    return MemoryImporter(_state(config), _memory_files(config)).import_push(ReviewPush.read(folder))
+    return MemoryImporter(_state(config)).import_push(ReviewPush.read(folder))
 
 
 async def transcribe_file(audio_file: Path) -> list[Utterance]:
@@ -137,19 +137,6 @@ def _backup_service(config: Config) -> BackupService | None:
         storage=ObjectStorage.from_environment(),
         manifest=Manifest.load(config.backup_manifest_file),
         seconds_between_uploads=config.backup.minutes_between_uploads * 60,
-    )
-
-
-def _memory_files(config: Config) -> MemoryFiles:
-    digest_files = (
-        segments.digest_file
-        for channel in config.channels
-        for segments in (_chat_segments(config, channel), _speech_segments(config, channel))
-    )
-    return MemoryFiles(
-        data_folder=Path(config.data_dir),
-        digest_files=frozenset(digest_files),
-        notes_folders=frozenset(config.notes_folder(channel) for channel in config.channels),
     )
 
 

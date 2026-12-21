@@ -5,7 +5,6 @@ from typing import Self
 
 import msgspec
 
-from wyndis_ai.notes.store import is_notes_file
 from wyndis_ai.state.backup.files import belongs_in_backup
 from wyndis_ai.state.folder import Batch, State
 
@@ -52,27 +51,6 @@ class ReviewPush:
 
 
 @dataclass(frozen=True)
-class MemoryFiles:
-    """The digests and notes in the data folder: the only files a review may change."""
-
-    data_folder: Path
-    digest_files: frozenset[Path]
-    notes_folders: frozenset[Path]
-
-    def file_of(self, key: str) -> Path:
-        return self.data_folder / key
-
-    def contains(self, key: str) -> bool:
-        if not belongs_in_backup(key):
-            return False
-        file = self.file_of(key)
-        in_notes = (
-            file.is_relative_to(folder) and is_notes_file(file.relative_to(folder)) for folder in self.notes_folders
-        )
-        return file in self.digest_files or any(in_notes)
-
-
-@dataclass(frozen=True)
 class ImportedPush:
     replaced: list[str]
     created: list[str]
@@ -81,68 +59,57 @@ class ImportedPush:
 
 @dataclass(frozen=True)
 class MemoryImporter:
+    """Takes a push into the data folder without knowing what its files hold: any file the backup keeps may be
+    replaced, created or deleted, as long as it is as it was pulled."""
+
     state: State
-    memory_files: MemoryFiles
 
     def import_push(self, push: ReviewPush) -> ImportedPush:
-        """Makes every edit of the push in one batch, or none when a file changed since it was pulled."""
+        """Makes every edit of the push in one batch, or none when a file it edits changed since it was pulled.
+        A file pushed as it was pulled is left alone, whatever happened to it here since."""
         contents = {key: push.content_of(key) for key in push.pulled_fingerprints}
-        self._refuse_what_is_not_memory(list(contents))
-        self._refuse_what_is_not_text(contents)
+        self._refuse_what_the_backup_leaves_out(list(contents))
+        imported = _sort_out(push.pulled_fingerprints, contents)
         with self.state.batch() as batch:
-            self._refuse_what_changed_since_the_pull(push.pulled_fingerprints)
-            imported = self._sort_out(push.pulled_fingerprints, contents)
+            self._refuse_what_changed_since_the_pull(imported, push.pulled_fingerprints)
             self._make(imported, contents, batch)
         return imported
 
-    def _refuse_what_is_not_memory(self, keys: list[str]) -> None:
-        refused = sorted(key for key in keys if not self.memory_files.contains(key))
+    def _refuse_what_the_backup_leaves_out(self, keys: list[str]) -> None:
+        refused = sorted(key for key in keys if not belongs_in_backup(key))
         if refused:
-            raise ReviewPushError(f"not a digest or notes file, so nothing was imported: {', '.join(refused)}")
+            raise ReviewPushError(f"not a file the backup keeps, so nothing was imported: {', '.join(refused)}")
 
-    def _refuse_what_is_not_text(self, contents: dict[str, bytes | None]) -> None:
-        refused = sorted(key for key, content in contents.items() if content is not None and not _is_utf8(content))
-        if refused:
-            raise ReviewPushError(f"not UTF-8 text, so nothing was imported: {', '.join(refused)}")
-
-    def _refuse_what_changed_since_the_pull(self, pulled_fingerprints: dict[str, str | None]) -> None:
-        changed = sorted(
-            key
-            for key, pulled in pulled_fingerprints.items()
-            if fingerprint_of(self.memory_files.file_of(key)) != pulled
-        )
+    def _refuse_what_changed_since_the_pull(
+        self, imported: ImportedPush, pulled_fingerprints: dict[str, str | None]
+    ) -> None:
+        edited = sorted([*imported.replaced, *imported.created, *imported.deleted])
+        changed = [key for key in edited if fingerprint_of(self.state.file_of(key)) != pulled_fingerprints[key]]
         if changed:
             raise ReviewPushError(f"changed here since the pull, so nothing was imported: {', '.join(changed)}")
 
-    def _sort_out(self, pulled_fingerprints: dict[str, str | None], contents: dict[str, bytes | None]) -> ImportedPush:
-        replaced: list[str] = []
-        created: list[str] = []
-        deleted: list[str] = []
-        for key in sorted(contents):
-            match pulled_fingerprints[key], contents[key]:
-                case None, None:
-                    pass
-                case None, bytes():
-                    created.append(key)
-                case str(), None:
-                    deleted.append(key)
-                case str(pulled), bytes(content):
-                    if hashlib.sha256(content).hexdigest() != pulled:
-                        replaced.append(key)
-        return ImportedPush(replaced, created, deleted)
-
     def _make(self, imported: ImportedPush, contents: dict[str, bytes | None], batch: Batch) -> None:
-        to_write = {*imported.replaced, *imported.created}
-        for key, content in contents.items():
-            if key in to_write and content is not None:
-                batch.write(self.memory_files.file_of(key), content)
+        for key in [*imported.replaced, *imported.created]:
+            content = contents[key]
+            if content is not None:
+                batch.write(self.state.file_of(key), content)
         for key in imported.deleted:
-            batch.delete(self.memory_files.file_of(key))
+            batch.delete(self.state.file_of(key))
 
 
-def _is_utf8(content: bytes) -> bool:
-    try:
-        content.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return True
+def _sort_out(pulled_fingerprints: dict[str, str | None], contents: dict[str, bytes | None]) -> ImportedPush:
+    replaced: list[str] = []
+    created: list[str] = []
+    deleted: list[str] = []
+    for key in sorted(contents):
+        match pulled_fingerprints[key], contents[key]:
+            case None, None:
+                pass
+            case None, bytes():
+                created.append(key)
+            case str(), None:
+                deleted.append(key)
+            case str(pulled), bytes(content):
+                if hashlib.sha256(content).hexdigest() != pulled:
+                    replaced.append(key)
+    return ImportedPush(replaced, created, deleted)

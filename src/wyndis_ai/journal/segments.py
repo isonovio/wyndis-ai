@@ -24,10 +24,6 @@ def _stem(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime(_STEM)
 
 
-def _text_or_empty(file: Path) -> str:
-    return file.read_text("utf-8").strip() if file.exists() else ""
-
-
 def _entries_in(digest: str) -> list[str]:
     return _BLANK_LINES.split(digest.strip()) if digest.strip() else []
 
@@ -83,14 +79,14 @@ class Segments[Entry: Timestamped]:
         return existing[-1] if existing else self.start_segment(moment)
 
     def closed_segments_awaiting_digest(self, moment: datetime) -> list[Segment[Entry]]:
-        digested_until = _text_or_empty(self._digested_until_file)
+        digested_until = self.folder.read(self._digested_until_file).strip()
         return [segment for segment in self.before(moment)[:-1] if segment.file.stem > digested_until]
 
     def live_segments(self, moment: datetime) -> list[Segment[Entry]]:
         return [*self.closed_segments_awaiting_digest(moment), *self.before(moment)[-1:]]
 
     def digest_entries(self) -> list[str]:
-        return _entries_in(_text_or_empty(self.digest_file))
+        return _entries_in(self.folder.read(self.digest_file))
 
     def record_digest_of(self, segment: Segment[Entry], digest_entry: str) -> None:
         """Appends the entry, if there is one, and marks the segment and every older one as digested."""

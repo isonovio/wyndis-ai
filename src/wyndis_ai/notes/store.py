@@ -1,47 +1,32 @@
+import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
-from pathlib import Path, PurePath
+from pathlib import Path
 
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
 from wyndis_ai.state.folder import Folder
 
+_LOG = logging.getLogger(__name__)
 _RENAME = "now goes by"
 _NAME_IN_A_RENAME_LINE = re.compile(rf"^\S+ \S+ {_RENAME} (\S+)$", re.MULTILINE)
-
-
-def _id_in(viewer_file: Path) -> str:
-    return viewer_file.stem.rsplit("-", 1)[-1]
-
-
-def _names_in(viewer_file: Path) -> list[str]:
-    name_at_first_sight = viewer_file.stem.rsplit("-", 1)[0]
-    return [name_at_first_sight, *_NAME_IN_A_RENAME_LINE.findall(viewer_file.read_text("utf-8"))]
 
 
 def _with_lines(notes: str, new_lines: list[str]) -> str:
     return "".join(f"{line}\n" for line in [*notes.strip().splitlines(), *new_lines])
 
 
-def _names_a_subject(subject: Callable[[], Subject]) -> bool:
+def _topic_in(file: Path) -> Topic:
+    return Topic(file.stem)
+
+
+def _unless_badly_named[S: Subject](file: Path, subject_in: Callable[[Path], S]) -> S | None:
     try:
-        subject()
-    except ValueError:
-        return False
-    return True
-
-
-def is_notes_file(path_in_notes_folder: PurePath) -> bool:
-    """Whether a path inside a channel's notes folder is named as the store names a topic's or a viewer's file."""
-    match path_in_notes_folder.parts:
-        case ("topics", file_name) if file_name.endswith(".md"):
-            return _names_a_subject(lambda: Topic(file_name.removesuffix(".md")))
-        case ("viewers", file_name) if file_name.endswith(".md"):
-            name, _, viewer_id = file_name.removesuffix(".md").rpartition("-")
-            return _names_a_subject(lambda: Viewer(viewer_id, name))
-        case _:
-            return False
+        return subject_in(file)
+    except ValueError as error:
+        _LOG.warning("%s: skipping a badly named notes file: %s", file.name, error)
+        return None
 
 
 @dataclass(frozen=True)
@@ -54,17 +39,16 @@ class Notes:
         return self.folder.path
 
     def topics(self) -> list[Topic]:
-        names = sorted(file.stem for file in (self.root / "topics").glob("*.md"))
-        return [Topic(name) for name in names]
+        files = sorted((self.root / "topics").glob("*.md"))
+        return [topic for file in files if (topic := _unless_badly_named(file, _topic_in))]
 
     def viewers(self) -> list[Viewer]:
         """Every viewer with notes, under the name they were last seen with."""
-        files = sorted((self.root / "viewers").glob("*-*.md"))
-        return [Viewer(_id_in(file), _names_in(file)[-1]) for file in files if _id_in(file).isdecimal()]
+        files = sorted((self.root / "viewers").glob("*.md"))
+        return [viewer for file in files if (viewer := _unless_badly_named(file, self._viewer_in))]
 
     def read(self, subject: Subject) -> str:
-        file = self._file_of(subject)
-        return file.read_text("utf-8").strip() if file.exists() else ""
+        return self.folder.read(self._file_of(subject)).strip()
 
     def append(self, statements: list[Statement]) -> None:
         lines_by_subject: dict[Subject, list[str]] = {}
@@ -75,8 +59,16 @@ class Notes:
 
     def record_names(self, viewers: Iterable[Viewer], at: datetime) -> None:
         with_notes = ((viewer, self._file_of(viewer)) for viewer in viewers)
-        renamed = [viewer for viewer, file in with_notes if file.exists() and viewer.name not in _names_in(file)]
+        renamed = [viewer for viewer, file in with_notes if file.exists() and viewer.name not in self._names_in(file)]
         self.append([Statement(viewer, at, f"{_RENAME} {viewer.name}") for viewer in renamed])
+
+    def _viewer_in(self, file: Path) -> Viewer:
+        viewer_id = file.stem.rpartition("-")[2]
+        return Viewer(viewer_id, self._names_in(file)[-1])
+
+    def _names_in(self, viewer_file: Path) -> list[str]:
+        name_at_first_sight = viewer_file.stem.rpartition("-")[0]
+        return [name_at_first_sight, *_NAME_IN_A_RENAME_LINE.findall(self.folder.read(viewer_file))]
 
     def _append_lines(self, subject: Subject, new_lines: list[str]) -> None:
         self.folder.rewrite(self._file_of(subject), lambda notes: _with_lines(notes, new_lines))

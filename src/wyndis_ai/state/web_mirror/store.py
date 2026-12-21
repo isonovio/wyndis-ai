@@ -14,8 +14,7 @@ class WebMirror:
         return self.folder.path
 
     def read(self, url: str) -> str:
-        file = self._file_of(url)
-        return file.read_text("utf-8").strip() if file.exists() else ""
+        return self.folder.read(self._file_of(url)).strip()
 
     def save(self, url: str, text: str) -> None:
         self.folder.write(self._file_of(url), f"{text.strip()}\n".encode())

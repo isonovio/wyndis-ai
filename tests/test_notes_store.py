@@ -1,11 +1,11 @@
 import tempfile
 import unittest
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from folders import folder_at
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
-from wyndis_ai.notes.store import Notes, is_notes_file
+from wyndis_ai.notes.store import Notes
 
 _JOHN = Viewer("48213377", "john123")
 _ALICE = Viewer("51000002", "alice")
@@ -99,27 +99,28 @@ class NotesTests(unittest.TestCase):
     def test_viewers_are_those_with_notes_under_the_name_they_were_last_seen_with(self) -> None:
         self.notes.append([_statement(_JOHN, 1, "comes from Germany"), _statement(_ALICE, 1, "plays support")])
         self.notes.record_names([Viewer(_JOHN.id, "john246")], _at(9))
-        (self.root / "viewers" / "made-by-hand.md").write_text("x", "utf-8")
-        (self.root / "viewers" / "nameless.md").write_text("x", "utf-8")
         self.assertEqual(self.notes.viewers(), [_ALICE, Viewer(_JOHN.id, "john246")])
 
-
-class NotesFileTests(unittest.TestCase):
-    def test_a_topic_s_or_a_viewer_s_file_as_the_store_names_them(self) -> None:
-        for path in ("topics/schedule.md", "topics/setup-guide.md", "viewers/john123-48213377.md"):
-            with self.subTest(path):
-                self.assertTrue(is_notes_file(PurePosixPath(path)))
-
-    def test_not_a_file_the_store_would_name_or_read(self) -> None:
-        not_notes = (
+    def test_a_badly_named_notes_file_is_skipped_with_a_warning(self) -> None:
+        self.notes.append([_statement(_JOKES, 1, "gg after every round"), _statement(_ALICE, 1, "plays support")])
+        for path in (
             "topics/Schedule.md",
-            "topics/schedule.txt",
-            "topics/archive/schedule.md",
-            "viewers/john123.md",
-            "viewers/john123-abc.md",
+            "viewers/made-by-hand.md",
+            "viewers/nameless.md",
             "viewers/John-48213377.md",
-            "digest.md",
-        )
-        for path in not_notes:
-            with self.subTest(path):
-                self.assertFalse(is_notes_file(PurePosixPath(path)))
+        ):
+            (self.root / path).write_text("2026-12-02 10:00 x\n", "utf-8")
+        (self.root / "viewers/renamed-60000009.md").write_text("2026-12-03 10:00 now goes by Renamed!\n", "utf-8")
+        with self.assertLogs("wyndis_ai.notes.store", "WARNING") as logs:
+            self.assertEqual((self.notes.topics(), self.notes.viewers()), ([_JOKES], [_ALICE]))
+        self.assertEqual(len(logs.records), 5)
+
+    def test_bytes_that_are_not_utf8_read_as_replacement_characters_and_are_fixed_by_the_next_append(self) -> None:
+        file = self.root / "viewers/john123-48213377.md"
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"2026-12-01 10:00 likes t\xffa\n")
+        with self.assertLogs("wyndis_ai.state.folder", "WARNING"):
+            self.assertEqual(self.notes.read(_JOHN), "2026-12-01 10:00 likes t\ufffda")
+            self.assertEqual(self.notes.viewers(), [_JOHN])
+            self.notes.append([_statement(_JOHN, 3, "plays AWP")])
+        self.assertEqual(file.read_text("utf-8"), "2026-12-01 10:00 likes t\ufffda\n2026-12-03 15:20 plays AWP\n")

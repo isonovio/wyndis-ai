@@ -7,14 +7,7 @@ import unittest
 from pathlib import Path
 
 from wyndis_ai.state.folder import State
-from wyndis_ai.state.review import (
-    ImportedPush,
-    MemoryFiles,
-    MemoryImporter,
-    ReviewPush,
-    ReviewPushError,
-    fingerprint_of,
-)
+from wyndis_ai.state.review import ImportedPush, MemoryImporter, ReviewPush, ReviewPushError, fingerprint_of
 
 _VIEWER = "notes/alice/viewers/viewer_one-1001.md"
 _TOPIC = "notes/alice/topics/schedule.md"
@@ -38,14 +31,9 @@ class MemoryImporterTests(unittest.TestCase):
         self.data = root / "data"
         self.push_folder = root / "push"
         self.state = State(self.data)
-        self.memory_files = MemoryFiles(
-            data_folder=self.data,
-            digest_files=frozenset({self.data / _DIGEST, self.data / "speech/alice/digest.md"}),
-            notes_folders=frozenset({self.data / "notes/alice"}),
-        )
 
     def importer(self) -> MemoryImporter:
-        return MemoryImporter(self.state, self.memory_files)
+        return MemoryImporter(self.state)
 
     def write(self, key: str, content: bytes) -> None:
         file = self.data / key
@@ -79,6 +67,16 @@ class MemoryImporterTests(unittest.TestCase):
         self.assertEqual(imported, ImportedPush(replaced=[], created=[], deleted=[]))
         self.assertEqual((self.data / _DIGEST).stat().st_mtime_ns, modified_before)
 
+    def test_a_file_pushed_as_it_was_pulled_may_have_changed_here_since(self) -> None:
+        self.write(_DIGEST, b"digest\n")
+        pulled = self.pulled(_DIGEST, _TOPIC)
+        self.write(_DIGEST, b"digest\n\nwritten by the service\n")
+        self.write(_TOPIC, b"written by the service\n")
+        imported = self.importer().import_push(self.push(pulled, {_DIGEST: b"digest\n"}))
+        self.assertEqual(imported, ImportedPush(replaced=[], created=[], deleted=[]))
+        self.assertEqual((self.data / _DIGEST).read_bytes(), b"digest\n\nwritten by the service\n")
+        self.assertEqual((self.data / _TOPIC).read_bytes(), b"written by the service\n")
+
     def test_deletes_a_pulled_file_left_out_of_the_push_and_marks_it_deleted_for_the_backup(self) -> None:
         self.write(_VIEWER, b"2026-12-01 10:00 likes tea\n")
         self.write(_TOPIC, b"x\n")
@@ -107,28 +105,31 @@ class MemoryImporterTests(unittest.TestCase):
             self.importer().import_push(self.push(pulled, {_TOPIC: b"written by hand\n"}))
         self.assertEqual((self.data / _TOPIC).read_bytes(), b"written by the service\n")
 
-    def test_refuses_a_key_that_is_not_a_digest_or_notes_file(self) -> None:
+    def test_takes_any_file_the_backup_keeps_whatever_its_name_or_content(self) -> None:
+        segment, badly_named = "chat/alice/segments/20261219T190000Z.jsonl", "notes/alice/topics/Schedule.md"
+        push = self.push(
+            self.pulled(segment, badly_named, _VIEWER), {segment: b"{", badly_named: b"x\n", _VIEWER: b"\xff"}
+        )
+        imported = self.importer().import_push(push)
+        self.assertEqual(imported, ImportedPush(replaced=[], created=[segment, badly_named, _VIEWER], deleted=[]))
+        self.assertEqual((self.data / _VIEWER).read_bytes(), b"\xff")
+
+    def test_refuses_a_key_for_a_file_the_backup_leaves_out(self) -> None:
         refused = [
+            "",
+            "/etc/hosts",
             ".backup-manifest.json",
-            "chat/alice/20261219T190000Z.jsonl",
-            "chat/bob/digest.md",
-            "notes/alice/topics/Schedule.md",
-            "notes/alice/viewers/viewer_one.md",
+            ".state.lock",
+            ".deleted/notes/alice/topics/schedule.md",
+            "notes//topics/schedule.md",
             "notes/alice/viewers/../../../config.toml",
-            "notes/bob/topics/schedule.md",
         ]
         for key in refused:
             with self.subTest(key):
                 push = ReviewPush(self.push_folder, {key: None, _TOPIC: None})
-                with self.assertRaisesRegex(ReviewPushError, "^not a digest or notes file, so nothing was imported: "):
+                with self.assertRaisesRegex(ReviewPushError, "^not a file the backup keeps, so nothing was imported: "):
                     self.importer().import_push(push)
         self.assertFalse(self.data.exists())
-
-    def test_refuses_content_that_is_not_utf8_text(self) -> None:
-        push = self.push(self.pulled(_TOPIC, _VIEWER), {_TOPIC: b"x\n", _VIEWER: b"\xff\xfe"})
-        with self.assertRaisesRegex(ReviewPushError, f"not UTF-8 text, so nothing was imported: {_VIEWER}$"):
-            self.importer().import_push(push)
-        self.assertFalse((self.data / _TOPIC).exists())
 
     def test_waits_while_another_holder_has_the_lock(self) -> None:
         push = self.push(self.pulled(_TOPIC), {_TOPIC: b"x\n"})

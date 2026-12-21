@@ -4,7 +4,6 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Refactor into layers
 
-- [ ] Review without knowledge of the files: readers skip a badly named or undecodable notes file with a warning; the import keeps only path hygiene and the fingerprint check, and skips the check for a file pushed unchanged
 - [ ] Prompts: each service's prompt in its own `prompt.py`, the statement prompt with chat, and `render_chat_block` and `render_speech_block` out of `records` into the chat and speech prompts that use them
 - [ ] Supervisor split: `assembly` builds the services from the config, for `run` and for the one-shot commands, and `supervisor` only gathers their jobs and runs them, with the backup's restore before and last upload after
 

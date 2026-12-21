@@ -67,7 +67,3 @@ layers = [
     "core",
     "utils",
 ]
-# Crossings that the refactor steps in TODO.md remove.
-ignored_imports = [
-    "wyndis_ai.state.review -> wyndis_ai.notes.store",
-]

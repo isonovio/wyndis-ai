@@ -51,7 +51,7 @@ class BackupService:
         """Removes the copy of each file deleted on purpose, unless it has been written again since."""
         deleted = self.state.deleted_keys()
         for key in deleted:
-            if not (self.state.root / key).exists():
+            if not self.state.file_of(key).exists():
                 try:
                     await self.storage.delete(key)
                 except ObjectStorageError as error:
@@ -63,10 +63,10 @@ class BackupService:
         return deleted
 
     def _keys_without_a_file(self, keys: set[str]) -> list[str]:
-        return sorted(key for key in keys if belongs_in_backup(key) and not (self.state.root / key).exists())
+        return sorted(key for key in keys if belongs_in_backup(key) and not self.state.file_of(key).exists())
 
     async def _download(self, key: str) -> None:
-        file = self.state.root / key
+        file = self.state.file_of(key)
         partial = partial_file_for(file)
         file.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -81,7 +81,7 @@ class BackupService:
     async def _upload(self, key: str, file_state: FileState) -> None:
         """Skips a file deleted since the scan; the next pass carries out its deletion."""
         try:
-            await self.storage.upload_file(self.state.root / key, key)
+            await self.storage.upload_file(self.state.file_of(key), key)
         except FileNotFoundError:
             return
         except ObjectStorageError as error:

@@ -66,10 +66,9 @@ lock, its backup, its review and its copies of web pages; `journal`, `notes` and
 structures the bot remembers in and the lines written into its segments; the services `chat`,
 `speech` and `answer`; then `server`, whose `ask` route sits above its generic `http` module, then
 `config`, `supervisor` and `cli`, each above the one before. Packages in one layer never import each
-other. `lint-imports` checks this in `mise run test`, with the contract in `pyproject.toml`. The
-contract still lists the one crossing that a refactor step in `TODO.md` removes: the review checks
-the names of notes files. Each layer owns the config class for its own table; `journal` owns the one
-that `[chat]` and `[speech]` share.
+other. `lint-imports` checks this in `mise run test`, with the contract in `pyproject.toml`. Each
+layer owns the config class for its own table; `journal` owns the one that `[chat]` and `[speech]`
+share.
 
 ### `utils`: text helpers for prompts and replies
 
@@ -172,9 +171,12 @@ They know nothing of segments, channels or prompts.
   the backup removes its copy and never restores it. `deleted_keys()` lists the markers and
   `forget_deletion(key)` removes one. `folder(path)` returns a `Folder` for a folder inside the data
   folder, refusing any other; the code that owns the files in it gets that instead of a path.
-  `Folder.write(file, content)` and `Folder.rewrite(file, change)` each take the lock for that one
-  file, `rewrite` reading the current text, empty for a missing file, and writing what `change`
-  makes of it. Reading and appending need nothing from the folder. The lock is held only for local
+  `key_of(file)` and `file_of(key)` turn a file into its key and back. `Folder.read(file)` returns
+  a file's text, empty for a missing file; since a review may push any bytes, bytes that are not
+  UTF-8 read as replacement characters, with a warning. `Folder.write(file, content)` and
+  `Folder.rewrite(file, change)` each take the lock for that one file, `rewrite` reading the text as
+  `read` does and writing what `change` makes of it, so a file with bad bytes is valid UTF-8 again
+  after its next rewrite. Appending needs nothing from the folder. The lock is held only for local
   file work, so it blocks rather than polls; inside a batch everything is written through the batch,
   since a folder would wait for the lock its own process holds.
 - `backup`: the data folder mirrored to a bucket.
@@ -204,30 +206,28 @@ They know nothing of segments, channels or prompts.
     left for a later pass.
   - `config`: `BackupConfig` is the optional `[backup]` table: `minutes_between_uploads` (default
     5). The table being there is what turns the backup on.
-- `review`: edits from a review, made in the data folder.
+- `review`: edits from a review, made in the data folder without knowing what its files hold.
   - `ReviewPush.read(folder)` reads a push: `fingerprints.json` maps each key in the data folder to
     the SHA-256 of its file as pulled, or null for a file that did not exist then, and `files/<key>`
     holds the content each key is to have. A key without a file there is to be deleted, and a file
     there that the fingerprints do not list makes the read fail with `ReviewPushError`.
     `fingerprint_of(file)` is that SHA-256 in hex, or None for a missing file.
-  - `MemoryFiles(data_folder, digest_files, notes_folders)` is which keys a review may change: each
-    channel's two digest files, and the files in a channel's notes folder that `is_notes_file`
-    accepts. A key must also pass `belongs_in_backup`, which refuses `..`, dot files and absolute
-    paths.
-  - `MemoryImporter(state, memory_files)`: `import_push(push)` raises `ReviewPushError`, naming the
-    files and changing nothing, when a key is not a memory file, when a new content is not UTF-8,
-    or, inside one batch, when a file's fingerprint differs from the pulled one. Otherwise, in that
-    batch, it writes each replaced or created file in one rename and deletes the removed ones,
-    leaving their deletion markers for the backup. It returns an `ImportedPush` of the keys
-    replaced, created and deleted. A file pushed as it was pulled is not written, so a push may
-    carry every pulled file and only the edits are uploaded. It never talks to the bucket.
+  - `MemoryImporter(state)`: `import_push(push)` raises `ReviewPushError`, naming the files and
+    changing nothing, when a key fails `belongs_in_backup`, which refuses `..`, dot files and
+    absolute paths, or, inside one batch, when a file it edits has a fingerprint that differs from
+    the pulled one. Otherwise, in that batch, it writes each replaced or created file in one rename
+    and deletes the removed ones, leaving their deletion markers for the backup. It returns an
+    `ImportedPush` of the keys replaced, created and deleted. A file pushed as it was pulled is
+    neither checked nor written, so a push may carry every pulled file, including ones the service
+    has changed since, and only the edits are made and uploaded. Names and contents are not
+    checked: the readers skip what they cannot use. It never talks to the bucket.
 
 - `web_mirror`: local copies of the web pages that channels list as sources.
   - `store`: `WebMirror(folder)` is one folder of copies, a file per address, the whole address
     percent-encoded so it is always one path component. `save(url, text)` writes the text without
-    the blank lines around it, in one rename, and `read(url)` returns it, or an empty text for an
-    address that was never saved. The folder is `<data_dir>/web-mirror`, which the backup keeps, so
-    a new machine starts with the last copies.
+    the blank lines around it, in one rename, and `read(url)` returns it, read through the folder,
+    or an empty text for an address that was never saved. The folder is `<data_dir>/web-mirror`,
+    which the backup keeps, so a new machine starts with the last copies.
   - `service`: `WebMirrorService` holds a `Web` client, the mirror, the addresses and
     `seconds_between_refreshes`. `refresh()` fetches each address in turn and saves a text that
     differs from the copy, logging that it did. A failed fetch is logged as a warning and leaves the
@@ -257,9 +257,10 @@ every question.
   so the lock is held from the read to the rename. `record_names(viewers, at)` appends `now goes by
   <login>` for each viewer who has notes under no such name yet. `read(subject)` returns one file's
   text, `topics()` lists the topics by name and `viewers()` lists the viewers with notes, in the
-  order of their file names, under the name each was last seen with. `is_notes_file(path)` tells
-  whether a path inside a notes folder is named as the store names a topic's or a viewer's file, by
-  the rules of `Topic` and `Viewer`; `topics()` raises on any other name in `topics/`.
+  order of their file names, under the name each was last seen with. Every read goes through the
+  folder. A file in `topics/` or `viewers/` whose name, or last name in a `now goes by` line, breaks
+  the rules of `Topic` or `Viewer` is left out of its list with a warning; a review may have made
+  it.
 - `extraction`: `StatementExtractor(instructions, read_knowledge, timezone)` is pure but for reading
   notes and the knowledge, which it reads for every request. `speakers` maps each chat name in a
   stretch to its `Viewer`. `compose_request(notes, speakers, chat_block)` puts every topic's notes
@@ -289,9 +290,10 @@ every question.
   is none. The closed segments are all listed ones except the newest:
   `closed_segments_awaiting_digest(moment)` lists those after the last digested one, and
   `live_segments(moment)` is those followed by the newest listed segment.
-  `digest_entries()` returns the entries of the digest file, split at blank lines, oldest
-  first. `record_digest_of(segment, digest_entry)` appends the entry, when there is one, and
-  marks the segment and every older one as digested; each file is rewritten in one rename.
+  `digest_entries()` returns the entries of the digest file, read through the folder, split at
+  blank lines, oldest first. `record_digest_of(segment, digest_entry)` appends the entry, when
+  there is one, and marks the segment and every older one as digested; each file is rewritten in
+  one rename.
   `Segment.entries(until)` reads complete lines only and skips an unreadable line with a
   warning.
 - `digest`: `DigestComposer(instructions, read_knowledge, timezone)` is pure but for reading the
@@ -462,9 +464,8 @@ every question.
   `keep_uploading` is one more job, and one more upload follows after every job has stopped. A
   restore that raises ends `run_service` before any job has started. `transcribe_file(audio_file)`
   opens such a client of its own and returns the file's utterances from the transcriber.
-  `import_review_push(config, folder)` imports a push under a lock of its own on the same file,
-  which excludes the service's, with the memory files of every channel and, with a `[backup]` table,
-  storage from the environment.
+  `import_review_push(config, folder)` imports a push into the data folder's `State`, whose lock
+  every process takes; it needs nothing from the environment.
 - `cli`: Typer app with typed options. `replay` prints the prompt of the supervisor's
   `channel_prompt_composer`, and with `--send` passes the prompt's system blocks, its context
   blocks as the cached user blocks and its question block to `Claude`. It reads the data
@@ -843,9 +844,11 @@ and the review's `mise` tasks.
   and a viewer's whole file deleted.
 - A push copies every pulled file that is still there, with each pulled file's fingerprint as it was
   pulled and none for a new file, into a holding folder on the machine, and runs `import-memory`
-  there. In one batch of the state folder it refuses the whole push if any of those files changed
-  since the pull; otherwise it replaces each edited file in one rename, leaves a file pushed as
-  pulled alone, and deletes a pulled file missing from the push, leaving a deletion marker. The next
+  there. The import knows nothing of notes or digests: it takes any file the backup keeps, so what a
+  review covers is the pull's choice, and the readers skip a file they cannot use. A file pushed as
+  pulled is left alone. In one batch of the state folder it refuses the whole push if any file it
+  edits changed since the pull; otherwise it replaces each edited file in one rename and deletes a
+  pulled file missing from the push, leaving a deletion marker. The next
   upload carries the edits to the bucket and deletes the objects of the deleted files. After a
   refusal a new pull brings the service's new lines, which git merges with the local edits, since
   the service only appends.

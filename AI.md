@@ -484,15 +484,23 @@ through `render_notes`.
   group, all cancelled on SIGINT or SIGTERM, and each cleans up after itself, the captures by
   interrupting their child process and the server by finishing what is in progress. Any job that
   fails takes the whole process down, so the platform can restart it.
-- `cli`: Typer app with typed options. `replay` prints the prompt of `assembly.answer`'s
-  `channel_prompt_composer`, and with `--send` passes the prompt's system blocks, its context blocks
-  as the cached user blocks and its question block to `Claude`. It reads the data folder and the web
-  mirror as the service left them and fetches nothing. `run` configures logging and calls the
-  supervisor's `run_service`. `transcribe` prints the utterances of `assembly.speech`'s
-  `transcriber()` for the file, or a note on standard error when there are none. `merge <state root>
-  <changes folder>` merges the changes into the state with `state.merge`, needing no config, and
-  prints `replaced`, `created` or `deleted` before each key, or `nothing to change`. In all four, an
-  expected failure, a refused merge included, is printed as `wyndis-ai: <message>` with exit code 1.
+- `cli`: the `wyndis-ai` command, a Typer app with typed options, one module for each command.
+  - `app`: the `app`, which `pyproject.toml` names as the script and `python -m wyndis_ai` runs. It
+    registers the command functions of the modules below, in the order `--help` lists them.
+  - `failures`: `a_failure_ends_the_command(*expected)` prints a failure of one of the expected
+    kinds as `wyndis-ai: <message>` and exits with code 1. Each command names the kinds it expects,
+    and anything else keeps its traceback, since it is a bug. Missing environment variables and a
+    config file that does not decode are both `ValueError`s.
+  - `replay`: prints the prompt of `assembly.answer`'s `channel_prompt_composer`, and with `--send`
+    passes the prompt's system blocks, its context blocks as the cached user blocks and its question
+    block to `Claude`. It reads the data folder and the web mirror as the service left them and
+    fetches nothing.
+  - `run`: configures logging and calls the supervisor's `run_service`.
+  - `transcribe`: prints the utterances of `assembly.speech`'s `transcriber()` for the file, or a
+    note on standard error when there are none.
+  - `merge`: `merge <state root> <changes folder>` merges the changes into the state with
+    `state.merge`, needing no config, and prints `replaced`, `created` or `deleted` before each key,
+    or `nothing to change`.
 
 ### Files outside the package
 
@@ -520,23 +528,24 @@ through `render_notes`.
   `<notes>` tag and explains the four parts of a statement, whose shape is fixed by the reply
   type in `chat.prompt`, so change them together.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
-  `test_answer_prompt`, `test_assembly_sources`, `test_answer_service`, `test_chat_prompt`, the two
-  `test_backup_*` files, the three `test_notes_*` files, the two `test_server_*` files, the three
-  `test_state_*` files, the four `test_speech_*` files and the three `test_sources_*` files.
-  `test_process` uses real child processes, `test_chat_downloader` pins the command line,
-  `test_capture` replaces `download_chat` with an in-process fake, `test_claude` hands `Claude` a
-  fake SDK object, `test_nightbot`, `test_web` and `test_sources_web_mirror_service` give the HTTP
-  client a mock transport, `test_object_storage` and `test_backup_service` run on obstore's
-  in-memory store and on an address nothing listens to, `test_streamlink` feeds the audio stream by
-  hand, `test_speech_capture` replaces the audio stream and the transcriber, `test_state_folder` and
-  `test_state_merge` hold the lock from a second thread, as another process would,
-  `test_consolidation` gives the loop a stand-in rule, capture and memory, and `test_supervisor`
-  replaces the page fetch, patching each class where it is defined, so no test reaches the network.
-  `tests/listening.py` finds a free port and tells whether one is listened on, for the two tests
-  that open a real listener. `tests/chat_samples.py` builds the chat messages and JSONL lines the
-  tests share, `tests/folders.py` gives a test that builds one owner of files a folder in a state of
-  its own, and `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes with names, IDs and
-  text replaced.
+  `test_answer_prompt`, `test_assembly_sources`, the four `test_cli_*` files, `test_answer_service`,
+  `test_chat_prompt`, the two `test_backup_*` files, the three `test_notes_*` files, the two
+  `test_server_*` files, the three `test_state_*` files, the four `test_speech_*` files and the
+  three `test_sources_*` files. `test_process` uses real child processes, `test_chat_downloader`
+  pins the command line, `test_capture` replaces `download_chat` with an in-process fake,
+  `test_claude` hands `Claude` a fake SDK object, `test_nightbot`, `test_web` and
+  `test_sources_web_mirror_service` give the HTTP client a mock transport, `test_object_storage` and
+  `test_backup_service` run on obstore's in-memory store and on an address nothing listens to,
+  `test_streamlink` feeds the audio stream by hand, `test_speech_capture` replaces the audio stream
+  and the transcriber, `test_state_folder` and `test_state_merge` hold the lock from a second
+  thread, as another process would, `test_consolidation` gives the loop a stand-in rule, capture and
+  memory, and `test_supervisor` replaces the page fetch, patching each class where it is defined, so
+  no test reaches the network. `tests/listening.py` finds a free port and tells whether one is
+  listened on, for the two tests that open a real listener. `tests/config_samples.py` holds the
+  config text that the `replay` and `run` tests share, `tests/chat_samples.py` builds the chat
+  messages and JSONL lines the tests share, `tests/folders.py` gives a test that builds one owner of
+  files a folder in a state of its own, and `tests/fixtures/chat.jsonl` holds real ChatDownloader
+  line shapes with names, IDs and text replaced.
 
 ## Design
 

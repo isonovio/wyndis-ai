@@ -1,0 +1,64 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from typer.testing import CliRunner, Result
+
+from wyndis_ai.cli.app import app
+from wyndis_ai.state.merge import fingerprint_of
+
+_VIEWER_NOTES = "notes/alice/viewers/viewer_one-1001.md"
+_TOPIC_NOTES = "notes/alice/topics/schedule.md"
+_DIGEST = "speech/alice/digest.md"
+
+
+class MergeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        self.state_root = folder / "state"
+        self.changes = folder / "changes"
+        self.write(_VIEWER_NOTES, b"2026-12-01 10:00 likes tea\n")
+        self.write(_TOPIC_NOTES, b"2026-12-01 10:00 streams on Sundays\n")
+
+    def write(self, key: str, content: bytes) -> None:
+        file = self.state_root / key
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
+
+    def changes_of(self, contents: dict[str, bytes | None]) -> None:
+        before = {key: fingerprint_of(self.state_root / key) for key in contents}
+        self.changes.mkdir()
+        (self.changes / "fingerprints.json").write_text(json.dumps(before), "utf-8")
+        for key, content in contents.items():
+            if content is not None:
+                (self.changes / "files" / key).parent.mkdir(parents=True, exist_ok=True)
+                (self.changes / "files" / key).write_bytes(content)
+
+    def merge(self) -> Result:
+        return CliRunner().invoke(app, ["merge", str(self.state_root), str(self.changes)])
+
+    def test_prints_each_file_it_replaced_created_or_deleted(self) -> None:
+        self.changes_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes green tea\n", _TOPIC_NOTES: None, _DIGEST: b"x\n"})
+        result = self.merge()
+        self.assertEqual(result.exit_code, 0, result.output)
+        expected = f"replaced {_VIEWER_NOTES}\ncreated {_DIGEST}\ndeleted {_TOPIC_NOTES}\n"
+        self.assertEqual(result.output, expected)
+        self.assertFalse((self.state_root / _TOPIC_NOTES).exists())
+
+    def test_says_so_when_nothing_changes(self) -> None:
+        self.changes_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes tea\n"})
+        result = self.merge()
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(result.output, "nothing to change\n")
+
+    def test_a_file_changed_since_fails_with_a_message_and_changes_nothing(self) -> None:
+        self.changes_of({_VIEWER_NOTES: b"edited\n"})
+        self.write(_VIEWER_NOTES, b"2026-12-01 10:00 likes tea\n2026-12-02 10:00 plays support\n")
+        result = self.merge()
+        self.assertEqual(result.exit_code, 1)
+        expected = f"wyndis-ai: no longer as the changes found it, so nothing was merged: {_VIEWER_NOTES}\n"
+        self.assertEqual(result.output, expected)
+        self.assertIn(b"plays support", (self.state_root / _VIEWER_NOTES).read_bytes())

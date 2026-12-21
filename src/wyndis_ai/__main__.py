@@ -1,3 +1,3 @@
-from wyndis_ai.cli import app
+from wyndis_ai.cli.app import app
 
 app()

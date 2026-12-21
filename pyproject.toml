@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
-wyndis-ai = "wyndis_ai.cli:app"
+wyndis-ai = "wyndis_ai.cli.app:app"
 
 [dependency-groups]
 dev = [

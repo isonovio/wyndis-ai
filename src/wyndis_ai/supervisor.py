@@ -28,6 +28,8 @@ from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segments
+from wyndis_ai.memory_lock import MemoryLock
+from wyndis_ai.memory_review import ImportedPush, MemoryFiles, MemoryImporter, ReviewPush
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.server import create_app, keep_serving
@@ -49,17 +51,27 @@ type _Job = Callable[[], Coroutine[None, None, None]]
 
 async def run_service(config: Config) -> None:
     claude = Claude.from_environment(config.claude)
+    memory_lock = MemoryLock(config.memory_lock_file)
     async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_A_TRANSCRIPT) as http:
-        jobs = _capture_and_answer_jobs(config, claude, _transcriber(http))
+        jobs = _capture_and_answer_jobs(config, claude, _transcriber(http), memory_lock)
         if config.web_pages:
             jobs.append(partial(_keep_mirroring_web_pages, config))
-        backup = _backup_service(config)
+        backup = _backup_service(config, memory_lock)
         if backup:
             await backup.restore_missing_files()
             jobs.append(backup.keep_uploading)
         await _run_until_a_stop_signal(jobs)
         if backup:
             await backup.upload_changed_files()
+
+
+async def import_review_push(config: Config, folder: Path) -> ImportedPush:
+    importer = MemoryImporter(
+        memory_files=_memory_files(config),
+        memory_lock=MemoryLock(config.memory_lock_file),
+        storage=ObjectStorage.from_environment() if config.backup else None,
+    )
+    return await importer.import_push(ReviewPush.read(folder))
 
 
 async def transcribe_file(audio_file: Path) -> list[Utterance]:
@@ -78,15 +90,20 @@ async def _run_until_a_stop_signal(jobs: list[_Job]) -> None:
             task.cancel()
 
 
-def _capture_and_answer_jobs(config: Config, claude: Claude, transcriber: Transcriber) -> list[_Job]:
+def _capture_and_answer_jobs(
+    config: Config, claude: Claude, transcriber: Transcriber, memory_lock: MemoryLock
+) -> list[_Job]:
     chat_captures = {channel.name: _chat_capture(config, channel) for channel in config.channels}
     speech_captures = {channel.name: _speech_capture(config, channel, transcriber) for channel in config.channels}
     chat_consolidators = [
-        _chat_consolidator(config, channel, chat_captures[channel.name], speech_captures[channel.name], claude)
+        _chat_consolidator(
+            config, channel, chat_captures[channel.name], speech_captures[channel.name], claude, memory_lock
+        )
         for channel in config.channels
     ]
     speech_consolidators = [
-        _speech_consolidator(config, channel, speech_captures[channel.name], claude) for channel in config.channels
+        _speech_consolidator(config, channel, speech_captures[channel.name], claude, memory_lock)
+        for channel in config.channels
     ]
     return [
         *(capture.keep_downloading for capture in chat_captures.values()),
@@ -121,14 +138,28 @@ def _transcriber(http: httpx2.AsyncClient) -> Transcriber:
     return CloudflareWhisper.from_environment(http)
 
 
-def _backup_service(config: Config) -> BackupService | None:
+def _backup_service(config: Config, memory_lock: MemoryLock) -> BackupService | None:
     if config.backup is None:
         return None
     return BackupService(
         data_folder=Path(config.data_dir),
         storage=ObjectStorage.from_environment(),
         manifest=Manifest.load(config.backup_manifest_file),
+        memory_lock=memory_lock,
         seconds_between_uploads=config.backup.minutes_between_uploads * 60,
+    )
+
+
+def _memory_files(config: Config) -> MemoryFiles:
+    digest_files = (
+        segments.digest_file
+        for channel in config.channels
+        for segments in (_chat_segments(config, channel), _speech_segments(config, channel))
+    )
+    return MemoryFiles(
+        data_folder=Path(config.data_dir),
+        digest_files=frozenset(digest_files),
+        notes_folders=frozenset(config.notes_folder(channel) for channel in config.channels),
     )
 
 
@@ -155,25 +186,32 @@ def _speech_capture(config: Config, channel: Channel, transcriber: Transcriber) 
 
 
 def _chat_consolidator(
-    config: Config, channel: Channel, chat_capture: ChatCapture, speech_capture: SpeechCapture, claude: Claude
+    config: Config,
+    channel: Channel,
+    chat_capture: ChatCapture,
+    speech_capture: SpeechCapture,
+    claude: Claude,
+    memory_lock: MemoryLock,
 ) -> Consolidator[ChatMessage]:
     return Consolidator(
         segments=chat_capture.segments,
         closing_rule=_closing_rule(config.chat, speech_capture),
         capture=chat_capture,
         memory=_chat_memory(config, channel, chat_capture.segments, claude),
+        memory_lock=memory_lock,
         seconds_between_checks=config.chat.minutes_between_checks * 60,
     )
 
 
 def _speech_consolidator(
-    config: Config, channel: Channel, speech_capture: SpeechCapture, claude: Claude
+    config: Config, channel: Channel, speech_capture: SpeechCapture, claude: Claude, memory_lock: MemoryLock
 ) -> Consolidator[SpeechEntry]:
     return Consolidator(
         segments=speech_capture.segments,
         closing_rule=_closing_rule(config.speech, speech_capture),
         capture=speech_capture,
         memory=_speech_memory(config, channel, speech_capture.segments, claude),
+        memory_lock=memory_lock,
         seconds_between_checks=config.speech.minutes_between_checks * 60,
     )
 

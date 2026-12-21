@@ -59,6 +59,10 @@ class Config:
         return Path(self.data_dir) / ".backup-manifest.json"
 
     @property
+    def memory_lock_file(self) -> Path:
+        return Path(self.data_dir) / ".memory.lock"
+
+    @property
     def web_mirror_folder(self) -> Path:
         return Path(self.data_dir) / ".web-mirror"
 

@@ -225,7 +225,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             await run_service(self.config)
         self.assertEqual(self.started, [])
         self.assertFalse(await is_listening(self.config.server.port))
-        self.assertFalse(self.data.exists())
+        self.assertEqual([path.name for path in self.data.iterdir()], [".memory.lock"])
 
     async def test_with_a_backup_it_uploads_on_a_timer_while_running(self) -> None:
         self.back_up_every(minutes=0.0001)

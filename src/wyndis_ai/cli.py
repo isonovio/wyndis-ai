@@ -13,10 +13,11 @@ from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.object_storage import ObjectStorageError
 from wyndis_ai.client.transcription import TranscriptionError
 from wyndis_ai.config import Config, load_config
-from wyndis_ai.supervisor import channel_prompt_composer, run_service, transcribe_file
+from wyndis_ai.memory_review import ImportedPush, ReviewPushError
+from wyndis_ai.supervisor import channel_prompt_composer, import_review_push, run_service, transcribe_file
 
 app = typer.Typer(add_completion=False)
-_FAILURES = (OSError, ValueError, ClaudeError, ObjectStorageError, TranscriptionError)
+_FAILURES = (OSError, ValueError, ClaudeError, ObjectStorageError, TranscriptionError, ReviewPushError)
 
 
 @contextmanager
@@ -65,6 +66,15 @@ def _send_to_claude(config: Config, prompt: Prompt) -> ClaudeResponse:
     )
 
 
+def _format_imported_push(imported: ImportedPush) -> str:
+    lines = [
+        *(f"replaced {key}" for key in imported.replaced),
+        *(f"created {key}" for key in imported.created),
+        *(f"deleted {key}" for key in imported.deleted),
+    ]
+    return "\n".join(lines) or "nothing to change"
+
+
 @app.callback()
 def main() -> None:
     """Twitch chat bot backend."""
@@ -96,6 +106,16 @@ def run(config_path: Annotated[Path, typer.Option("--config", help="Path to the 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     with _a_failure_ends_the_command():
         asyncio.run(run_service(load_config(config_path)))
+
+
+@app.command()
+def import_memory(
+    folder: Annotated[Path, typer.Argument(help="Folder of a review push: fingerprints.json and files/")],
+    config_path: Annotated[Path, typer.Option("--config", help="Path to the TOML configuration")],
+) -> None:
+    """Make a review's edits to the digests and notes, unless one of those files changed since the pull."""
+    with _a_failure_ends_the_command():
+        typer.echo(_format_imported_push(asyncio.run(import_review_push(load_config(config_path), folder))))
 
 
 @app.command()

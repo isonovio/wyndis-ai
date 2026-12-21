@@ -1,8 +1,8 @@
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
 from wyndis_ai.partial_files import write_in_one_rename
@@ -18,6 +18,26 @@ def _id_in(viewer_file: Path) -> str:
 def _names_in(viewer_file: Path) -> list[str]:
     name_at_first_sight = viewer_file.stem.rsplit("-", 1)[0]
     return [name_at_first_sight, *_NAME_IN_A_RENAME_LINE.findall(viewer_file.read_text("utf-8"))]
+
+
+def _names_a_subject(subject: Callable[[], Subject]) -> bool:
+    try:
+        subject()
+    except ValueError:
+        return False
+    return True
+
+
+def is_notes_file(path_in_notes_folder: PurePath) -> bool:
+    """Whether a path inside a channel's notes folder is named as the store names a topic's or a viewer's file."""
+    match path_in_notes_folder.parts:
+        case ("topics", file_name) if file_name.endswith(".md"):
+            return _names_a_subject(lambda: Topic(file_name.removesuffix(".md")))
+        case ("viewers", file_name) if file_name.endswith(".md"):
+            name, _, viewer_id = file_name.removesuffix(".md").rpartition("-")
+            return _names_a_subject(lambda: Viewer(viewer_id, name))
+        case _:
+            return False
 
 
 @dataclass(frozen=True)

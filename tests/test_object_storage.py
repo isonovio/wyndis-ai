@@ -63,6 +63,13 @@ class ObjectStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.storage.list_keys(), ["a.jsonl"])
         self.assertEqual(await self.downloaded("a.jsonl"), b"one\ntwo\n")
 
+    async def test_a_deleted_object_is_no_longer_listed_and_deleting_it_again_is_no_error(self) -> None:
+        await self.storage.upload_file(self.file_with(b"one\n"), "a.jsonl")
+        await self.storage.upload_file(self.file_with(b"two\n"), "b.jsonl")
+        await self.storage.delete("a.jsonl")
+        await self.storage.delete("a.jsonl")
+        self.assertEqual(await self.storage.list_keys(), ["b.jsonl"])
+
     async def test_downloading_replaces_what_the_file_held(self) -> None:
         await self.storage.upload_file(self.file_with(b"one\n"), "a.jsonl")
         (self.folder / "downloaded.jsonl").write_bytes(b"something older and longer than the object\n")
@@ -84,6 +91,7 @@ class ObjectStorageTests(unittest.IsolatedAsyncioTestCase):
             "list": storage.list_keys(),
             "upload": storage.upload_file(self.file_with(b"one\n"), "a.jsonl"),
             "download": storage.download_file("a.jsonl", self.folder / "downloaded.jsonl"),
+            "delete": storage.delete("a.jsonl"),
         }
         for name, request in requests.items():
             with self.subTest(request=name), self.assertRaises(ObjectStorageError) as raised:

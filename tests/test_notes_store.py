@@ -1,10 +1,10 @@
 import tempfile
 import unittest
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
-from wyndis_ai.notes.store import Notes
+from wyndis_ai.notes.store import Notes, is_notes_file
 
 _JOHN = Viewer("48213377", "john123")
 _ALICE = Viewer("51000002", "alice")
@@ -101,3 +101,24 @@ class NotesTests(unittest.TestCase):
         (self.root / "viewers" / "made-by-hand.md").write_text("x", "utf-8")
         (self.root / "viewers" / "nameless.md").write_text("x", "utf-8")
         self.assertEqual(self.notes.viewers(), [_ALICE, Viewer(_JOHN.id, "john246")])
+
+
+class NotesFileTests(unittest.TestCase):
+    def test_a_topic_s_or_a_viewer_s_file_as_the_store_names_them(self) -> None:
+        for path in ("topics/schedule.md", "topics/setup-guide.md", "viewers/john123-48213377.md"):
+            with self.subTest(path):
+                self.assertTrue(is_notes_file(PurePosixPath(path)))
+
+    def test_not_a_file_the_store_would_name_or_read(self) -> None:
+        not_notes = (
+            "topics/Schedule.md",
+            "topics/schedule.txt",
+            "topics/archive/schedule.md",
+            "viewers/john123.md",
+            "viewers/john123-abc.md",
+            "viewers/John-48213377.md",
+            "digest.md",
+        )
+        for path in not_notes:
+            with self.subTest(path):
+                self.assertFalse(is_notes_file(PurePosixPath(path)))

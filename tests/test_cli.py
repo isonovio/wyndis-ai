@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -16,8 +17,13 @@ from wyndis_ai.cli import app
 from wyndis_ai.client.claude import ClaudeResponse
 from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utterance
 from wyndis_ai.journal.segments import Segments
+from wyndis_ai.memory_review import fingerprint_of
 from wyndis_ai.speech.entries import SpeechEntry
 from wyndis_ai.web_mirror.store import WebMirror
+
+_VIEWER_NOTES = "notes/alice/viewers/viewer_one-1001.md"
+_TOPIC_NOTES = "notes/alice/topics/schedule.md"
+_DIGEST = "speech/alice/digest.md"
 
 _CONFIG = """
 data_dir = "data"
@@ -206,3 +212,57 @@ class TranscribeTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertIn("wyndis-ai: missing environment variables: ", result.output)
         self.assertNotIn("Traceback", result.output)
+
+
+class ImportMemoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        self.config = folder / "config.toml"
+        self.config.write_text(_CONFIG, "utf-8")
+        self.data = folder / "data"
+        self.push = folder / "push"
+        self.write(_VIEWER_NOTES, b"2026-12-01 10:00 likes tea\n")
+        self.write(_TOPIC_NOTES, b"2026-12-01 10:00 streams on Sundays\n")
+
+    def write(self, key: str, content: bytes) -> None:
+        file = self.data / key
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
+
+    def push_of(self, contents: dict[str, bytes | None]) -> None:
+        pulled = {key: fingerprint_of(self.data / key) for key in contents}
+        self.push.mkdir()
+        (self.push / "fingerprints.json").write_text(json.dumps(pulled), "utf-8")
+        for key, content in contents.items():
+            if content is not None:
+                (self.push / "files" / key).parent.mkdir(parents=True, exist_ok=True)
+                (self.push / "files" / key).write_bytes(content)
+
+    def import_memory(self) -> Result:
+        return CliRunner().invoke(app, ["import-memory", str(self.push), "--config", str(self.config)])
+
+    def test_prints_each_file_it_replaced_created_or_deleted(self) -> None:
+        self.push_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes green tea\n", _TOPIC_NOTES: None, _DIGEST: b"x\n"})
+        result = self.import_memory()
+        self.assertEqual(result.exit_code, 0, result.output)
+        expected = f"replaced {_VIEWER_NOTES}\ncreated {_DIGEST}\ndeleted {_TOPIC_NOTES}\n"
+        self.assertEqual(result.output, expected)
+        self.assertFalse((self.data / _TOPIC_NOTES).exists())
+
+    def test_says_so_when_nothing_changes(self) -> None:
+        self.push_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes tea\n"})
+        result = self.import_memory()
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(result.output, "nothing to change\n")
+
+    def test_a_file_changed_since_the_pull_fails_with_a_message_and_changes_nothing(self) -> None:
+        self.push_of({_VIEWER_NOTES: b"edited\n"})
+        self.write(_VIEWER_NOTES, b"2026-12-01 10:00 likes tea\n2026-12-02 10:00 plays support\n")
+        result = self.import_memory()
+        self.assertEqual(result.exit_code, 1)
+        self.assertEqual(
+            result.output, f"wyndis-ai: changed here since the pull, so nothing was imported: {_VIEWER_NOTES}\n"
+        )
+        self.assertIn(b"plays support", (self.data / _VIEWER_NOTES).read_bytes())

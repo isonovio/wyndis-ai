@@ -61,6 +61,10 @@ class ObjectStorage:
         with file.open("rb") as content, _obstore_errors_as_object_storage_errors():
             await obstore.put_async(self.store, key, content)
 
+    async def delete(self, key: str) -> None:
+        with _obstore_errors_as_object_storage_errors():
+            await obstore.delete_async(self.store, key)
+
     async def download_file(self, key: str, file: Path) -> None:
         with file.open("wb") as output, _obstore_errors_as_object_storage_errors():
             result = await obstore.get_async(self.store, key)

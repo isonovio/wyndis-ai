@@ -7,6 +7,7 @@ from typing import NoReturn
 from wyndis_ai.backup.files import FileState, belongs_in_backup, file_states
 from wyndis_ai.backup.manifest import Manifest
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
+from wyndis_ai.memory_lock import MemoryLock
 from wyndis_ai.partial_files import partial_file_for
 
 _LOG = logging.getLogger(__name__)
@@ -19,9 +20,23 @@ class BackupService:
     data_folder: Path
     storage: ObjectStorage
     manifest: Manifest
+    memory_lock: MemoryLock
     seconds_between_uploads: float
 
     async def restore_missing_files(self) -> None:
+        async with self.memory_lock.held():
+            await self._restore_missing_files()
+
+    async def upload_changed_files(self) -> None:
+        async with self.memory_lock.held():
+            await self._upload_changed_files()
+
+    async def keep_uploading(self) -> NoReturn:
+        while True:
+            await asyncio.sleep(self.seconds_between_uploads)
+            await self.upload_changed_files()
+
+    async def _restore_missing_files(self) -> None:
         try:
             stored_keys = set(await self.storage.list_keys())
         except ObjectStorageError as error:
@@ -34,17 +49,12 @@ class BackupService:
             await self._download(key)
         self.manifest.save()
 
-    async def upload_changed_files(self) -> None:
+    async def _upload_changed_files(self) -> None:
         unsynced = self.manifest.unsynced(file_states(self.data_folder))
         for key, state in unsynced.items():
             await self._upload(key, state)
         if unsynced:
             self.manifest.save()
-
-    async def keep_uploading(self) -> NoReturn:
-        while True:
-            await asyncio.sleep(self.seconds_between_uploads)
-            await self.upload_changed_files()
 
     def _keys_without_a_file(self, keys: set[str]) -> list[str]:
         return sorted(key for key in keys if belongs_in_backup(key) and not (self.data_folder / key).exists())

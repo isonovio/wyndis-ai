@@ -7,6 +7,7 @@ from typing import NoReturn, Protocol
 
 from wyndis_ai.client.claude import ClaudeError
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
+from wyndis_ai.memory_lock import MemoryLock
 
 _LOG = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ class Consolidator[Entry: Timestamped]:
     closing_rule: ClosingRule[Entry]
     capture: Capture
     memory: Memory[Entry]
+    memory_lock: MemoryLock
     seconds_between_checks: float
 
     async def keep_consolidating(self) -> NoReturn:
@@ -54,7 +56,8 @@ class Consolidator[Entry: Timestamped]:
     async def _remember_closed_segments_in_order(self) -> None:
         for segment in self.segments.closed_segments_awaiting_digest(datetime.now(UTC)):
             try:
-                await self.memory.remember(segment)
+                async with self.memory_lock.held():
+                    await self.memory.remember(segment)
             except ClaudeError as error:
                 _LOG.warning("%s: not digested yet and will be retried: %s", segment.file.name, error)
                 return

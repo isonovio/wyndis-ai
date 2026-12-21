@@ -10,6 +10,7 @@ from obstore.store import MemoryStore, S3Store
 from wyndis_ai.backup.manifest import Manifest
 from wyndis_ai.backup.service import BackupService
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
+from wyndis_ai.memory_lock import MemoryLock
 from wyndis_ai.partial_files import partial_file_for
 
 _LOGGER = "wyndis_ai.backup.service"
@@ -39,6 +40,9 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
         self.data = self.root / "data"
         self.bucket = MemoryStore()
         self.storage = ObjectStorage(self.bucket)
+        lock_folder = tempfile.TemporaryDirectory()
+        self.addCleanup(lock_folder.cleanup)
+        self.memory_lock = MemoryLock(Path(lock_folder.name) / ".memory.lock")
         self.uploaded = self.keys_uploaded_from_now_on()
 
     def keys_uploaded_from_now_on(self) -> list[str]:
@@ -56,7 +60,7 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def service(self, storage: ObjectStorage | None = None, seconds_between_uploads: float = 60) -> BackupService:
         manifest = Manifest.load(self.data / ".backup-manifest.json")
-        return BackupService(self.data, storage or self.storage, manifest, seconds_between_uploads)
+        return BackupService(self.data, storage or self.storage, manifest, self.memory_lock, seconds_between_uploads)
 
     def write(self, key: str, content: bytes) -> Path:
         file = self.data / key
@@ -77,6 +81,15 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class UploadTests(BackupServiceTests):
+    async def test_uploads_only_once_nobody_else_holds_the_memory_lock(self) -> None:
+        self.write(_SEGMENT, b"one\n")
+        async with self.memory_lock.held():
+            uploading = asyncio.create_task(self.service().upload_changed_files())
+            await asyncio.sleep(0.3)
+            self.assertEqual(self.uploaded, [])
+        await uploading
+        self.assertEqual(self.uploaded, [_SEGMENT])
+
     async def test_uploads_every_file_under_its_path_in_the_data_folder(self) -> None:
         self.write(_SEGMENT, b"one\n")
         self.write(_ANSWERS, b"answer\n")
@@ -139,6 +152,15 @@ class UploadTests(BackupServiceTests):
 
 
 class RestoreTests(BackupServiceTests):
+    async def test_restores_only_once_nobody_else_holds_the_memory_lock(self) -> None:
+        await self.store(_SEGMENT, b"one\n")
+        async with self.memory_lock.held():
+            restoring = asyncio.create_task(self.service().restore_missing_files())
+            await asyncio.sleep(0.3)
+            self.assertFalse((self.data / _SEGMENT).exists())
+        await restoring
+        self.assertEqual((self.data / _SEGMENT).read_bytes(), b"one\n")
+
     async def test_restores_the_files_the_disk_lacks(self) -> None:
         await self.store(_SEGMENT, b"one\n")
         await self.store(_DIGEST, b"digest")

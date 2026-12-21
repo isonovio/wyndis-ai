@@ -1,4 +1,3 @@
-import asyncio
 import unittest
 from types import SimpleNamespace
 from typing import Any, cast
@@ -6,10 +5,10 @@ from unittest.mock import AsyncMock
 
 import httpx2
 
-from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.core.channel import Channel
-from wyndis_ai.server import create_app, keep_serving
+from wyndis_ai.server.ask import ask_route
+from wyndis_ai.server.http import create_app
 
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
 
@@ -27,7 +26,7 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.answer = AsyncMock()
         answer_service = cast(AnswerService, SimpleNamespace(answer=self.answer))
-        self.app = create_app(channels, answer_service)
+        self.app = create_app([ask_route(channels, answer_service)])
 
     async def request(self, method: str, **content: Any) -> httpx2.Response:
         transport = httpx2.ASGITransport(app=self.app)
@@ -70,27 +69,3 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_post_is_allowed(self) -> None:
         response = await self.request("GET")
         self.assertEqual(response.status_code, 405)
-
-
-class KeepServingTests(unittest.IsolatedAsyncioTestCase):
-    async def test_serves_until_cancelled_and_then_finishes_the_answer_in_progress(self) -> None:
-        answered: list[str] = []
-
-        async def answer_slowly(channel_name: str, asker: str, question: str, response_url: str) -> None:
-            await asyncio.sleep(0.2)
-            answered.append(question)
-
-        channels = [Channel("bob", "https://www.twitch.tv/bob_tv", ["bob.md"])]
-        app = create_app(channels, cast(AnswerService, SimpleNamespace(answer=answer_slowly)))
-        port = unused_port()
-        serving = asyncio.create_task(keep_serving(app, port))
-        await wait_until_listening(port)
-        async with httpx2.AsyncClient() as http:
-            response = await http.post(f"http://[::1]:{port}/ask", json=_question())
-        self.assertEqual((response.status_code, answered), (202, []))
-        serving.cancel()
-        async with asyncio.timeout(10):
-            await asyncio.gather(serving, return_exceptions=True)
-        self.assertTrue(serving.cancelled())
-        self.assertEqual(answered, ["what map?"])
-        self.assertFalse(await is_listening(port))

@@ -26,7 +26,7 @@ from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.records.chat import Author, ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
-from wyndis_ai.server import ServerConfig
+from wyndis_ai.server.http import ServerConfig
 from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.state.backup.config import BackupConfig
 from wyndis_ai.state.web_mirror.store import WebMirror

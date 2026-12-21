@@ -64,11 +64,12 @@ layer or lower ones. Lowest first: `utils`, text helpers for prompts and replies
 channel record; `client`, the outside world; `state`, the data folder with its atomic writes, its
 lock, its backup, its review and its copies of web pages; `journal`, `notes` and `records`, the file
 structures the bot remembers in and the lines written into its segments; the services `chat`,
-`speech` and `answer`; then `server`, `config`, `supervisor` and `cli`, each above the one before.
-Packages in one layer never import each other. `lint-imports` checks this in `mise run test`, with
-the contract in `pyproject.toml`. The contract still lists the one crossing that a refactor step in
-`TODO.md` removes: the review checks the names of notes files. Each layer owns the config class for
-its own table; `journal` owns the one that `[chat]` and `[speech]` share.
+`speech` and `answer`; then `server`, whose `ask` route sits above its generic `http` module, then
+`config`, `supervisor` and `cli`, each above the one before. Packages in one layer never import each
+other. `lint-imports` checks this in `mise run test`, with the contract in `pyproject.toml`. The
+contract still lists the one crossing that a refactor step in `TODO.md` removes: the review checks
+the names of notes files. Each layer owns the config class for its own table; `journal` owns the one
+that `[chat]` and `[speech]` share.
 
 ### `utils`: text helpers for prompts and replies
 
@@ -409,12 +410,14 @@ every question.
 
 ### `server`, `config`, `supervisor` and `cli`
 
-- `server`: `create_app(channels, answer_service)` returns a Starlette app with one route,
-  `POST /ask`. It decodes the body, finds the channel by Twitch login, ignoring case, and replies
-  202 at once; the answer is produced in a background task after the response has been sent.
-  `keep_serving(app, port)` serves the app with Hypercorn on `[::]:<port>` until it is
-  cancelled, and then lets requests and answers in progress finish, for up to Hypercorn's
-  3 seconds. `ServerConfig` is the `[server]` table: `port` (default 8080).
+- `server.http`: what any route needs and nothing about one. `ServerConfig` is the `[server]` table:
+  `port` (default 8080). `create_app(routes)` returns a Starlette app with those routes, and
+  `keep_serving(app, port)` serves it with Hypercorn on `[::]:<port>` until it is cancelled, then
+  lets requests and their background work in progress finish, for up to Hypercorn's 3 seconds.
+- `server.ask`: `ask_route(channels, answer_service)` is `POST /ask`. It decodes the body, which
+  names the channel by its Twitch login, finds the channel ignoring case, and replies 202 at once;
+  the answer is produced in a background task after the response has been sent. The body is the
+  route's own record, apart from the answer's `Question`: it is the wire shape of this one endpoint.
 - `config`: `Config` is the whole file, decoded by `msgspec.toml.decode(..., type=Config)`:
   `data_dir` (default `.`), the required `[chat]`, `[speech]`, `[notes]` and `[answer]` tables,
   the optional
@@ -493,7 +496,7 @@ every question.
   type in `notes.extraction`, so change them together.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_service`, the three `test_backup_*` files, the three `test_notes_*` files, the two
-  `test_state_*` files,
+  `test_server_*` files, the two `test_state_*` files,
   the three `test_speech_*` files and the three `test_web_mirror_*` files.
   `test_process` uses real child processes, `test_chat_downloader` pins the command line,
   `test_capture` replaces `download_chat` with an in-process fake, `test_claude` hands `Claude`

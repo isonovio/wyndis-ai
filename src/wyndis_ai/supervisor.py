@@ -29,7 +29,8 @@ from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
-from wyndis_ai.server import create_app, keep_serving
+from wyndis_ai.server.ask import ask_route
+from wyndis_ai.server.http import create_app, keep_serving
 from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.speech.memory import SpeechMemory
 from wyndis_ai.state.backup.manifest import Manifest
@@ -118,7 +119,7 @@ def _capture_and_answer_jobs(
 async def _answer_questions(config: Config, claude: Claude) -> None:
     async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_NIGHTBOT) as http:
         answer_service = _answer_service(config, claude, Nightbot(http))
-        await keep_serving(create_app(config.channels, answer_service), config.server.port)
+        await keep_serving(create_app([ask_route(config.channels, answer_service)]), config.server.port)
 
 
 async def _keep_mirroring_web_pages(config: Config) -> None:

@@ -2,10 +2,6 @@
 
 Steps in order; each is one reviewable change with its own check.
 
-## Refactor into layers
-
-- [ ] Supervisor split: `assembly` builds the services from the config, for `run` and for the one-shot commands, and `supervisor` only gathers their jobs and runs them, with the backup's restore before and last upload after
-
 ## Release
 
 - [ ] Deploy: the app's bucket and its four secrets from `fly storage create -a <app>`, the Cloudflare account ID and token as secrets, Dockerfile, `fly.toml` with a `kill_timeout` that leaves time for the upload at shutdown and a restart policy that keeps restarting a start the backup refused, CI that tests then deploys; remove `capture-test/`

@@ -9,13 +9,14 @@ from typing import Annotated
 import typer
 
 from wyndis_ai.answer.prompt import Prompt, Question
+from wyndis_ai.assembly import channel_prompt_composer, transcriber
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.object_storage import ObjectStorageError
-from wyndis_ai.client.transcription import TranscriptionError
+from wyndis_ai.client.transcription import TranscriptionError, Utterance
 from wyndis_ai.config import Config, load_config
 from wyndis_ai.state.folder import State
 from wyndis_ai.state.merge import Changes, Merged, MergeError, merge
-from wyndis_ai.supervisor import channel_prompt_composer, run_service, transcribe_file
+from wyndis_ai.supervisor import run_service
 
 app = typer.Typer(add_completion=False)
 _FAILURES = (OSError, ValueError, ClaudeError, ObjectStorageError, TranscriptionError, MergeError)
@@ -65,6 +66,11 @@ def _send_to_claude(config: Config, prompt: Prompt) -> ClaudeResponse:
             uncached_user_block=prompt.question_block,
         )
     )
+
+
+async def _transcribe(audio_file: Path) -> list[Utterance]:
+    async with transcriber() as speech_transcriber:
+        return await speech_transcriber.transcribe(audio_file)
 
 
 def _format_merged(merged: Merged) -> str:
@@ -123,7 +129,7 @@ def merge_changes(
 def transcribe(audio_file: Annotated[Path, typer.Argument(help="Audio file to transcribe")]) -> None:
     """Print what the transcription provider hears in an audio file, one utterance a line."""
     with _a_failure_ends_the_command():
-        utterances = asyncio.run(transcribe_file(audio_file))
+        utterances = asyncio.run(_transcribe(audio_file))
         for utterance in utterances:
             typer.echo(f"{utterance.start_seconds:7.2f} {utterance.text}")
         if not utterances:

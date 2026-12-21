@@ -42,12 +42,6 @@ class Config:
             raise ValueError(f"Unknown channel: {name}")
         return matches[0]
 
-    @property
-    def web_pages(self) -> list[str]:
-        """Every web page that a channel lists as a source, each address once."""
-        addresses = (source for channel in self.channels for source in channel.sources if is_web_address(source))
-        return list(dict.fromkeys(addresses))
-
 
 def _resolve_digest_instructions(journal: JournalConfig, folder: Path) -> JournalConfig:
     return replace(journal, digest_instructions_file=str(folder / journal.digest_instructions_file))

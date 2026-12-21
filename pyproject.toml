@@ -57,6 +57,7 @@ containers = ["wyndis_ai"]
 layers = [
     "cli",
     "supervisor",
+    "assembly",
     "config",
     "server.ask",
     "server.http",

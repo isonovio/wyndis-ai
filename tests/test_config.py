@@ -39,7 +39,6 @@ knowledge_files = ["prompts/bob.md"]
 """
 _ONE_CHANNEL = _LAYERS + _ALICE
 _ARCHIVE = "https://archive.example/summary.txt"
-_RULES = "https://archive.example/rules.txt"
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -124,14 +123,6 @@ minutes_between_refreshes = 1440
         self.assertEqual(self.load(_ONE_CHANNEL + "[backup]\n").backup, BackupConfig(5))
         config = self.load(_ONE_CHANNEL + "[backup]\nminutes_between_uploads = 0.5\n")
         self.assertEqual(config.backup, BackupConfig(0.5))
-
-    def test_the_config_lists_each_web_address_among_the_sources_once(self) -> None:
-        alice = _ALICE + f'reference_files = ["{_ARCHIVE}", "prompts/rules.md"]\n'
-        bob = (
-            _BOB.replace('["prompts/bob.md"]', f'["prompts/bob.md", "{_RULES}"]')
-            + f'reference_files = ["{_ARCHIVE}"]\n'
-        )
-        self.assertEqual(self.load(_LAYERS + alice + bob).web_pages, [_ARCHIVE, _RULES])
 
     def test_rejects_a_source_that_is_empty_or_an_address_that_is_not_one_https_address(self) -> None:
         for source in ("http://archive.example/summary.txt", "https://a.example/a b", 'https://a.example/"x"', ""):

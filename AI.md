@@ -65,10 +65,10 @@ channel record; `client`, the outside world; `state`, the state folder with its 
 helpers, its backup and merges into it; `journal`, `notes`, `records` and `sources`, the file
 structures the bot remembers in, the lines written into its segments and the files its prompts are
 given, web pages included; the services `chat`, `speech` and `answer`; then `server`, whose `ask`
-route sits above its generic `http` module, then `config`, `supervisor` and `cli`, each above the
-one before. Packages in one layer never import each other. `lint-imports` checks this in `mise run
-test`, with the contract in `pyproject.toml`. Each layer owns the config class for its own table;
-`journal` owns the one that `[chat]` and `[speech]` share.
+route sits above its generic `http` module, then `config`, `assembly`, `supervisor` and `cli`, each
+above the one before. Packages in one layer never import each other. `lint-imports` checks this in
+`mise run test`, with the contract in `pyproject.toml`. Each layer owns the config class for its own
+table; `journal` owns the one that `[chat]` and `[speech]` share.
 
 ### `utils`: text helpers for prompts and replies
 
@@ -145,8 +145,8 @@ They know nothing of segments, channels or prompts.
   in the file as `Utterance`s, in order, each a `start_seconds` counted from the start of the
   file and a `text`. A failed request is a `TranscriptionError`; a problem with the file stays
   an `OSError`. A provider is one module whose class has this method, so replacing the
-  provider means writing such a class and building it in `supervisor._transcriber`, the one
-  place where the provider is chosen.
+  provider means writing such a class and building it in `assembly.transcriber`, the one place
+  where the provider is chosen.
 - `cloudflare_whisper`: `CloudflareWhisper(http, account_id, api_token)` is the `Transcriber`
   for `whisper-large-v3-turbo` on Cloudflare Workers AI; `from_environment(http)` reads
   `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. It posts the file in base64 with its
@@ -219,7 +219,7 @@ They know nothing of segments, channels or prompts.
 ### `sources`: the files a prompt is given
 
 The answer, digest and notes prompts read a channel's knowledge and reference files through it; the
-supervisor runs the mirror's refreshes as a job of their own.
+assembly makes the mirror's refreshes a job of their own.
 
 - `reader`: `Sources(web_mirror)` reads the files a prompt is given. `read(sources)` maps each
   source to its text, a path read from disk and a web address from its copy in the mirror, and
@@ -308,7 +308,7 @@ through `render_notes`.
   Claude.
 - `closing`: `QuietOfflineClosingRule(quiet_period, channel_is_live)` is the closing rule of both
   sources: a segment may be closed when its last entry is at least the quiet period old and the
-  channel is not live. `channel_is_live` is a function the supervisor hands in.
+  channel is not live. `channel_is_live` is a function the assembly hands in.
 - `config`: `JournalConfig` is the shape of the `[chat]` and the `[speech]` table:
   `digest_instructions_file` (required), `minutes_between_checks` (default 60) and `quiet_minutes`
   (default 5).
@@ -427,7 +427,7 @@ through `render_notes`.
   `max_digest_characters` (default 100000), which bounds the speech digests and the chat
   digests each on their own, and `max_answers_per_day` (default 200).
 
-### `server`, `config`, `supervisor` and `cli`
+### `server`, `config`, `assembly`, `supervisor` and `cli`
 
 - `server.http`: what any route needs and nothing about one. `ServerConfig` is the `[server]` table:
   `port` (default 8080). `create_app(routes)` returns a Starlette app with those routes, and
@@ -443,44 +443,46 @@ through `render_notes`.
   `[server]`, `[claude]`, `[web_mirror]` and `[backup]` tables, and `[[channels]]`, whose names
   and URLs must be unique ignoring case.
   `load_config(path)` resolves every path against the folder of the config file.
-  `Config.channel(name)` finds a channel or raises `ValueError`. `Config.web_pages` is every web
-  address among the channels' sources, each once. The config says where the data folder is, not
-  how it is laid out.
-- `supervisor`: `run_service(config)` gathers the service's jobs in one list and runs them until a
-  stop signal. A job is a function that returns a coroutine which runs until cancelled: each
+  `Config.channel(name)` finds a channel or raises `ValueError`. The config says where the data
+  folder is, not how it is laid out or how the service is built from it.
+- `assembly`: builds the service from the config, for `run` and for the one-shot commands.
+  `assemble(config)` is an async context manager that yields a `Service`: its `jobs` and its
+  `backup`, a `BackupService` on storage from the environment when there is a `[backup]` table,
+  else `None`. A job is a function that returns a coroutine which runs until cancelled: each
   channel's chat `keep_downloading`, its speech `keep_capturing`, a `keep_consolidating` for its
-  chat and one for its speech, and one job that answers questions (an HTTP client for Nightbot, the
-  `AnswerService` and `keep_serving`). A consolidator is the journal's `Consolidator`, given the
-  source's segments, capture and memory and a closing rule with the quiet period of the source's
-  table; both rules' `channel_is_live` reads `is_live` of the channel's speech capture. The
-  supervisor lays out the data folder: the state is `<data_dir>/state`, and every owner of files
-  gets its folder in it, `chat/<channel>`, `speech/<channel>`, `notes/<channel>`, `answers` and
-  `web-mirror`; the backup's manifest is `<data_dir>/backup-manifest.json`, beside the state. The
-  speech captures share one transcriber, which `_transcriber(http)` builds from the environment on
-  an HTTP client that waits up to 60 s and stays open while the service runs; without the
-  transcriber's variables `run_service` ends before anything else is set up. A speech chunk is 30 s,
-  and an audio stream that ended is reopened after 15 s. All jobs are treated alike: one task each
-  in one task group, all cancelled on SIGINT or SIGTERM, and each cleans up after itself, the
-  captures by interrupting their child process and the server by finishing what is in progress. Any
-  job that fails takes the whole process down, so the platform can restart it.
-  `channel_prompt_composer(config, channel)` builds a channel's prompt composer on its chat and
-  speech folders, its notes and the web mirror's folder, for the answer service and for `replay`.
-  The digest and notes requests read the knowledge through the same `Sources` on that
-  folder. When a channel's sources include a web address there is one more job: an HTTP client and a
-  `WebMirrorService` that keeps refreshing the mirror. With a `[backup]` table there is a
-  `BackupService` on storage from the environment: missing files are restored before any job starts,
-  `keep_uploading` is one more job, and one more upload follows after every job has stopped. A
-  restore that raises ends `run_service` before any job has started. `transcribe_file(audio_file)`
-  opens such a client of its own and returns the file's utterances from the transcriber.
-- `cli`: Typer app with typed options. `replay` prints the prompt of the supervisor's
+  chat and one for its speech, one job that answers questions (an HTTP client for Nightbot, the
+  `AnswerService` and `keep_serving`) and, when a channel's sources include a web address, one
+  that keeps refreshing the mirror on an HTTP client of its own. `web_pages(config)` is every web
+  address among the channels' sources, each once. A consolidator is the journal's `Consolidator`,
+  given the source's segments, capture and memory and a closing rule with the quiet period of the
+  source's table; both rules' `channel_is_live` reads `is_live` of the channel's speech capture.
+  The speech captures share one transcriber from `transcriber()`, an async context manager that
+  builds it from the environment on an HTTP client that waits up to 60 s and stays open until the
+  block ends; `assemble` keeps it open while the service runs, and without the transcriber's or
+  Claude's variables it raises before anything is built. A speech chunk is 30 s, and an audio
+  stream that ended is reopened after 15 s. Assembly also lays out the data folder: the state is
+  `<data_dir>/state`, and every owner of files gets its folder in it, `chat/<channel>`,
+  `speech/<channel>`, `notes/<channel>`, `answers` and `web-mirror`; the backup's manifest is
+  `<data_dir>/backup-manifest.json`, beside the state. `channel_prompt_composer(config, channel)`
+  builds a channel's prompt composer on its chat and speech folders, its notes and the web
+  mirror's folder, for the answer service and for `replay`. The digest and notes requests read the
+  knowledge through the same `Sources` on that folder.
+- `supervisor`: `run_service(config)` assembles the service and runs its jobs until a stop signal.
+  With a backup, missing files are restored before any job starts, `keep_uploading` runs as one
+  more job, and one more upload follows after every job has stopped; a restore that raises ends
+  `run_service` before any job has started. All jobs are treated alike: one task each in one task
+  group, all cancelled on SIGINT or SIGTERM, and each cleans up after itself, the captures by
+  interrupting their child process and the server by finishing what is in progress. Any job that
+  fails takes the whole process down, so the platform can restart it.
+- `cli`: Typer app with typed options. `replay` prints the prompt of the assembly's
   `channel_prompt_composer`, and with `--send` passes the prompt's system blocks, its context blocks
   as the cached user blocks and its question block to `Claude`. It reads the data folder and the web
-  mirror as the service left them and fetches nothing. `run` configures logging and calls
-  `run_service`. `transcribe` prints the utterances that `transcribe_file` returns, or a note on
-  standard error when there are none. `merge <state root> <changes folder>` merges the changes into
-  the state with `state.merge`, needing no config, and prints `replaced`, `created` or `deleted`
-  before each key, or `nothing to change`. In all four, an expected failure, a refused merge
-  included, is printed as `wyndis-ai: <message>` with exit code 1.
+  mirror as the service left them and fetches nothing. `run` configures logging and calls the
+  supervisor's `run_service`. `transcribe` prints the utterances of the assembly's `transcriber()`
+  for the file, or a note on standard error when there are none. `merge <state root> <changes
+  folder>` merges the changes into the state with `state.merge`, needing no config, and prints
+  `replaced`, `created` or `deleted` before each key, or `nothing to change`. In all four, an
+  expected failure, a refused merge included, is printed as `wyndis-ai: <message>` with exit code 1.
 
 ### Files outside the package
 
@@ -518,12 +520,13 @@ through `render_notes`.
   nothing listens to, `test_streamlink` feeds the audio stream by hand, `test_speech_capture`
   replaces the audio stream and the transcriber, `test_state_folder` and `test_state_merge` hold the
   lock from a second thread, as another process would, `test_consolidation` gives the loop a
-  stand-in rule, capture and memory, and `test_supervisor` replaces the page fetch, so no test
-  reaches the network. `tests/listening.py` finds a free port and tells whether one is listened on,
-  for the two tests that open a real listener. `tests/chat_samples.py` builds the chat messages and
-  JSONL lines the tests share, `tests/folders.py` gives a test that builds one owner of files a
-  folder in a state of its own, and `tests/fixtures/chat.jsonl` holds real ChatDownloader line
-  shapes with names, IDs and text replaced.
+  stand-in rule, capture and memory, and `test_supervisor` replaces the page fetch, through the
+  names `assembly` imports, so no test reaches the network. `tests/listening.py` finds a free port
+  and tells whether one is listened on, for the two tests that open a real listener.
+  `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share,
+  `tests/folders.py` gives a test that builds one owner of files a folder in a state of its own, and
+  `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes with names, IDs and text
+  replaced.
 
 ## Design
 
@@ -971,7 +974,7 @@ and the review's `mise` tasks.
   block and so rewrites the digests and the live part after it, about 37 cents an hour, while
   closing at the end only ever appends.
 - The speech capture knows whether the channel is live. Both closing rules ask it, through the
-  supervisor, instead of running a Streamlink check of their own.
+  assembly, instead of running a Streamlink check of their own.
 - Speech has its own digest file, `speech/<channel>/digest.md` in the state, and adds nothing to the
   notes: a transcript does not say who spoke, and the notes are filed by who said what.
 - The speech digest instructions were shaped on two transcripts of the channels. The model wrote

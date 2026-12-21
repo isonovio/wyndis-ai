@@ -11,7 +11,6 @@ from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server.http import ServerConfig
 from wyndis_ai.sources.config import WebMirrorConfig
-from wyndis_ai.sources.reader import is_web_address
 from wyndis_ai.state.backup.config import BackupConfig
 
 
@@ -43,31 +42,15 @@ class Config:
         return matches[0]
 
 
-def _resolve_digest_instructions(journal: JournalConfig, folder: Path) -> JournalConfig:
-    return replace(journal, digest_instructions_file=str(folder / journal.digest_instructions_file))
-
-
-def _resolve(sources: list[str], folder: Path) -> list[str]:
-    return [source if is_web_address(source) else str(folder / source) for source in sources]
-
-
-def _resolve_sources(channel: Channel, folder: Path) -> Channel:
-    return replace(
-        channel,
-        knowledge_files=_resolve(channel.knowledge_files, folder),
-        reference_files=_resolve(channel.reference_files, folder),
-    )
-
-
 def load_config(path: Path) -> Config:
     config = msgspec.toml.decode(path.read_bytes(), type=Config)
     folder = path.resolve().parent
     return replace(
         config,
         data_dir=str(folder / config.data_dir),
-        chat=_resolve_digest_instructions(config.chat, folder),
-        speech=_resolve_digest_instructions(config.speech, folder),
-        notes=replace(config.notes, instructions_file=str(folder / config.notes.instructions_file)),
-        answer=replace(config.answer, instructions_file=str(folder / config.answer.instructions_file)),
-        channels=[_resolve_sources(channel, folder) for channel in config.channels],
+        chat=config.chat.resolved_against(folder),
+        speech=config.speech.resolved_against(folder),
+        notes=config.notes.resolved_against(folder),
+        answer=config.answer.resolved_against(folder),
+        channels=[channel.resolved_against(folder) for channel in config.channels],
     )

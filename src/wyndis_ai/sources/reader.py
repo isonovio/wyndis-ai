@@ -1,11 +1,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from wyndis_ai.core.channel import is_web_address
 from wyndis_ai.sources.web_mirror import WebMirror
-
-
-def is_web_address(source: str) -> bool:
-    return source.startswith("https://")
 
 
 @dataclass(frozen=True)

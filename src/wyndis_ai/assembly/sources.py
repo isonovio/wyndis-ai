@@ -6,8 +6,8 @@ import httpx2
 from wyndis_ai.assembly.state import web_mirror
 from wyndis_ai.client.web import Web
 from wyndis_ai.config import Config
-from wyndis_ai.core.channel import Channel
-from wyndis_ai.sources.reader import Sources, is_web_address
+from wyndis_ai.core.channel import Channel, is_web_address
+from wyndis_ai.sources.reader import Sources
 from wyndis_ai.sources.web_mirror_service import WebMirrorService
 
 _SECONDS_TO_WAIT_FOR_A_WEB_PAGE = 10

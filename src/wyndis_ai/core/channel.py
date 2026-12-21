@@ -1,6 +1,7 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import msgspec
@@ -8,6 +9,10 @@ import msgspec
 _Name = Annotated[str, msgspec.Meta(pattern=r"^[A-Za-z0-9_]+$")]
 _TwitchUrl = Annotated[str, msgspec.Meta(pattern=r"^https://www\.twitch\.tv/[A-Za-z0-9_]+$")]
 _Source = Annotated[str, msgspec.Meta(pattern=r"^(https://[^\s\"<>]+|(?!.*://).+)$")]
+
+
+def is_web_address(source: str) -> bool:
+    return source.startswith("https://")
 
 
 @dataclass(frozen=True)
@@ -35,3 +40,14 @@ class Channel:
     @property
     def sources(self) -> list[str]:
         return [*self.knowledge_files, *self.reference_files]
+
+    def resolved_against(self, folder: Path) -> Self:
+        return replace(
+            self,
+            knowledge_files=_resolved_sources(self.knowledge_files, folder),
+            reference_files=_resolved_sources(self.reference_files, folder),
+        )
+
+
+def _resolved_sources(sources: list[str], folder: Path) -> list[str]:
+    return [source if is_web_address(source) else str(folder / source) for source in sources]

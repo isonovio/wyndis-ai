@@ -33,7 +33,7 @@ async def assemble(config: Config) -> AsyncGenerator[Service]:
     claude = Claude.from_environment(config.claude)
     async with transcriber() as speech_transcriber:
         channel_jobs = [
-            job for channel in config.channels for job in _jobs_of(config, channel, claude, speech_transcriber)
+            job for channel in config.channels for job in _jobs_of_channel(config, channel, claude, speech_transcriber)
         ]
         jobs = [*channel_jobs, partial(answer_questions, config, claude)]
         if web_pages(config):
@@ -41,7 +41,7 @@ async def assemble(config: Config) -> AsyncGenerator[Service]:
         yield Service(jobs, backup_service(config))
 
 
-def _jobs_of(config: Config, channel: Channel, claude: Claude, speech_transcriber: Transcriber) -> list[Job]:
+def _jobs_of_channel(config: Config, channel: Channel, claude: Claude, speech_transcriber: Transcriber) -> list[Job]:
     """A channel's two captures and the consolidator of each."""
     chat = chat_capture(config, channel)
     speech = speech_capture(config, channel, speech_transcriber)

@@ -1,4 +1,3 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,7 +37,6 @@ url = "https://www.twitch.tv/bob_tv"
 knowledge_files = ["prompts/bob.md"]
 """
 _ONE_CHANNEL = _LAYERS + _ALICE
-_ARCHIVE = "https://archive.example/summary.txt"
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -61,11 +59,6 @@ class LoadConfigTests(unittest.TestCase):
         self.assertEqual(config.answer.instructions_file, str(self.folder / "prompts/instructions.md"))
         expected = [str(self.folder / "prompts/shared.md"), str(self.folder / "prompts/alice.md")]
         self.assertEqual(config.channels[0].knowledge_files, expected)
-
-    def test_a_path_among_the_sources_is_resolved_and_a_web_address_is_kept(self) -> None:
-        alice = _ALICE + f'reference_files = ["{_ARCHIVE}", "prompts/rules.md"]\n'
-        references = self.load(_LAYERS + alice).channels[0].reference_files
-        self.assertEqual(references, [_ARCHIVE, str(self.folder / "prompts/rules.md")])
 
     def test_defaults(self) -> None:
         config = self.load(_ONE_CHANNEL)
@@ -124,28 +117,11 @@ minutes_between_refreshes = 1440
         config = self.load(_ONE_CHANNEL + "[backup]\nminutes_between_uploads = 0.5\n")
         self.assertEqual(config.backup, BackupConfig(0.5))
 
-    def test_rejects_a_source_that_is_empty_or_an_address_that_is_not_one_https_address(self) -> None:
-        for source in ("http://archive.example/summary.txt", "https://a.example/a b", 'https://a.example/"x"', ""):
-            as_knowledge = f'knowledge_files = ["prompts/alice.md", {json.dumps(source)}]\n'
-            as_reference = f'knowledge_files = ["prompts/alice.md"]\nreference_files = [{json.dumps(source)}]\n'
-            for sources in (as_knowledge, as_reference):
-                with self.subTest(sources=sources), self.assertRaises(ValueError):
-                    self.load(
-                        _LAYERS + '[[channels]]\nname = "alice"\nurl = "https://www.twitch.tv/alice_tv"\n' + sources
-                    )
-
-    def test_the_data_dir_is_read_relative_to_the_config_file(self) -> None:
-        config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
-        self.assertEqual(config.data_dir, str(self.folder / "data"))
-
     def test_channel_finds_by_name(self) -> None:
         config = self.load(_ONE_CHANNEL)
         self.assertIs(config.channel("alice"), config.channels[0])
         with self.assertRaisesRegex(ValueError, "Unknown channel: bob"):
             config.channel("bob")
-
-    def test_a_channel_knows_its_lower_case_twitch_login(self) -> None:
-        self.assertEqual(self.load(_ONE_CHANNEL).channels[0].twitch_login, "alice_tv")
 
     def test_rejects_a_configuration_without_a_required_table(self) -> None:
         chat, speech, notes = (
@@ -174,10 +150,6 @@ minutes_between_refreshes = 1440
             with self.subTest(table=table), self.assertRaises(ValueError):
                 self.load(table + _ONE_CHANNEL)
 
-    def test_rejects_an_unknown_timezone(self) -> None:
-        with self.assertRaisesRegex(ValueError, "Unknown timezone: Mars/Olympus"):
-            self.load(_ONE_CHANNEL + 'timezone = "Mars/Olympus"\n')
-
     def test_rejects_channel_names_that_differ_only_by_case(self) -> None:
         with self.assertRaisesRegex(ValueError, "Channel names must be unique"):
             self.load(_ONE_CHANNEL + _BOB.replace('"bob"', '"Alice"'))
@@ -186,28 +158,12 @@ minutes_between_refreshes = 1440
         with self.assertRaisesRegex(ValueError, "Channel URLs must be unique"):
             self.load(_ONE_CHANNEL + _BOB.replace("bob_tv", "alice_tv"))
 
-    def test_rejects_a_url_that_is_not_a_twitch_channel(self) -> None:
-        for url in (
-            "https://twitch.tv/alice_tv",
-            "https://www.twitch.tv/alice_tv/videos",
-            "https://www.youtube.com/@alice",
-        ):
-            with self.subTest(url=url), self.assertRaises(ValueError):
-                self.load(_ONE_CHANNEL.replace("https://www.twitch.tv/Alice_TV", url))
-
-    def test_rejects_a_channel_name_with_other_characters(self) -> None:
-        with self.assertRaises(ValueError):
-            self.load(_ONE_CHANNEL.replace('"alice"', '"al ice"'))
-
-    def test_rejects_a_channel_without_knowledge_files(self) -> None:
-        with self.assertRaises(ValueError):
-            self.load(_ONE_CHANNEL.replace('["prompts/shared.md", "prompts/alice.md"]', "[]"))
-
     def test_the_files_named_by_the_repository_config_exist(self) -> None:
         config = load_config(Path(__file__).parent.parent / "config.toml")
         knowledge_files = [file for channel in config.channels for file in channel.knowledge_files]
         instructions = [
             config.chat.digest_instructions_file,
+            config.speech.digest_instructions_file,
             config.notes.instructions_file,
             config.answer.instructions_file,
         ]

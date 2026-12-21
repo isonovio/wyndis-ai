@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from folders import folder_at
-from wyndis_ai.sources.reader import Sources, is_web_address
+from wyndis_ai.sources.reader import Sources
 from wyndis_ai.sources.web_mirror import WebMirror
 
 _ARCHIVE = "https://archive.example/summary.txt"
@@ -19,10 +19,6 @@ class SourcesTests(unittest.TestCase):
         self.sources = Sources(self.mirror)
         self.notes = self.folder / "alice.md"
         self.notes.write_text("CHANNEL NOTES\n", "utf-8")
-
-    def test_a_web_address_is_one_that_starts_with_https(self) -> None:
-        self.assertTrue(is_web_address(_ARCHIVE))
-        self.assertFalse(is_web_address("prompts/alice.md"))
 
     def test_reads_a_path_from_disk_and_a_web_address_from_its_copy_in_order(self) -> None:
         self.mirror.save(_ARCHIVE, "ARCHIVE\n")

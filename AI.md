@@ -87,9 +87,11 @@ table; `journal` owns the one that `[chat]` and `[speech]` share.
   (`https://www.twitch.tv/<login>`), `knowledge_files` (at least one source, for every prompt),
   `reference_files` (sources for the answer prompt only, none by default) and `timezone` (IANA name,
   default `UTC`). A source is a path, or the `https://` address of a web page without spaces, quotes
-  or angle brackets; a source with any other `://` is refused. `zone_info` is the `ZoneInfo`,
-  `twitch_login` the lower-case login from the URL and `sources` both lists in order. Reading a
-  source is not done here but by `sources.reader`.
+  or angle brackets; a source with any other `://` is refused, and `is_web_address(source)` is
+  whether it starts with `https://`. `zone_info` is the `ZoneInfo`, `twitch_login` the lower-case
+  login from the URL and `sources` both lists in order. `resolved_against(folder)` is the channel
+  with each path among its sources joined to the folder and each web address kept. Reading a source
+  is not done here but by `sources.reader`.
 
 ### `client`: external programs and services
 
@@ -224,7 +226,7 @@ assembly makes the mirror's refreshes a job of their own.
 - `reader`: `Sources(web_mirror)` reads the files a prompt is given. `read(sources)` maps each
   source to its text, a path read from disk and a web address from its copy in the mirror, and
   `texts(sources)` is those texts in order. A page not mirrored yet, or any empty text, is left
-  out; a missing file raises. `is_web_address(source)` is whether it starts with `https://`.
+  out; a missing file raises.
 - `web_mirror`: `WebMirror(folder)` is one folder of local copies of web pages, a file per address,
   the whole address percent-encoded so it is always one path component. `save(url, text)` writes the
   text without the blank lines around it, in one rename and without the lock, since only the mirror
@@ -265,6 +267,7 @@ through `render_notes`.
   the name and in the order the mapping gives; a subject without notes is left out. Nothing in it
   depends on the question, so it stays the same until notes are written.
 - `config`: `NotesConfig` is the `[notes]` table: `instructions_file` (required).
+  `resolved_against(folder)` joins the file to the folder.
 
 ### `journal`: segments of timestamped entries and their digest
 
@@ -311,7 +314,7 @@ through `render_notes`.
   channel is not live. `channel_is_live` is a function the assembly hands in.
 - `config`: `JournalConfig` is the shape of the `[chat]` and the `[speech]` table:
   `digest_instructions_file` (required), `minutes_between_checks` (default 60) and `quiet_minutes`
-  (default 5).
+  (default 5). `resolved_against(folder)` joins the file to the folder.
 
 ### `records`: the lines of chat and speech segments
 
@@ -425,7 +428,8 @@ through `render_notes`.
   Once the day's records reach `max_answers_per_day` it answers nothing more that day.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
   `max_digest_characters` (default 100000), which bounds the speech digests and the chat
-  digests each on their own, and `max_answers_per_day` (default 200).
+  digests each on their own, and `max_answers_per_day` (default 200). `resolved_against(folder)`
+  joins the file to the folder.
 
 ### `server`, `config`, `assembly`, `supervisor` and `cli`
 
@@ -442,7 +446,8 @@ through `render_notes`.
   the optional
   `[server]`, `[claude]`, `[web_mirror]` and `[backup]` tables, and `[[channels]]`, whose names
   and URLs must be unique ignoring case.
-  `load_config(path)` resolves every path against the folder of the config file.
+  `load_config(path)` joins `data_dir` to the folder of the config file and has each table and
+  channel resolve its own paths against it, so it names none of their fields.
   `Config.channel(name)` finds a channel or raises `ValueError`. The config says where the data
   folder is, not how it is laid out or how the service is built from it.
 - `assembly`: builds the service from the config, for `run` and for the one-shot commands, one

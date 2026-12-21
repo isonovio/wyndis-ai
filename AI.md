@@ -163,58 +163,64 @@ They know nothing of segments, channels or prompts.
 ### `state`: the state folder, its backup and merges into it
 
 - `folder`: `State(root)` is a folder that holds a program's state. It only resolves paths: how each
-  file is read and written is up to the code that owns it. A file is named by its key, its path
-  inside the root with `/` separators. `is_valid_key(key)` is false for a key with an empty part or
-  a part that starts with a dot, which covers `..`, absolute paths and the state's own dot files;
-  `file_of(key)` returns the path of a valid key and raises `ValueError` for any other, and
-  `key_of(file)` turns a path back into its key. `keys()` lists the files of the state, leaving out
-  dot files. `folder(key)` returns a `Folder`, which the code that owns the files in it gets instead
-  of a path; `Folder.file(name)` resolves a name inside it by the same rules. `lock()` holds an
-  exclusive `flock` on `<root>/.state.lock`, which every process on the same disk takes on the same
-  file; it waits until the lock is free. `delete(key)` removes a file and records the deletion under
-  `<root>/.deleted/<key>`; `deleted_keys()` lists the records and `forget_deletion(key)` removes
-  one.
+  file is read and written is up to the code that owns it. It holds two kinds of files. A state
+  file is the program's data: it is named by its path, its place inside the root with `/`
+  separators, and it is what `paths()` lists, the backup copies and a merge changes. A bookkeeping
+  file is kept about the state files: the lock, the deletion records and the partial files, all dot
+  files inside the root, and the backup's manifest beside it. In code a `Path` on disk is a `file`
+  or a `folder` and a `str` place inside a state is a `path`, while a bookkeeping file is named by
+  its role and never a bare `file`. `is_valid_path(path)` is false for a path with an empty part or
+  a part that starts with a dot, which covers `..`, absolute paths and the dot files;
+  `file_of(path)` returns the file of a valid path and raises `ValueError` for any other, and
+  `path_of(file)` turns a file back into its path. `paths()` lists the state files, leaving out dot
+  files. `folder(path)` returns a `Folder`, which the code that owns the files in it gets instead of
+  the whole state: `Folder.root` is the folder on disk and `Folder.file(path)` resolves a path
+  inside it by the same rules. `lock()` holds an exclusive `flock` on `<root>/.state.lock`, which
+  every process on the same disk takes on the same file; it waits until the lock is free.
+  `delete(path)` removes a file and records the deletion under `<root>/.deleted/<path>`;
+  `deleted_paths()` lists the records and `forget_deletion(path)` removes one.
 - `files`: helpers that the owners of files choose from. `write_in_one_rename(file, content)`
   creates the folder if need be, writes the content to `partial_file_for(file)`, the dot file
   `.<name>.partial` beside it, and renames that into place. `read_text(file)` returns a file's text,
   empty for a missing file; since anyone may have edited the file, bytes that are not UTF-8 read as
   replacement characters, with a warning, and a file rewritten from that text is valid UTF-8 again.
 - `merge`: changes to a state from outside the service.
-  - `Changes.read(folder)` reads a folder of changes: `fingerprints.json` maps each key to the
+  - `Changes.read(folder)` reads a folder of changes: `fingerprints.json` maps each path to the
     SHA-256 of its file as the changes found it, or null for a file that did not exist, and
-    `files/<key>` holds the content each key is to have. A key without a file there is to be
+    `files/<path>` holds the content each path is to have. A path without a file there is to be
     deleted, and a file there that the fingerprints do not list makes the read fail with
     `MergeError`. `fingerprint_of(file)` is that SHA-256 in hex, or None for a missing file.
-  - `merge(state, changes)` raises `MergeError`, naming the files and changing nothing, when a key
-    is not a valid key, or, under the state's lock, when a file it changes has a fingerprint that
+  - `merge(state, changes)` raises `MergeError`, naming the files and changing nothing, when a path
+    is not a valid path, or, under the state's lock, when a file it changes has a fingerprint that
     differs from the one the changes found. Otherwise, still under the lock, it writes each replaced
     or created file in one rename and deletes the removed ones through `State.delete`. It returns
-    `Merged`, the keys replaced, created and deleted. A file whose new content is the content it had
-    is neither checked nor written, so the changes may carry every file, including ones the service
-    has changed since. It knows nothing of what the files hold, so the readers skip what they cannot
-    use, and nothing of the backup.
-- `backup`: the state mirrored to a bucket, key for key.
-  - `manifest`: `FileState` is a file's size and modification time. `Manifest.load(file)` reads what
-    was synced: for each key, the `FileState` the file had when it was last uploaded or restored. A
-    missing manifest is empty, and an unreadable one is empty with a warning, which only costs
-    uploading everything again. `unsynced(states)` returns the states that differ from the recorded
-    ones; `record(key, state)` and `keep_only(keys)` change it, `forget(key)` drops one key, and
-    `save()` writes it in one rename. `has_been_saved()` tells whether the file is on disk, readable
-    or not. The manifest lives outside the state it describes.
+    `Merged`, the paths replaced, created and deleted. A file whose new content is the content it
+    had is neither checked nor written, so the changes may carry every file, including ones the
+    service has changed since. It knows nothing of what the files hold, so the readers skip what
+    they cannot use, and nothing of the backup.
+- `backup`: the state mirrored to a bucket, each file under its path as the object's key.
+  - `manifest`: `FileStamp` is a file's size and modification time. `Manifest.load(location)` reads
+    the manifest saved at `location`: its `stamps` map each path to the `FileStamp` the file had
+    when it was last uploaded or restored. A missing manifest is empty, and an unreadable one is
+    empty with a warning, which only costs uploading everything again. `unsynced(stamps)` returns
+    the stamps that differ from the recorded ones; `record(path, stamp)` and `keep_only(paths)`
+    change them, `forget(path)` drops one, and `save()` writes the manifest in one rename.
+    `has_been_saved()` tells whether it is on disk, readable or not. The manifest lives outside the
+    state it describes.
   - `service`: `BackupService` holds the `State`, the storage, the manifest and
     `seconds_between_uploads`, and never takes the lock. `upload_changed_files()` first carries out
-    the recorded deletions: for each key whose file is still gone it deletes the object and forgets
-    the key, and it then forgets the deletion either way, since a file written again after its
-    deletion is simply uploaded. Then it uploads every unsynced file among the state's keys and
-    records it with the state it had when scanned, so a file that grew during its upload is uploaded
+    the recorded deletions: for each path whose file is still gone it deletes the object and forgets
+    the path, and it then forgets the deletion either way, since a file written again after its
+    deletion is simply uploaded. Then it uploads every unsynced file among the state's paths and
+    records it with the stamp it had when scanned, so a file that grew during its upload is uploaded
     again next time; a file gone since it was listed or scanned is skipped.
     `restore_missing_files()` lists the bucket, forgets the manifest entries of objects that are
-    gone, downloads every object with a valid key, no file and no recorded deletion, through a
-    partial file, and saves the manifest. It raises `ObjectStorageError` in the two cases the Backup
-    design names: a download fails, or the bucket cannot be listed and the manifest has never been
-    saved. With a saved manifest, a bucket that cannot be listed is logged as an error and nothing
-    is restored. `keep_uploading()` sleeps and uploads. A failed upload or deletion is logged and
-    left for a later pass.
+    gone, downloads every object whose key is a valid path with no file and no recorded deletion,
+    through a partial file, and saves the manifest. It raises `ObjectStorageError` in the two cases
+    the Backup design names: a download fails, or the bucket cannot be listed and the manifest has
+    never been saved. With a saved manifest, a bucket that cannot be listed is logged as an error
+    and nothing is restored. `keep_uploading()` sleeps and uploads. A failed upload or deletion is
+    logged and left for a later pass.
   - `config`: `BackupConfig` is the optional `[backup]` table: `minutes_between_uploads` (default
     5). The table being there is what turns the backup on.
 
@@ -446,7 +452,7 @@ through `render_notes`.
   the optional
   `[server]`, `[claude]`, `[web_mirror]` and `[backup]` tables, and `[[channels]]`, whose names
   and URLs must be unique ignoring case.
-  `load_config(path)` joins `data_dir` to the folder of the config file and has each table and
+  `load_config(file)` joins `data_dir` to the folder of the config file and has each table and
   channel resolve its own paths against it, so it names none of their fields.
   `Config.channel(name)` finds a channel or raises `ValueError`. The config says where the data
   folder is, not how it is laid out or how the service is built from it.
@@ -504,8 +510,8 @@ through `render_notes`.
   - `transcribe`: prints the utterances of `assembly.speech`'s `transcriber()` for the file, or a
     note on standard error when there are none.
   - `merge`: `merge <state root> <changes folder>` merges the changes into the state with
-    `state.merge`, needing no config, and prints `replaced`, `created` or `deleted` before each key,
-    or `nothing to change`.
+    `state.merge`, needing no config, and prints `replaced`, `created` or `deleted` before each
+    path, or `nothing to change`.
 
 ### Files outside the package
 
@@ -752,7 +758,7 @@ through `render_notes`.
 ### Backup
 
 - Storage is a Tigris bucket, the S3-compatible object storage built into Fly. The disk stays the
-  working copy and the bucket mirrors the state under the same keys.
+  working copy and the bucket mirrors the state, each file under its path.
 - Changed files are uploaded every `minutes_between_uploads` and once more at shutdown, after
   chat-downloader has exited. A file counts as changed when its size or modification time differs
   from what the manifest recorded at its last upload.
@@ -878,7 +884,7 @@ and the review's `mise` tasks.
 - A push copies every pulled file that is still there, with each pulled file's fingerprint as it was
   pulled and none for a new file, into a folder of changes on the machine, and runs
   `wyndis-ai merge <data_dir>/state <folder>` there. The merge knows nothing of the review, notes,
-  digests or the backup: it takes any valid key of the state, so what a review covers is the pull's
+  digests or the backup: it takes any valid path of the state, so what a review covers is the pull's
   choice, and the readers skip a file they cannot use. A file pushed as pulled is left alone. Under
   the state's lock it refuses every change if any file it changes is no longer as pulled; otherwise
   it replaces each edited file in one rename and deletes a pulled file missing from the push,

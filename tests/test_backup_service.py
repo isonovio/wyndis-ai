@@ -8,7 +8,7 @@ import obstore
 from obstore.store import MemoryStore, S3Store
 
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
-from wyndis_ai.state.backup.manifest import FileState, Manifest
+from wyndis_ai.state.backup.manifest import FileStamp, Manifest
 from wyndis_ai.state.backup.service import BackupService
 from wyndis_ai.state.files import partial_file_for
 from wyndis_ai.state.folder import State
@@ -62,8 +62,8 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
         manifest = Manifest.load(self.manifest_file)
         return BackupService(self.state, storage or self.storage, manifest, seconds_between_uploads)
 
-    def write(self, key: str, content: bytes) -> Path:
-        file = self.data / key
+    def write(self, path: str, content: bytes) -> Path:
+        file = self.data / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(content)
         return file
@@ -77,10 +77,10 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
         return target.read_bytes()
 
     def files(self) -> list[str]:
-        return sorted(path.relative_to(self.data).as_posix() for path in self.data.rglob("*") if path.is_file())
+        return sorted(file.relative_to(self.data).as_posix() for file in self.data.rglob("*") if file.is_file())
 
-    def delete_on_purpose(self, key: str) -> None:
-        self.state.delete(key)
+    def delete_on_purpose(self, path: str) -> None:
+        self.state.delete(path)
 
 
 class UploadTests(BackupServiceTests):
@@ -94,8 +94,8 @@ class UploadTests(BackupServiceTests):
             await service.upload_changed_files()
         self.assertEqual(logs.output, [f"INFO:{_LOGGER}:{_NOTES}: deleted"])
         self.assertEqual(await self.storage.list_keys(), [_SEGMENT])
-        self.assertEqual(self.state.deleted_keys(), [])
-        self.assertNotIn(_NOTES, Manifest.load(self.manifest_file).synced)
+        self.assertEqual(self.state.deleted_paths(), [])
+        self.assertNotIn(_NOTES, Manifest.load(self.manifest_file).stamps)
 
     async def test_keeps_the_copy_of_a_file_written_again_after_its_deletion(self) -> None:
         self.write(_NOTES, b"2026-12-01 10:00 likes tea\n")
@@ -105,7 +105,7 @@ class UploadTests(BackupServiceTests):
         self.write(_NOTES, b"2026-12-09 10:00 likes coffee\n")
         await service.upload_changed_files()
         self.assertEqual(await self.stored_content(_NOTES), b"2026-12-09 10:00 likes coffee\n")
-        self.assertEqual(self.state.deleted_keys(), [])
+        self.assertEqual(self.state.deleted_paths(), [])
 
     async def test_a_failed_deletion_is_logged_and_tried_again_on_the_next_pass(self) -> None:
         self.write(_NOTES, b"x\n")
@@ -113,16 +113,16 @@ class UploadTests(BackupServiceTests):
         with self.assertLogs(_LOGGER, "WARNING") as logs:
             await self.service(storage=_storage_nothing_listens_to()).upload_changed_files()
         self.assertIn(f"{_NOTES}: deletion failed and will be retried", logs.output[0])
-        self.assertEqual(self.state.deleted_keys(), [_NOTES])
+        self.assertEqual(self.state.deleted_paths(), [_NOTES])
 
     async def test_a_file_gone_since_it_was_listed_is_skipped(self) -> None:
-        with patch.object(State, "keys", return_value=[_NOTES]):
+        with patch.object(State, "paths", return_value=[_NOTES]):
             await self.service().upload_changed_files()
         self.assertEqual(self.uploaded, [])
 
     async def test_a_file_gone_since_the_scan_is_skipped(self) -> None:
-        gone = {_NOTES: FileState(1, 1)}
-        with patch.object(BackupService, "_file_states", return_value=gone):
+        gone = {_NOTES: FileStamp(1, 1)}
+        with patch.object(BackupService, "_file_stamps", return_value=gone):
             await self.service().upload_changed_files()
         self.assertEqual(self.uploaded, [_NOTES])
         self.assertEqual(await self.storage.list_keys(), [])

@@ -12,7 +12,7 @@ class WebMirror:
 
     @property
     def root(self) -> Path:
-        return self.folder.path
+        return self.folder.root
 
     def read(self, url: str) -> str:
         return read_text(self._file_of(url)).strip()

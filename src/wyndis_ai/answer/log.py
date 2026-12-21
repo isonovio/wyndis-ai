@@ -24,7 +24,7 @@ class AnswerLog:
 
     @property
     def root(self) -> Path:
-        return self.folder.path
+        return self.folder.root
 
     def append(self, record: AnswerRecord) -> None:
         self.root.mkdir(parents=True, exist_ok=True)

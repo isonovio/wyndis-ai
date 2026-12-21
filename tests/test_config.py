@@ -46,9 +46,9 @@ class LoadConfigTests(unittest.TestCase):
         self.folder = Path(temp.name).resolve()
 
     def load(self, text: str) -> Config:
-        path = self.folder / "config.toml"
-        path.write_text(text, "utf-8")
-        return load_config(path)
+        file = self.folder / "config.toml"
+        file.write_text(text, "utf-8")
+        return load_config(file)
 
     def test_paths_are_resolved_against_the_folder_of_the_config_file(self) -> None:
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)

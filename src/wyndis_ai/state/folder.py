@@ -8,36 +8,36 @@ _LOCK_FILE = ".state.lock"
 _DELETIONS_FOLDER = ".deleted"
 
 
-def _is_plain_relative_path(name: str) -> bool:
-    return all(part and not part.startswith(".") for part in name.split("/"))
+def _is_plain_relative_path(path: str) -> bool:
+    return all(part and not part.startswith(".") for part in path.split("/"))
 
 
 @dataclass(frozen=True)
 class State:
-    """A folder that holds a program's state, whose files are named by keys: their paths inside it with `/`
-    separators. A name that starts with a dot is the state's own working file and never one of its files. How each
-    file is read and written is up to the code that owns it, which takes the lock around a change that must not
-    interleave with another process's."""
+    """A folder that holds a program's state, whose files are named by their paths inside it with `/` separators. A
+    name that starts with a dot is one of the state's bookkeeping files and never one of its files. How each file is
+    read and written is up to the code that owns it, which takes the lock around a change that must not interleave
+    with another process's."""
 
     root: Path
 
-    def is_valid_key(self, key: str) -> bool:
-        return _is_plain_relative_path(key)
+    def is_valid_path(self, path: str) -> bool:
+        return _is_plain_relative_path(path)
 
-    def file_of(self, key: str) -> Path:
-        if not self.is_valid_key(key):
-            raise ValueError(f"not a key of a file in the state: {key!r}")
-        return self.root / key
+    def file_of(self, path: str) -> Path:
+        if not self.is_valid_path(path):
+            raise ValueError(f"not a path of a file in the state: {path!r}")
+        return self.root / path
 
-    def key_of(self, file: Path) -> str:
+    def path_of(self, file: Path) -> str:
         return file.relative_to(self.root).as_posix()
 
-    def keys(self) -> list[str]:
-        keys = (self.key_of(path) for path in self.root.rglob("*") if path.is_file())
-        return sorted(key for key in keys if self.is_valid_key(key))
+    def paths(self) -> list[str]:
+        paths = (self.path_of(file) for file in self.root.rglob("*") if file.is_file())
+        return sorted(path for path in paths if self.is_valid_path(path))
 
-    def folder(self, key: str) -> "Folder":
-        return Folder(self, self.file_of(key))
+    def folder(self, path: str) -> "Folder":
+        return Folder(self, self.file_of(path))
 
     @contextmanager
     def lock(self) -> Generator[None]:
@@ -47,29 +47,29 @@ class State:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             yield
 
-    def delete(self, key: str) -> None:
+    def delete(self, path: str) -> None:
         """Removes the file and records that it was deleted on purpose, until the record is forgotten."""
-        self.file_of(key).unlink()
-        record = self.root / _DELETIONS_FOLDER / key
+        self.file_of(path).unlink()
+        record = self.root / _DELETIONS_FOLDER / path
         record.parent.mkdir(parents=True, exist_ok=True)
         record.touch()
 
-    def deleted_keys(self) -> list[str]:
+    def deleted_paths(self) -> list[str]:
         records = self.root / _DELETIONS_FOLDER
         return sorted(record.relative_to(records).as_posix() for record in records.rglob("*") if record.is_file())
 
-    def forget_deletion(self, key: str) -> None:
-        (self.root / _DELETIONS_FOLDER / key).unlink(missing_ok=True)
+    def forget_deletion(self, path: str) -> None:
+        (self.root / _DELETIONS_FOLDER / path).unlink(missing_ok=True)
 
 
 @dataclass(frozen=True)
 class Folder:
-    """A folder in a state, handed to the code that owns the files in it, which names them relative to it."""
+    """A folder in a state, handed to the code that owns the files in it, which names them by their paths in it."""
 
     state: State
-    path: Path
+    root: Path
 
-    def file(self, name: str) -> Path:
-        if not _is_plain_relative_path(name):
-            raise ValueError(f"not a name of a file in the folder: {name!r}")
-        return self.path / name
+    def file(self, path: str) -> Path:
+        if not _is_plain_relative_path(path):
+            raise ValueError(f"not a path of a file in the folder: {path!r}")
+        return self.root / path

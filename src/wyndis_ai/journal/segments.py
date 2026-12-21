@@ -58,7 +58,7 @@ class Segments[Entry: Timestamped]:
 
     @property
     def root(self) -> Path:
-        return self.folder.path
+        return self.folder.root
 
     @property
     def digest_file(self) -> Path:
@@ -66,8 +66,8 @@ class Segments[Entry: Timestamped]:
 
     def before(self, moment: datetime) -> list[Segment[Entry]]:
         """Segments started at or before `moment`, oldest first."""
-        paths = sorted(self._segments_folder.glob("*.jsonl"))
-        return [Segment(path, self.parse_entry) for path in paths if path.stem <= _stem(moment)]
+        files = sorted(self._segments_folder.glob("*.jsonl"))
+        return [Segment(file, self.parse_entry) for file in files if file.stem <= _stem(moment)]
 
     def start_segment(self, moment: datetime) -> Segment[Entry]:
         self._segments_folder.mkdir(parents=True, exist_ok=True)

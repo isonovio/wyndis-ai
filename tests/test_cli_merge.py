@@ -23,19 +23,19 @@ class MergeTests(unittest.TestCase):
         self.write(_VIEWER_NOTES, b"2026-12-01 10:00 likes tea\n")
         self.write(_TOPIC_NOTES, b"2026-12-01 10:00 streams on Sundays\n")
 
-    def write(self, key: str, content: bytes) -> None:
-        file = self.state_root / key
+    def write(self, path: str, content: bytes) -> None:
+        file = self.state_root / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(content)
 
     def changes_of(self, contents: dict[str, bytes | None]) -> None:
-        before = {key: fingerprint_of(self.state_root / key) for key in contents}
+        before = {path: fingerprint_of(self.state_root / path) for path in contents}
         self.changes.mkdir()
         (self.changes / "fingerprints.json").write_text(json.dumps(before), "utf-8")
-        for key, content in contents.items():
+        for path, content in contents.items():
             if content is not None:
-                (self.changes / "files" / key).parent.mkdir(parents=True, exist_ok=True)
-                (self.changes / "files" / key).write_bytes(content)
+                (self.changes / "files" / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.changes / "files" / path).write_bytes(content)
 
     def merge(self) -> Result:
         return CliRunner().invoke(app, ["merge", str(self.state_root), str(self.changes)])

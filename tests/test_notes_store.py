@@ -28,7 +28,7 @@ class NotesTests(unittest.TestCase):
         self.notes = Notes(folder_at(self.root), UTC)
 
     def files(self) -> list[str]:
-        return sorted(path.relative_to(self.root).as_posix() for path in self.root.rglob("*") if path.is_file())
+        return sorted(file.relative_to(self.root).as_posix() for file in self.root.rglob("*") if file.is_file())
 
     def test_without_files_there_are_no_topics_and_nothing_to_read(self) -> None:
         self.assertEqual(self.notes.topics(), [])

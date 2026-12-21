@@ -42,9 +42,9 @@ class Config:
         return matches[0]
 
 
-def load_config(path: Path) -> Config:
-    config = msgspec.toml.decode(path.read_bytes(), type=Config)
-    folder = path.resolve().parent
+def load_config(file: Path) -> Config:
+    config = msgspec.toml.decode(file.read_bytes(), type=Config)
+    folder = file.resolve().parent
     return replace(
         config,
         data_dir=str(folder / config.data_dir),

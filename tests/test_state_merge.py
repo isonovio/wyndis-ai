@@ -32,19 +32,19 @@ class MergeTests(unittest.TestCase):
         self.changes_folder = Path(temp.name) / "changes"
         self.state = State(self.root)
 
-    def write(self, key: str, content: bytes) -> None:
-        file = self.root / key
+    def write(self, path: str, content: bytes) -> None:
+        file = self.root / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(content)
 
-    def fingerprints(self, *keys: str) -> dict[str, str | None]:
-        return {key: fingerprint_of(self.root / key) for key in keys}
+    def fingerprints(self, *paths: str) -> dict[str, str | None]:
+        return {path: fingerprint_of(self.root / path) for path in paths}
 
     def changes(self, fingerprints_before: dict[str, str | None], contents: dict[str, bytes]) -> Changes:
         self.changes_folder.mkdir()
         (self.changes_folder / "fingerprints.json").write_text(json.dumps(fingerprints_before), "utf-8")
-        for key, content in contents.items():
-            file = self.changes_folder / "files" / key
+        for path, content in contents.items():
+            file = self.changes_folder / "files" / path
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(content)
         return Changes.read(self.changes_folder)
@@ -83,7 +83,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(merged, Merged(replaced=[], created=[], deleted=[_VIEWER]))
         self.assertFalse((self.root / _VIEWER).exists())
         self.assertTrue((self.root / _TOPIC).exists())
-        self.assertEqual(self.state.deleted_keys(), [_VIEWER])
+        self.assertEqual(self.state.deleted_paths(), [_VIEWER])
 
     def test_refuses_every_change_when_a_file_it_changes_changed_since(self) -> None:
         self.write(_VIEWER, b"2026-12-01 10:00 likes tea\n")
@@ -109,7 +109,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(merged, Merged(replaced=[], created=[segment, badly_named, _VIEWER], deleted=[]))
         self.assertEqual((self.root / _VIEWER).read_bytes(), b"\xff")
 
-    def test_refuses_what_is_not_a_key_of_a_file_in_the_state(self) -> None:
+    def test_refuses_what_is_not_a_path_of_a_file_in_the_state(self) -> None:
         refused = [
             "",
             "/etc/hosts",
@@ -118,10 +118,10 @@ class MergeTests(unittest.TestCase):
             "notes//topics/schedule.md",
             "notes/alice/viewers/../../../config.toml",
         ]
-        for key in refused:
-            with self.subTest(key):
-                changes = Changes(self.changes_folder, {key: None, _TOPIC: None})
-                with self.assertRaisesRegex(MergeError, "^not a key of a file in the state, so nothing was merged: "):
+        for path in refused:
+            with self.subTest(path):
+                changes = Changes(self.changes_folder, {path: None, _TOPIC: None})
+                with self.assertRaisesRegex(MergeError, "^not a path of a file in the state, so nothing was merged: "):
                     merge(self.state, changes)
         self.assertFalse(self.root.exists())
 

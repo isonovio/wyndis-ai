@@ -10,7 +10,7 @@ from wyndis_ai.state.files import write_in_one_rename
 _LOG = logging.getLogger(__name__)
 
 
-class FileState(msgspec.Struct, frozen=True):
+class FileStamp(msgspec.Struct, frozen=True):
     size: int
     modified_ns: int
 
@@ -22,34 +22,36 @@ class FileState(msgspec.Struct, frozen=True):
 
 @dataclass(frozen=True)
 class Manifest:
-    file: Path
-    synced: dict[str, FileState]
+    """The stamp each file of a state had when it was last uploaded or restored, saved at `location`."""
+
+    location: Path
+    stamps: dict[str, FileStamp]
 
     @classmethod
-    def load(cls, file: Path) -> Self:
-        if not file.exists():
-            return cls(file, {})
+    def load(cls, location: Path) -> Self:
+        if not location.exists():
+            return cls(location, {})
         try:
-            return cls(file, msgspec.json.decode(file.read_bytes(), type=dict[str, FileState]))
+            return cls(location, msgspec.json.decode(location.read_bytes(), type=dict[str, FileStamp]))
         except msgspec.DecodeError as error:
-            _LOG.warning("%s is unreadable, so every file will be uploaded again: %s", file.name, error)
-            return cls(file, {})
+            _LOG.warning("%s is unreadable, so every file will be uploaded again: %s", location.name, error)
+            return cls(location, {})
 
     def has_been_saved(self) -> bool:
-        return self.file.exists()
+        return self.location.exists()
 
     def save(self) -> None:
-        write_in_one_rename(self.file, msgspec.json.encode(self.synced))
+        write_in_one_rename(self.location, msgspec.json.encode(self.stamps))
 
-    def unsynced(self, states: dict[str, FileState]) -> dict[str, FileState]:
-        return {key: state for key, state in states.items() if self.synced.get(key) != state}
+    def unsynced(self, stamps: dict[str, FileStamp]) -> dict[str, FileStamp]:
+        return {path: stamp for path, stamp in stamps.items() if self.stamps.get(path) != stamp}
 
-    def record(self, key: str, state: FileState) -> None:
-        self.synced[key] = state
+    def record(self, path: str, stamp: FileStamp) -> None:
+        self.stamps[path] = stamp
 
-    def keep_only(self, keys: set[str]) -> None:
-        for key in self.synced.keys() - keys:
-            del self.synced[key]
+    def keep_only(self, paths: set[str]) -> None:
+        for path in self.stamps.keys() - paths:
+            del self.stamps[path]
 
-    def forget(self, key: str) -> None:
-        self.synced.pop(key, None)
+    def forget(self, path: str) -> None:
+        self.stamps.pop(path, None)

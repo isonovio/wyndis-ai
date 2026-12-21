@@ -46,7 +46,7 @@ class Notes:
 
     @property
     def root(self) -> Path:
-        return self.folder.path
+        return self.folder.root
 
     def topics(self) -> list[Topic]:
         files = sorted((self.root / "topics").glob("*.md"))

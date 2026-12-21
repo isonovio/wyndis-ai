@@ -93,8 +93,8 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.config = replace(self.config, backup=BackupConfig(minutes))
         self.replace("wyndis_ai.client.object_storage.ObjectStorage.from_environment", lambda: self.storage)
 
-    def write(self, key: str) -> None:
-        file = self.state.file_of(key)
+    def write(self, path: str) -> None:
+        file = self.state.file_of(path)
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(b"one\n")
 
@@ -201,7 +201,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             while WebMirror(self.state.folder("web-mirror")).read(_ARCHIVE) != "2026-12-19 Alpha 2-1 Beta":
                 await asyncio.sleep(0.01)
         fetch_text.assert_awaited_once_with(_ARCHIVE)
-        mirrored = [self.state.file_of(key).parent for key in self.state.keys()]
+        mirrored = [self.state.file_of(path).parent for path in self.state.paths()]
         self.assertEqual(mirrored, [self.state.root / "web-mirror"])
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)

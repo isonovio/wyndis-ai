@@ -7,8 +7,8 @@ from pathlib import Path
 from wyndis_ai.state.folder import State
 
 _VIEWER = "notes/viewers/viewer_one-1001.md"
-_NOT_KEYS = ("", "/etc/hosts", "../outside.md", "notes/../../outside.md", "notes//a.md", "notes/", ".state.lock")
-_DOT_NAMES = (".deleted/notes/a.md", "notes/.a.md.partial", "notes/.hidden/a.md", "notes/.")
+_NOT_PATHS = ("", "/etc/hosts", "../outside.md", "notes/../../outside.md", "notes//a.md", "notes/", ".state.lock")
+_DOT_PATHS = (".deleted/notes/a.md", "notes/.a.md.partial", "notes/.hidden/a.md", "notes/.")
 
 
 class StateTests(unittest.TestCase):
@@ -18,20 +18,20 @@ class StateTests(unittest.TestCase):
         self.root = Path(temp.name) / "state"
         self.state = State(self.root)
 
-    def write(self, key: str, content: bytes = b"x") -> Path:
-        file = self.root / key
+    def write(self, path: str, content: bytes = b"x") -> Path:
+        file = self.root / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(content)
         return file
 
     def test_a_key_is_a_path_of_plain_names_inside_the_state(self) -> None:
         self.assertEqual(self.state.file_of(_VIEWER), self.root / _VIEWER)
-        self.assertEqual(self.state.key_of(self.root / _VIEWER), _VIEWER)
-        for key in (*_NOT_KEYS, *_DOT_NAMES):
-            with self.subTest(key):
-                self.assertFalse(self.state.is_valid_key(key))
+        self.assertEqual(self.state.path_of(self.root / _VIEWER), _VIEWER)
+        for path in (*_NOT_PATHS, *_DOT_PATHS):
+            with self.subTest(path):
+                self.assertFalse(self.state.is_valid_path(path))
                 with self.assertRaises(ValueError):
-                    self.state.file_of(key)
+                    self.state.file_of(path)
 
     def test_its_keys_are_its_files_without_its_own_dot_files(self) -> None:
         self.write(_VIEWER)
@@ -40,14 +40,14 @@ class StateTests(unittest.TestCase):
         with self.state.lock():
             self.state.delete("chat/alice/digest.md")
         self.write("chat/alice/digest.md")
-        self.assertEqual(self.state.keys(), ["chat/alice/digest.md", _VIEWER])
+        self.assertEqual(self.state.paths(), ["chat/alice/digest.md", _VIEWER])
 
     def test_a_state_that_does_not_exist_has_no_keys(self) -> None:
-        self.assertEqual(self.state.keys(), [])
+        self.assertEqual(self.state.paths(), [])
 
     def test_a_folder_names_its_files_relative_to_itself(self) -> None:
         folder = self.state.folder("notes/alice")
-        self.assertEqual(folder.path, self.root / "notes/alice")
+        self.assertEqual(folder.root, self.root / "notes/alice")
         self.assertEqual(folder.file("topics/schedule.md"), self.root / "notes/alice/topics/schedule.md")
         for name in ("../bob/topics/schedule.md", "/etc/hosts", "topics/.schedule.md", ""):
             with self.subTest(name), self.assertRaises(ValueError):
@@ -77,6 +77,6 @@ class StateTests(unittest.TestCase):
         file = self.write(_VIEWER)
         self.state.delete(_VIEWER)
         self.assertFalse(file.exists())
-        self.assertEqual(self.state.deleted_keys(), [_VIEWER])
+        self.assertEqual(self.state.deleted_paths(), [_VIEWER])
         self.state.forget_deletion(_VIEWER)
-        self.assertEqual(self.state.deleted_keys(), [])
+        self.assertEqual(self.state.deleted_paths(), [])

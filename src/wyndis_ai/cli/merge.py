@@ -19,8 +19,8 @@ def merge_changes(
 
 def _format_merged(merged: Merged) -> str:
     lines = [
-        *(f"replaced {key}" for key in merged.replaced),
-        *(f"created {key}" for key in merged.created),
-        *(f"deleted {key}" for key in merged.deleted),
+        *(f"replaced {path}" for path in merged.replaced),
+        *(f"created {path}" for path in merged.created),
+        *(f"deleted {path}" for path in merged.deleted),
     ]
     return "\n".join(lines) or "nothing to change"

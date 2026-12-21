@@ -13,11 +13,12 @@ from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.object_storage import ObjectStorageError
 from wyndis_ai.client.transcription import TranscriptionError
 from wyndis_ai.config import Config, load_config
-from wyndis_ai.state.review import ImportedPush, ReviewPushError
-from wyndis_ai.supervisor import channel_prompt_composer, import_review_push, run_service, transcribe_file
+from wyndis_ai.state.folder import State
+from wyndis_ai.state.merge import Changes, Merged, MergeError, merge
+from wyndis_ai.supervisor import channel_prompt_composer, run_service, transcribe_file
 
 app = typer.Typer(add_completion=False)
-_FAILURES = (OSError, ValueError, ClaudeError, ObjectStorageError, TranscriptionError, ReviewPushError)
+_FAILURES = (OSError, ValueError, ClaudeError, ObjectStorageError, TranscriptionError, MergeError)
 
 
 @contextmanager
@@ -66,11 +67,11 @@ def _send_to_claude(config: Config, prompt: Prompt) -> ClaudeResponse:
     )
 
 
-def _format_imported_push(imported: ImportedPush) -> str:
+def _format_merged(merged: Merged) -> str:
     lines = [
-        *(f"replaced {key}" for key in imported.replaced),
-        *(f"created {key}" for key in imported.created),
-        *(f"deleted {key}" for key in imported.deleted),
+        *(f"replaced {key}" for key in merged.replaced),
+        *(f"created {key}" for key in merged.created),
+        *(f"deleted {key}" for key in merged.deleted),
     ]
     return "\n".join(lines) or "nothing to change"
 
@@ -108,14 +109,14 @@ def run(config_path: Annotated[Path, typer.Option("--config", help="Path to the 
         asyncio.run(run_service(load_config(config_path)))
 
 
-@app.command()
-def import_memory(
-    folder: Annotated[Path, typer.Argument(help="Folder of a review push: fingerprints.json and files/")],
-    config_path: Annotated[Path, typer.Option("--config", help="Path to the TOML configuration")],
+@app.command(name="merge")
+def merge_changes(
+    state_root: Annotated[Path, typer.Argument(help="Folder of the state to change")],
+    changes_folder: Annotated[Path, typer.Argument(help="Folder of changes: fingerprints.json and files/")],
 ) -> None:
-    """Make a review's edits to the digests and notes, unless one of those files changed since the pull."""
+    """Make every change in a folder of changes to a state, or none when a file changed since they were made."""
     with _a_failure_ends_the_command():
-        typer.echo(_format_imported_push(import_review_push(load_config(config_path), folder)))
+        typer.echo(_format_merged(merge(State(state_root), Changes.read(changes_folder))))
 
 
 @app.command()

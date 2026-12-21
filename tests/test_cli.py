@@ -12,14 +12,14 @@ import httpx2
 from typer.testing import CliRunner, Result
 
 from chat_samples import chat_line, chat_message_at, minute_after_start
-from folders import folder_at
 from wyndis_ai.cli import app
 from wyndis_ai.client.claude import ClaudeResponse
 from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utterance
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.records.speech import SpeechEntry
-from wyndis_ai.state.review import fingerprint_of
+from wyndis_ai.state.folder import State
+from wyndis_ai.state.merge import fingerprint_of
 from wyndis_ai.state.web_mirror.store import WebMirror
 
 _VIEWER_NOTES = "notes/alice/viewers/viewer_one-1001.md"
@@ -58,8 +58,9 @@ class ReplayTests(unittest.TestCase):
         self.config.write_text(_CONFIG, "utf-8")
         (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (folder / "alice.md").write_text("KNOWLEDGE", "utf-8")
+        self.state = State(folder / "data" / "state")
         lines = chat_line(chat_message_at(1, "early")) + chat_line(chat_message_at(30, "late"))
-        segments = Segments(folder_at(folder / "data" / "chat" / "alice"), ChatMessage.parse)
+        segments = Segments(self.state.folder("chat/alice"), ChatMessage.parse)
         segments.start_segment(minute_after_start(0)).file.write_bytes(lines)
 
     def replay(self, *arguments: str, channel: str = "alice") -> Result:
@@ -78,7 +79,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result.output, expected)
 
     def test_prints_the_channel_s_speech_digests_and_its_speech_among_the_chat(self) -> None:
-        segments = Segments(folder_at(self.config.parent / "data" / "speech" / "alice"), SpeechEntry.parse)
+        segments = Segments(self.state.folder("speech/alice"), SpeechEntry.parse)
         segments.record_digest_of(segments.start_segment(minute_after_start(-600)), "STREAM")
         said = [SpeechEntry(minute_after_start(minute), text) for minute, text in ((0, "Hello chat."), (2, "Nice."))]
         segments.start_segment(minute_after_start(0)).file.write_bytes(b"".join(entry.to_line() for entry in said))
@@ -89,7 +90,7 @@ class ReplayTests(unittest.TestCase):
         self.assertIn(f"{speech_digests}=== context 2/2\n{chat_and_speech}\n", output)
 
     def test_prints_the_notes_as_a_context_block_before_the_chat(self) -> None:
-        notes = self.config.parent / "data" / "notes" / "alice" / "topics"
+        notes = self.state.file_of("notes/alice/topics")
         notes.mkdir(parents=True)
         (notes / "running-jokes.md").write_text("2026-12-19 20:00 gg after every round\n", "utf-8")
         output = self.replay("--at", "2026-12-19T20:10").output
@@ -101,7 +102,7 @@ class ReplayTests(unittest.TestCase):
         url = "https://archive.example/summary.txt"
         self.config.write_text(_CONFIG + f'reference_files = ["{url}"]\n', "utf-8")
         self.assertIn("=== context 1/1\n<chat_and_speech", self.replay("--at", "2026-12-19T20:10").output)
-        WebMirror(folder_at(self.config.parent / "data" / "web-mirror")).save(url, "2026-12-19 Alpha 2-1 Beta\n")
+        WebMirror(self.state.folder("web-mirror")).save(url, "2026-12-19 Alpha 2-1 Beta\n")
         output = self.replay("--at", "2026-12-19T20:10").output
         reference = f'=== context 1/2\n<reference source="{url}">\n2026-12-19 Alpha 2-1 Beta\n</reference>\n'
         self.assertIn(f"{reference}=== context 2/2\n<chat_and_speech", output)
@@ -215,55 +216,52 @@ class TranscribeTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.output)
 
 
-class ImportMemoryTests(unittest.TestCase):
+class MergeTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         folder = Path(temp.name)
-        self.config = folder / "config.toml"
-        self.config.write_text(_CONFIG, "utf-8")
-        self.data = folder / "data"
-        self.push = folder / "push"
+        self.state_root = folder / "state"
+        self.changes = folder / "changes"
         self.write(_VIEWER_NOTES, b"2026-12-01 10:00 likes tea\n")
         self.write(_TOPIC_NOTES, b"2026-12-01 10:00 streams on Sundays\n")
 
     def write(self, key: str, content: bytes) -> None:
-        file = self.data / key
+        file = self.state_root / key
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(content)
 
-    def push_of(self, contents: dict[str, bytes | None]) -> None:
-        pulled = {key: fingerprint_of(self.data / key) for key in contents}
-        self.push.mkdir()
-        (self.push / "fingerprints.json").write_text(json.dumps(pulled), "utf-8")
+    def changes_of(self, contents: dict[str, bytes | None]) -> None:
+        before = {key: fingerprint_of(self.state_root / key) for key in contents}
+        self.changes.mkdir()
+        (self.changes / "fingerprints.json").write_text(json.dumps(before), "utf-8")
         for key, content in contents.items():
             if content is not None:
-                (self.push / "files" / key).parent.mkdir(parents=True, exist_ok=True)
-                (self.push / "files" / key).write_bytes(content)
+                (self.changes / "files" / key).parent.mkdir(parents=True, exist_ok=True)
+                (self.changes / "files" / key).write_bytes(content)
 
-    def import_memory(self) -> Result:
-        return CliRunner().invoke(app, ["import-memory", str(self.push), "--config", str(self.config)])
+    def merge(self) -> Result:
+        return CliRunner().invoke(app, ["merge", str(self.state_root), str(self.changes)])
 
     def test_prints_each_file_it_replaced_created_or_deleted(self) -> None:
-        self.push_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes green tea\n", _TOPIC_NOTES: None, _DIGEST: b"x\n"})
-        result = self.import_memory()
+        self.changes_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes green tea\n", _TOPIC_NOTES: None, _DIGEST: b"x\n"})
+        result = self.merge()
         self.assertEqual(result.exit_code, 0, result.output)
         expected = f"replaced {_VIEWER_NOTES}\ncreated {_DIGEST}\ndeleted {_TOPIC_NOTES}\n"
         self.assertEqual(result.output, expected)
-        self.assertFalse((self.data / _TOPIC_NOTES).exists())
+        self.assertFalse((self.state_root / _TOPIC_NOTES).exists())
 
     def test_says_so_when_nothing_changes(self) -> None:
-        self.push_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes tea\n"})
-        result = self.import_memory()
+        self.changes_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes tea\n"})
+        result = self.merge()
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(result.output, "nothing to change\n")
 
-    def test_a_file_changed_since_the_pull_fails_with_a_message_and_changes_nothing(self) -> None:
-        self.push_of({_VIEWER_NOTES: b"edited\n"})
+    def test_a_file_changed_since_fails_with_a_message_and_changes_nothing(self) -> None:
+        self.changes_of({_VIEWER_NOTES: b"edited\n"})
         self.write(_VIEWER_NOTES, b"2026-12-01 10:00 likes tea\n2026-12-02 10:00 plays support\n")
-        result = self.import_memory()
+        result = self.merge()
         self.assertEqual(result.exit_code, 1)
-        self.assertEqual(
-            result.output, f"wyndis-ai: changed here since the pull, so nothing was imported: {_VIEWER_NOTES}\n"
-        )
-        self.assertIn(b"plays support", (self.data / _VIEWER_NOTES).read_bytes())
+        expected = f"wyndis-ai: no longer as the changes found it, so nothing was merged: {_VIEWER_NOTES}\n"
+        self.assertEqual(result.output, expected)
+        self.assertIn(b"plays support", (self.state_root / _VIEWER_NOTES).read_bytes())

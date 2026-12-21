@@ -5,6 +5,7 @@ from pathlib import Path
 import msgspec
 
 from wyndis_ai.client.claude import ClaudeResponse
+from wyndis_ai.state.folder import Folder
 
 
 class AnswerRecord(msgspec.Struct, frozen=True):
@@ -19,7 +20,11 @@ class AnswerRecord(msgspec.Struct, frozen=True):
 
 @dataclass(frozen=True)
 class AnswerLog:
-    root: Path
+    folder: Folder
+
+    @property
+    def root(self) -> Path:
+        return self.folder.path
 
     def append(self, record: AnswerRecord) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -31,4 +36,4 @@ class AnswerLog:
         return len(file.read_bytes().splitlines()) if file.exists() else 0
 
     def _file_for(self, utc_day: date) -> Path:
-        return self.root / f"{utc_day}.jsonl"
+        return self.folder.file(f"{utc_day}.jsonl")

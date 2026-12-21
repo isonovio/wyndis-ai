@@ -8,11 +8,10 @@ import obstore
 from obstore.store import MemoryStore, S3Store
 
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
-from wyndis_ai.state.backup.files import FileState
-from wyndis_ai.state.backup.manifest import Manifest
+from wyndis_ai.state.backup.manifest import FileState, Manifest
 from wyndis_ai.state.backup.service import BackupService
+from wyndis_ai.state.files import partial_file_for
 from wyndis_ai.state.folder import State
-from wyndis_ai.state.partial_files import partial_file_for
 
 _LOGGER = "wyndis_ai.state.backup.service"
 _SEGMENT = "chat/alice/20261219T190000Z.jsonl"
@@ -39,7 +38,8 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.data = self.root / "data"
+        self.data = self.root / "state"
+        self.manifest_file = self.root / "backup-manifest.json"
         self.bucket = MemoryStore()
         self.storage = ObjectStorage(self.bucket)
         self.state = State(self.data)
@@ -59,7 +59,7 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
         return uploaded
 
     def service(self, storage: ObjectStorage | None = None, seconds_between_uploads: float = 60) -> BackupService:
-        manifest = Manifest.load(self.data / ".backup-manifest.json")
+        manifest = Manifest.load(self.manifest_file)
         return BackupService(self.state, storage or self.storage, manifest, seconds_between_uploads)
 
     def write(self, key: str, content: bytes) -> Path:
@@ -80,8 +80,7 @@ class BackupServiceTests(unittest.IsolatedAsyncioTestCase):
         return sorted(path.relative_to(self.data).as_posix() for path in self.data.rglob("*") if path.is_file())
 
     def delete_on_purpose(self, key: str) -> None:
-        with self.state.batch() as batch:
-            batch.delete(self.data / key)
+        self.state.delete(key)
 
 
 class UploadTests(BackupServiceTests):
@@ -96,7 +95,7 @@ class UploadTests(BackupServiceTests):
         self.assertEqual(logs.output, [f"INFO:{_LOGGER}:{_NOTES}: deleted"])
         self.assertEqual(await self.storage.list_keys(), [_SEGMENT])
         self.assertEqual(self.state.deleted_keys(), [])
-        self.assertNotIn(_NOTES, Manifest.load(self.data / ".backup-manifest.json").synced)
+        self.assertNotIn(_NOTES, Manifest.load(self.manifest_file).synced)
 
     async def test_keeps_the_copy_of_a_file_written_again_after_its_deletion(self) -> None:
         self.write(_NOTES, b"2026-12-01 10:00 likes tea\n")
@@ -116,9 +115,14 @@ class UploadTests(BackupServiceTests):
         self.assertIn(f"{_NOTES}: deletion failed and will be retried", logs.output[0])
         self.assertEqual(self.state.deleted_keys(), [_NOTES])
 
+    async def test_a_file_gone_since_it_was_listed_is_skipped(self) -> None:
+        with patch.object(State, "keys", return_value=[_NOTES]):
+            await self.service().upload_changed_files()
+        self.assertEqual(self.uploaded, [])
+
     async def test_a_file_gone_since_the_scan_is_skipped(self) -> None:
         gone = {_NOTES: FileState(1, 1)}
-        with patch("wyndis_ai.state.backup.service.file_states", return_value=gone):
+        with patch.object(BackupService, "_file_states", return_value=gone):
             await self.service().upload_changed_files()
         self.assertEqual(self.uploaded, [_NOTES])
         self.assertEqual(await self.storage.list_keys(), [])
@@ -154,7 +158,7 @@ class UploadTests(BackupServiceTests):
         partial_file_for(digest).write_bytes(b"half a digest")
         await self.service().upload_changed_files()
         self.assertEqual(await self.storage.list_keys(), [_DIGEST])
-        self.assertEqual(self.files(), [".backup-manifest.json", "chat/alice/.20261219T190000Z.md.partial", _DIGEST])
+        self.assertEqual(self.files(), ["chat/alice/.20261219T190000Z.md.partial", _DIGEST])
 
     async def test_a_failed_upload_is_logged_and_retried_while_the_others_go_through(self) -> None:
         self.write(_SEGMENT, b"one\n")
@@ -203,7 +207,7 @@ class RestoreTests(BackupServiceTests):
         self.assertEqual(logs.output, [f"INFO:{_LOGGER}:{_SEGMENT}: restored"])
         self.assertEqual((self.data / _SEGMENT).read_bytes(), b"one\n")
         self.assertEqual((self.data / _DIGEST).read_bytes(), b"digest already here")
-        self.assertEqual(self.files(), [".backup-manifest.json", _SEGMENT, _DIGEST])
+        self.assertEqual(self.files(), [_SEGMENT, _DIGEST])
 
     async def test_a_restored_file_is_not_uploaded_again(self) -> None:
         await self.store(_SEGMENT, b"one\n")
@@ -212,7 +216,7 @@ class RestoreTests(BackupServiceTests):
         await service.upload_changed_files()
         self.assertEqual(self.uploaded, [])
 
-    async def test_keys_that_do_not_belong_in_the_data_folder_are_not_restored(self) -> None:
+    async def test_keys_that_are_not_keys_of_files_in_the_state_are_not_restored(self) -> None:
         listed = ["../outside.jsonl", "chat/.hidden/a.jsonl"]
         download = AsyncMock()
         with (
@@ -221,8 +225,8 @@ class RestoreTests(BackupServiceTests):
         ):
             await self.service().restore_missing_files()
         download.assert_not_awaited()
-        self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["data"])
-        self.assertEqual(self.files(), [".backup-manifest.json"])
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["backup-manifest.json"])
+        self.assertEqual(self.files(), [])
 
     async def test_a_failed_download_is_raised_and_leaves_neither_that_file_nor_a_manifest(self) -> None:
         await self.store(_ANSWERS, b"answer\n")
@@ -248,7 +252,7 @@ class RestoreTests(BackupServiceTests):
         with patch.object(ObjectStorage, "download_file", failure), self.assertRaises(ObjectStorageError):
             await self.service().restore_missing_files()
         await self.service().restore_missing_files()
-        self.assertEqual(self.files(), [".backup-manifest.json", _ANSWERS, _SEGMENT])
+        self.assertEqual(self.files(), [_ANSWERS, _SEGMENT])
 
     async def test_on_a_disk_never_synced_storage_that_cannot_be_reached_is_raised(self) -> None:
         self.write(_SEGMENT, b"one\n")
@@ -262,7 +266,7 @@ class RestoreTests(BackupServiceTests):
         with self.assertLogs(_LOGGER, "ERROR") as logs:
             await self.service(_storage_nothing_listens_to()).restore_missing_files()
         self.assertIn("nothing restored: ", logs.output[0])
-        self.assertEqual(self.files(), [".backup-manifest.json"])
+        self.assertEqual(self.files(), [])
 
     async def test_a_file_the_bucket_no_longer_has_is_uploaded_again_after_the_next_restore(self) -> None:
         self.write(_SEGMENT, b"one\n")

@@ -54,7 +54,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))
         self.post_chat_message = AsyncMock()
-        self.log = AnswerLog(folder / "answers")
+        self.log = AnswerLog(folder_at(folder / "answers"))
         self.service = AnswerService(
             prompt_composers={"alice": prompt_composer},
             claude=cast(Claude, SimpleNamespace(send_message=self.send_message)),

@@ -143,14 +143,9 @@ minutes_between_refreshes = 1440
                         _LAYERS + '[[channels]]\nname = "alice"\nurl = "https://www.twitch.tv/alice_tv"\n' + sources
                     )
 
-    def test_data_folders_are_under_the_data_dir(self) -> None:
+    def test_the_data_dir_is_read_relative_to_the_config_file(self) -> None:
         config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
-        self.assertEqual(config.chat_folder(config.channels[0]), self.folder / "data/chat/alice")
-        self.assertEqual(config.speech_folder(config.channels[0]), self.folder / "data/speech/alice")
-        self.assertEqual(config.notes_folder(config.channels[0]), self.folder / "data/notes/alice")
-        self.assertEqual(config.answers_folder, self.folder / "data/answers")
-        self.assertEqual(config.backup_manifest_file, self.folder / "data/.backup-manifest.json")
-        self.assertEqual(config.web_mirror_folder, self.folder / "data/web-mirror")
+        self.assertEqual(config.data_dir, str(self.folder / "data"))
 
     def test_channel_finds_by_name(self) -> None:
         config = self.load(_ONE_CHANNEL)

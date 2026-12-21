@@ -5,10 +5,19 @@ from typing import Self
 
 import msgspec
 
-from wyndis_ai.state.backup.files import FileState
-from wyndis_ai.state.partial_files import write_in_one_rename
+from wyndis_ai.state.files import write_in_one_rename
 
 _LOG = logging.getLogger(__name__)
+
+
+class FileState(msgspec.Struct, frozen=True):
+    size: int
+    modified_ns: int
+
+    @classmethod
+    def of(cls, file: Path) -> Self:
+        status = file.stat()
+        return cls(status.st_size, status.st_mtime_ns)
 
 
 @dataclass(frozen=True)
@@ -30,7 +39,6 @@ class Manifest:
         return self.file.exists()
 
     def save(self) -> None:
-        self.file.parent.mkdir(parents=True, exist_ok=True)
         write_in_one_rename(self.file, msgspec.json.encode(self.synced))
 
     def unsynced(self, states: dict[str, FileState]) -> dict[str, FileState]:

@@ -1,64 +1,62 @@
 import fcntl
-import logging
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from wyndis_ai.state.partial_files import write_in_one_rename
-
-_LOG = logging.getLogger(__name__)
 _LOCK_FILE = ".state.lock"
 _DELETIONS_FOLDER = ".deleted"
 
 
-@dataclass(frozen=True)
-class Batch:
-    """Changes made while `State.batch()` holds the lock. Inside it, write only through the batch: a folder
-    would wait for the lock that its own process holds."""
-
-    state: "State"
-
-    def write(self, file: Path, content: bytes) -> None:
-        file.parent.mkdir(parents=True, exist_ok=True)
-        write_in_one_rename(file, content)
-
-    def delete(self, file: Path) -> None:
-        """Removes the file and leaves a marker, so the backup removes its copy too and does not restore it."""
-        file.unlink()
-        marker = self.state.root / _DELETIONS_FOLDER / self.state.key_of(file)
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.touch()
+def _is_plain_relative_path(name: str) -> bool:
+    return all(part and not part.startswith(".") for part in name.split("/"))
 
 
 @dataclass(frozen=True)
 class State:
-    """The program's data folder. Its files are rewritten and deleted while holding a lock that every process
-    on the same disk takes, so a change from outside the service never lands in the middle of one of its own."""
+    """A folder that holds a program's state, whose files are named by keys: their paths inside it with `/`
+    separators. A name that starts with a dot is the state's own working file and never one of its files. How each
+    file is read and written is up to the code that owns it, which takes the lock around a change that must not
+    interleave with another process's."""
 
     root: Path
 
-    def folder(self, path: Path) -> "Folder":
-        if not path.is_relative_to(self.root):
-            raise ValueError(f"{path} is not in the data folder {self.root}")
-        return Folder(self, path)
+    def is_valid_key(self, key: str) -> bool:
+        return _is_plain_relative_path(key)
+
+    def file_of(self, key: str) -> Path:
+        if not self.is_valid_key(key):
+            raise ValueError(f"not a key of a file in the state: {key!r}")
+        return self.root / key
 
     def key_of(self, file: Path) -> str:
         return file.relative_to(self.root).as_posix()
 
-    def file_of(self, key: str) -> Path:
-        return self.root / key
+    def keys(self) -> list[str]:
+        keys = (self.key_of(path) for path in self.root.rglob("*") if path.is_file())
+        return sorted(key for key in keys if self.is_valid_key(key))
+
+    def folder(self, key: str) -> "Folder":
+        return Folder(self, self.file_of(key))
 
     @contextmanager
-    def batch(self) -> Generator[Batch]:
+    def lock(self) -> Generator[None]:
+        """An exclusive lock that every process on the same disk takes on the same file; it waits until free."""
         self.root.mkdir(parents=True, exist_ok=True)
         with (self.root / _LOCK_FILE).open("a") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            yield Batch(self)
+            yield
+
+    def delete(self, key: str) -> None:
+        """Removes the file and records that it was deleted on purpose, until the record is forgotten."""
+        self.file_of(key).unlink()
+        record = self.root / _DELETIONS_FOLDER / key
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.touch()
 
     def deleted_keys(self) -> list[str]:
-        markers = self.root / _DELETIONS_FOLDER
-        return sorted(marker.relative_to(markers).as_posix() for marker in markers.rglob("*") if marker.is_file())
+        records = self.root / _DELETIONS_FOLDER
+        return sorted(record.relative_to(records).as_posix() for record in records.rglob("*") if record.is_file())
 
     def forget_deletion(self, key: str) -> None:
         (self.root / _DELETIONS_FOLDER / key).unlink(missing_ok=True)
@@ -66,30 +64,12 @@ class State:
 
 @dataclass(frozen=True)
 class Folder:
-    """A folder in the data folder, handed to the code that owns the files in it. Reading and writing whole
-    files go through it; appending needs nothing from it."""
+    """A folder in a state, handed to the code that owns the files in it, which names them relative to it."""
 
     state: State
     path: Path
 
-    def read(self, file: Path) -> str:
-        """The file's text, empty for a missing file. A review may have pushed anything, so bytes that are not
-        UTF-8 read as replacement characters."""
-        try:
-            content = file.read_bytes()
-        except FileNotFoundError:
-            return ""
-        try:
-            return content.decode("utf-8")
-        except UnicodeDecodeError as error:
-            _LOG.warning("%s: reading with replacement characters: %s", self.state.key_of(file), error)
-            return content.decode("utf-8", errors="replace")
-
-    def write(self, file: Path, content: bytes) -> None:
-        with self.state.batch() as batch:
-            batch.write(file, content)
-
-    def rewrite(self, file: Path, change: Callable[[str], str]) -> None:
-        """Writes what `change` makes of the file's text, empty for a missing file, with no other change between."""
-        with self.state.batch() as batch:
-            batch.write(file, change(self.read(file)).encode())
+    def file(self, name: str) -> Path:
+        if not _is_plain_relative_path(name):
+            raise ValueError(f"not a name of a file in the folder: {name!r}")
+        return self.path / name

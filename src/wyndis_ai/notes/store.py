@@ -6,6 +6,7 @@ from datetime import datetime, tzinfo
 from pathlib import Path
 
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
+from wyndis_ai.state.files import read_text, write_in_one_rename
 from wyndis_ai.state.folder import Folder
 
 _LOG = logging.getLogger(__name__)
@@ -19,6 +20,15 @@ def _with_lines(notes: str, new_lines: list[str]) -> str:
 
 def _topic_in(file: Path) -> Topic:
     return Topic(file.stem)
+
+
+def _names_in(viewer_file: Path) -> list[str]:
+    name_at_first_sight = viewer_file.stem.rpartition("-")[0]
+    return [name_at_first_sight, *_NAME_IN_A_RENAME_LINE.findall(read_text(viewer_file))]
+
+
+def _viewer_in(file: Path) -> Viewer:
+    return Viewer(file.stem.rpartition("-")[2], _names_in(file)[-1])
 
 
 def _unless_badly_named[S: Subject](file: Path, subject_in: Callable[[Path], S]) -> S | None:
@@ -45,10 +55,10 @@ class Notes:
     def viewers(self) -> list[Viewer]:
         """Every viewer with notes, under the name they were last seen with."""
         files = sorted((self.root / "viewers").glob("*.md"))
-        return [viewer for file in files if (viewer := _unless_badly_named(file, self._viewer_in))]
+        return [viewer for file in files if (viewer := _unless_badly_named(file, _viewer_in))]
 
     def read(self, subject: Subject) -> str:
-        return self.folder.read(self._file_of(subject)).strip()
+        return read_text(self._file_of(subject)).strip()
 
     def append(self, statements: list[Statement]) -> None:
         lines_by_subject: dict[Subject, list[str]] = {}
@@ -59,26 +69,21 @@ class Notes:
 
     def record_names(self, viewers: Iterable[Viewer], at: datetime) -> None:
         with_notes = ((viewer, self._file_of(viewer)) for viewer in viewers)
-        renamed = [viewer for viewer, file in with_notes if file.exists() and viewer.name not in self._names_in(file)]
+        renamed = [viewer for viewer, file in with_notes if file.exists() and viewer.name not in _names_in(file)]
         self.append([Statement(viewer, at, f"{_RENAME} {viewer.name}") for viewer in renamed])
 
-    def _viewer_in(self, file: Path) -> Viewer:
-        viewer_id = file.stem.rpartition("-")[2]
-        return Viewer(viewer_id, self._names_in(file)[-1])
-
-    def _names_in(self, viewer_file: Path) -> list[str]:
-        name_at_first_sight = viewer_file.stem.rpartition("-")[0]
-        return [name_at_first_sight, *_NAME_IN_A_RENAME_LINE.findall(self.folder.read(viewer_file))]
-
     def _append_lines(self, subject: Subject, new_lines: list[str]) -> None:
-        self.folder.rewrite(self._file_of(subject), lambda notes: _with_lines(notes, new_lines))
+        """Rewrites the file whole, under the lock, so no other change lands between the read and the rename."""
+        file = self._file_of(subject)
+        with self.folder.state.lock():
+            write_in_one_rename(file, _with_lines(read_text(file), new_lines).encode())
 
     def _file_of(self, subject: Subject) -> Path:
         match subject:
             case Topic(name=name):
-                return self.root / "topics" / f"{name}.md"
+                return self.folder.file(f"topics/{name}.md")
             case Viewer(id=viewer_id, name=name):
-                return self._viewer_file_with(viewer_id) or self.root / "viewers" / f"{name}-{viewer_id}.md"
+                return self._viewer_file_with(viewer_id) or self.folder.file(f"viewers/{name}-{viewer_id}.md")
 
     def _viewer_file_with(self, viewer_id: str) -> Path | None:
         files = sorted((self.root / "viewers").glob(f"*-{viewer_id}.md"))

@@ -1,13 +1,13 @@
 import asyncio
+import contextlib
 import logging
 from dataclasses import dataclass
 from typing import NoReturn
 
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
-from wyndis_ai.state.backup.files import FileState, belongs_in_backup, file_states
-from wyndis_ai.state.backup.manifest import Manifest
+from wyndis_ai.state.backup.manifest import FileState, Manifest
+from wyndis_ai.state.files import partial_file_for
 from wyndis_ai.state.folder import State
-from wyndis_ai.state.partial_files import partial_file_for
 
 _LOG = logging.getLogger(__name__)
 _NEVER_SYNCED = "refusing to start on a disk that was never synced with the backup"
@@ -36,7 +36,7 @@ class BackupService:
 
     async def upload_changed_files(self) -> None:
         deleted = await self._delete_what_was_deleted()
-        unsynced = self.manifest.unsynced(file_states(self.state.root))
+        unsynced = self.manifest.unsynced(self._file_states())
         for key, file_state in unsynced.items():
             await self._upload(key, file_state)
         if deleted or unsynced:
@@ -62,8 +62,16 @@ class BackupService:
             self.state.forget_deletion(key)
         return deleted
 
+    def _file_states(self) -> dict[str, FileState]:
+        """The state of each file in the state, leaving out a file deleted since it was listed."""
+        states: dict[str, FileState] = {}
+        for key in self.state.keys():
+            with contextlib.suppress(FileNotFoundError):
+                states[key] = FileState.of(self.state.file_of(key))
+        return states
+
     def _keys_without_a_file(self, keys: set[str]) -> list[str]:
-        return sorted(key for key in keys if belongs_in_backup(key) and not self.state.file_of(key).exists())
+        return sorted(key for key in keys if self.state.is_valid_key(key) and not self.state.file_of(key).exists())
 
     async def _download(self, key: str) -> None:
         file = self.state.file_of(key)

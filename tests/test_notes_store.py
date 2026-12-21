@@ -119,7 +119,7 @@ class NotesTests(unittest.TestCase):
         file = self.root / "viewers/john123-48213377.md"
         file.parent.mkdir(parents=True)
         file.write_bytes(b"2026-12-01 10:00 likes t\xffa\n")
-        with self.assertLogs("wyndis_ai.state.folder", "WARNING"):
+        with self.assertLogs("wyndis_ai.state.files", "WARNING"):
             self.assertEqual(self.notes.read(_JOHN), "2026-12-01 10:00 likes t\ufffda")
             self.assertEqual(self.notes.viewers(), [_JOHN])
             self.notes.append([_statement(_JOHN, 3, "plays AWP")])

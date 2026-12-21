@@ -8,6 +8,7 @@ from typing import Protocol
 
 import msgspec
 
+from wyndis_ai.state.files import read_text, write_in_one_rename
 from wyndis_ai.state.folder import Folder
 
 _LOG = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ class Segments[Entry: Timestamped]:
 
     @property
     def digest_file(self) -> Path:
-        return self.root / "digest.md"
+        return self.folder.file("digest.md")
 
     def before(self, moment: datetime) -> list[Segment[Entry]]:
         """Segments started at or before `moment`, oldest first."""
@@ -79,25 +80,27 @@ class Segments[Entry: Timestamped]:
         return existing[-1] if existing else self.start_segment(moment)
 
     def closed_segments_awaiting_digest(self, moment: datetime) -> list[Segment[Entry]]:
-        digested_until = self.folder.read(self._digested_until_file).strip()
+        digested_until = read_text(self._digested_until_file).strip()
         return [segment for segment in self.before(moment)[:-1] if segment.file.stem > digested_until]
 
     def live_segments(self, moment: datetime) -> list[Segment[Entry]]:
         return [*self.closed_segments_awaiting_digest(moment), *self.before(moment)[-1:]]
 
     def digest_entries(self) -> list[str]:
-        return _entries_in(self.folder.read(self.digest_file))
+        return _entries_in(read_text(self.digest_file))
 
     def record_digest_of(self, segment: Segment[Entry], digest_entry: str) -> None:
-        """Appends the entry, if there is one, and marks the segment and every older one as digested."""
-        if digest_entry.strip():
-            self.folder.rewrite(self.digest_file, lambda digest: _with_entry(digest, digest_entry))
-        self.folder.write(self._digested_until_file, segment.file.stem.encode())
+        """Appends the entry, if there is one, and marks the segment and every older one as digested; both files are
+        rewritten whole under the lock, so no other change lands between a read and its rename."""
+        with self.folder.state.lock():
+            if digest_entry.strip():
+                write_in_one_rename(self.digest_file, _with_entry(read_text(self.digest_file), digest_entry).encode())
+            write_in_one_rename(self._digested_until_file, segment.file.stem.encode())
 
     @property
     def _segments_folder(self) -> Path:
-        return self.root / "segments"
+        return self.folder.file("segments")
 
     @property
     def _digested_until_file(self) -> Path:
-        return self.root / "digested-until.txt"
+        return self.folder.file("digested-until.txt")

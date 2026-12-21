@@ -14,7 +14,6 @@ import httpx2
 from obstore.store import MemoryStore
 
 from chat_samples import chat_line
-from folders import folder_at
 from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.client.claude import ClaudeConfig, ClaudeResponse
@@ -30,6 +29,7 @@ from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.server.http import ServerConfig
 from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.state.backup.config import BackupConfig
+from wyndis_ai.state.folder import State
 from wyndis_ai.state.web_mirror.store import WebMirror
 from wyndis_ai.supervisor import run_service
 
@@ -62,6 +62,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         notes, answer = NotesConfig(str(folder / "notes.md")), AnswerConfig(str(folder / "instructions.md"))
         self.config = Config(channels, chat, speech, notes, answer, str(folder / "data"), ServerConfig(unused_port()))
         self.data = folder / "data"
+        self.state = State(self.data / "state")
         self.storage = ObjectStorage(MemoryStore())
         self.started: list[str] = []
         self.answer = AsyncMock()
@@ -89,7 +90,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.replace("wyndis_ai.supervisor.ObjectStorage.from_environment", lambda: self.storage)
 
     def write(self, key: str) -> None:
-        file = self.data / key
+        file = self.state.file_of(key)
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(b"one\n")
 
@@ -121,7 +122,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.replace("wyndis_ai.supervisor.Consolidator.keep_consolidating", _KEEP_CONSOLIDATING)
 
     def quiet_chat_of(self, channel: Channel) -> Segments[ChatMessage]:
-        segments = Segments(folder_at(self.config.chat_folder(channel)), ChatMessage.parse)
+        segments = Segments(self.state.folder(f"chat/{channel.name}"), ChatMessage.parse)
         an_hour_ago = (datetime.now(UTC) - timedelta(hours=1) - _EPOCH) // timedelta(microseconds=1)
         message = ChatMessage(an_hour_ago, Author("200000001", "viewer1", "Viewer1"), "13-9 gg")
         segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(chat_line(message))
@@ -149,7 +150,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(service, return_exceptions=True)
 
     def quiet_speech_of(self, channel: Channel) -> Segments[SpeechEntry]:
-        segments = Segments(folder_at(self.config.speech_folder(channel)), SpeechEntry.parse)
+        segments = Segments(self.state.folder(f"speech/{channel.name}"), SpeechEntry.parse)
         entry = SpeechEntry(datetime.now(UTC) - timedelta(hours=1), "That was the last game, good night.")
         segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(entry.to_line())
         return segments
@@ -192,22 +193,23 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.replace("wyndis_ai.supervisor.Web.fetch_text", fetch_text)
         service = await self.start()
         async with asyncio.timeout(10):
-            while WebMirror(folder_at(self.config.web_mirror_folder)).read(_ARCHIVE) != "2026-12-19 Alpha 2-1 Beta":
+            while WebMirror(self.state.folder("web-mirror")).read(_ARCHIVE) != "2026-12-19 Alpha 2-1 Beta":
                 await asyncio.sleep(0.01)
         fetch_text.assert_awaited_once_with(_ARCHIVE)
-        mirrored = [file.parent for file in self.data.rglob("*") if file.is_file() and not file.name.startswith(".")]
-        self.assertEqual(mirrored, [self.data / "web-mirror"])
+        mirrored = [self.state.file_of(key).parent for key in self.state.keys()]
+        self.assertEqual(mirrored, [self.state.root / "web-mirror"])
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
 
     async def test_with_a_backup_it_restores_before_capturing_and_uploads_after_stopping(self) -> None:
         self.back_up_every(minutes=60)
         self.write("chat/alice/20261201T000000Z.jsonl")
-        await self.storage.upload_file(self.data / "chat/alice/20261201T000000Z.jsonl", "chat/alice/earlier.jsonl")
+        segment = self.state.file_of("chat/alice/20261201T000000Z.jsonl")
+        await self.storage.upload_file(segment, "chat/alice/earlier.jsonl")
         restored_when_capture_started: list[bool] = []
 
         async def capture(_: object) -> None:
-            restored_when_capture_started.append((self.data / "chat/alice/earlier.jsonl").exists())
+            restored_when_capture_started.append(self.state.file_of("chat/alice/earlier.jsonl").exists())
             await asyncio.Event().wait()
 
         self.replace("wyndis_ai.supervisor.ChatCapture.keep_downloading", capture)

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import msgspec
 
+from folders import folder_at
 from wyndis_ai.answer.log import AnswerLog, AnswerRecord
 from wyndis_ai.client.claude import ClaudeResponse
 
@@ -18,7 +19,7 @@ class AnswerLogTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.log = AnswerLog(Path(temp.name) / "answers")
+        self.log = AnswerLog(folder_at(Path(temp.name) / "answers"))
 
     def test_a_day_without_answers_counts_zero(self) -> None:
         self.assertEqual(self.log.count_on(date(2026, 12, 19)), 0)

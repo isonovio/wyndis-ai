@@ -36,7 +36,6 @@ from wyndis_ai.speech.memory import SpeechMemory
 from wyndis_ai.state.backup.manifest import Manifest
 from wyndis_ai.state.backup.service import BackupService
 from wyndis_ai.state.folder import State
-from wyndis_ai.state.review import ImportedPush, MemoryImporter, ReviewPush
 from wyndis_ai.state.web_mirror.service import WebMirrorService
 from wyndis_ai.state.web_mirror.sources import Sources
 from wyndis_ai.state.web_mirror.store import WebMirror
@@ -64,10 +63,6 @@ async def run_service(config: Config) -> None:
         await _run_until_a_stop_signal(jobs)
         if backup:
             await backup.upload_changed_files()
-
-
-def import_review_push(config: Config, folder: Path) -> ImportedPush:
-    return MemoryImporter(_state(config)).import_push(ReviewPush.read(folder))
 
 
 async def transcribe_file(audio_file: Path) -> list[Utterance]:
@@ -135,17 +130,17 @@ def _backup_service(config: Config) -> BackupService | None:
     return BackupService(
         state=_state(config),
         storage=ObjectStorage.from_environment(),
-        manifest=Manifest.load(config.backup_manifest_file),
+        manifest=Manifest.load(Path(config.data_dir) / "backup-manifest.json"),
         seconds_between_uploads=config.backup.minutes_between_uploads * 60,
     )
 
 
 def _state(config: Config) -> State:
-    return State(Path(config.data_dir))
+    return State(Path(config.data_dir) / "state")
 
 
 def _web_mirror(config: Config) -> WebMirror:
-    return WebMirror(_state(config).folder(config.web_mirror_folder))
+    return WebMirror(_state(config).folder("web-mirror"))
 
 
 def _sources(config: Config) -> Sources:
@@ -153,15 +148,15 @@ def _sources(config: Config) -> Sources:
 
 
 def _notes(config: Config, channel: Channel) -> Notes:
-    return Notes(_state(config).folder(config.notes_folder(channel)), channel.zone_info)
+    return Notes(_state(config).folder(f"notes/{channel.name}"), channel.zone_info)
 
 
 def _chat_segments(config: Config, channel: Channel) -> Segments[ChatMessage]:
-    return Segments(_state(config).folder(config.chat_folder(channel)), ChatMessage.parse)
+    return Segments(_state(config).folder(f"chat/{channel.name}"), ChatMessage.parse)
 
 
 def _speech_segments(config: Config, channel: Channel) -> Segments[SpeechEntry]:
-    return Segments(_state(config).folder(config.speech_folder(channel)), SpeechEntry.parse)
+    return Segments(_state(config).folder(f"speech/{channel.name}"), SpeechEntry.parse)
 
 
 def _chat_capture(config: Config, channel: Channel) -> ChatCapture:
@@ -243,6 +238,6 @@ def _answer_service(config: Config, claude: Claude, nightbot: Nightbot) -> Answe
         prompt_composers=prompt_composers,
         claude=claude,
         nightbot=nightbot,
-        answer_log=AnswerLog(config.answers_folder),
+        answer_log=AnswerLog(_state(config).folder("answers")),
         max_answers_per_day=config.answer.max_answers_per_day,
     )

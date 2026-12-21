@@ -2,8 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from wyndis_ai.state.backup.files import FileState
-from wyndis_ai.state.backup.manifest import Manifest
+from wyndis_ai.state.backup.manifest import FileState, Manifest
 
 _STATE = FileState(size=4, modified_ns=1_000)
 _GROWN = FileState(size=8, modified_ns=2_000)
@@ -13,7 +12,7 @@ class ManifestTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.file = Path(temp.name) / "data" / ".backup-manifest.json"
+        self.file = Path(temp.name) / "data" / "backup-manifest.json"
 
     def test_a_manifest_that_was_never_saved_is_empty(self) -> None:
         self.assertEqual(Manifest.load(self.file).synced, {})
@@ -62,3 +61,16 @@ class ManifestTests(unittest.TestCase):
             manifest.record(key, _STATE)
         manifest.keep_only({"kept.jsonl", "never-recorded.jsonl"})
         self.assertEqual(list(manifest.synced), ["kept.jsonl"])
+
+
+class FileStateTests(unittest.TestCase):
+    def test_the_state_of_a_file_changes_when_it_grows(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "a.jsonl"
+            file.write_bytes(b"one\n")
+            before = FileState.of(file)
+            self.assertEqual((before.size, before), (4, FileState.of(file)))
+            with file.open("ab") as appended:
+                appended.write(b"two\n")
+            self.assertEqual(FileState.of(file).size, 8)
+            self.assertNotEqual(FileState.of(file), before)

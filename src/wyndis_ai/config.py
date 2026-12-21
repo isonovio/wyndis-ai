@@ -42,27 +42,6 @@ class Config:
             raise ValueError(f"Unknown channel: {name}")
         return matches[0]
 
-    def chat_folder(self, channel: Channel) -> Path:
-        return Path(self.data_dir) / "chat" / channel.name
-
-    def speech_folder(self, channel: Channel) -> Path:
-        return Path(self.data_dir) / "speech" / channel.name
-
-    def notes_folder(self, channel: Channel) -> Path:
-        return Path(self.data_dir) / "notes" / channel.name
-
-    @property
-    def answers_folder(self) -> Path:
-        return Path(self.data_dir) / "answers"
-
-    @property
-    def backup_manifest_file(self) -> Path:
-        return Path(self.data_dir) / ".backup-manifest.json"
-
-    @property
-    def web_mirror_folder(self) -> Path:
-        return Path(self.data_dir) / "web-mirror"
-
     @property
     def web_pages(self) -> list[str]:
         """Every web page that a channel lists as a source, each address once."""

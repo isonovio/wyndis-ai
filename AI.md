@@ -17,7 +17,7 @@ its data folder to an object storage bucket and restores at start what the disk 
 to start when it cannot. The whole service has run that way against a local S3 server, and the
 backup on its own, without the rest of the service, against a real Tigris bucket.
 The bot's memory is built: one digest file per channel and notes per subject, both written when
-a segment closes. Edits to them from a review can be imported into the running service; the
+a segment closes. Edits to them from a review can be merged into the running service's state; the
 tasks that pull and push them over `fly ssh` come with the deployment. A channel's knowledge and
 reference files may be web addresses: the service keeps a local copy of each page in the data
 folder, and the prompts read it as they read any file, which has run against the archive site
@@ -61,8 +61,9 @@ code.
 
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from its own
 layer or lower ones. Lowest first: `utils`, text helpers for prompts and replies; `core`, the
-channel record; `client`, the outside world; `state`, the data folder with its atomic writes, its
-lock, its backup, its review and its copies of web pages; `journal`, `notes` and `records`, the file
+channel record; `client`, the outside world; `state`, the state folder with its paths, lock and
+file helpers, its backup, merges into it and its copies of web pages; `journal`, `notes` and
+`records`, the file
 structures the bot remembers in and the lines written into its segments; the services `chat`,
 `speech` and `answer`; then `server`, whose `ask` route sits above its generic `http` module, then
 `config`, `supervisor` and `cli`, each above the one before. Packages in one layer never import each
@@ -158,47 +159,56 @@ They know nothing of segments, channels or prompts.
   raised on one line, with the status first where there is one. The token is left out of
   the client's text form.
 
-### `state`: the data folder, its backup and its review
+### `state`: the state folder, its backup and merges into it
 
-- `partial_files`: `partial_file_for(file)` is `.<name>.partial` beside the file, and
-  `write_in_one_rename(file, content)` writes there and renames it into place. In the data folder a
-  name that starts with a dot marks working state, which is never backed up.
-- `folder`: `State(root)` is the data folder. Its files are rewritten and deleted only while holding
-  a lock, an exclusive `flock` on `<root>/.state.lock`, which every process on the same disk takes,
-  so a change from `import-memory` never lands in the middle of one of the service's own. `batch()`
-  holds the lock and yields a `Batch`, whose `write(file, content)` writes in one rename and whose
-  `delete(file)` removes a file and leaves a marker under `<root>/.deleted/` with the file's key, so
-  the backup removes its copy and never restores it. `deleted_keys()` lists the markers and
-  `forget_deletion(key)` removes one. `folder(path)` returns a `Folder` for a folder inside the data
-  folder, refusing any other; the code that owns the files in it gets that instead of a path.
-  `key_of(file)` and `file_of(key)` turn a file into its key and back. `Folder.read(file)` returns
-  a file's text, empty for a missing file; since a review may push any bytes, bytes that are not
-  UTF-8 read as replacement characters, with a warning. `Folder.write(file, content)` and
-  `Folder.rewrite(file, change)` each take the lock for that one file, `rewrite` reading the text as
-  `read` does and writing what `change` makes of it, so a file with bad bytes is valid UTF-8 again
-  after its next rewrite. Appending needs nothing from the folder. The lock is held only for local
-  file work, so it blocks rather than polls; inside a batch everything is written through the batch,
-  since a folder would wait for the lock its own process holds.
-- `backup`: the data folder mirrored to a bucket.
-  - `files`: `FileState` is a file's size and modification time. `file_states(folder)` maps every
-    file under the folder to its state, keyed by its path inside the folder with `/` separators;
-    that key is also the object's key in the bucket. `belongs_in_backup(key)` is false for a key
-    with an empty part or a part that starts with a dot, which covers dot files, `..` and absolute
-    paths. Such files are not scanned and such keys are not restored.
-  - `manifest`: `Manifest.load(file)` reads what was synced: for each key, the `FileState` the file
-    had when it was last uploaded or restored. A missing manifest is empty, and an unreadable one is
-    empty with a warning, which only costs uploading everything again. `unsynced(states)` returns
-    the states that differ from the recorded ones; `record(key, state)` and `keep_only(keys)` change
-    it, `forget(key)` drops one key, and `save()` writes it in one rename. `has_been_saved()` tells
-    whether the file is on disk, readable or not.
+- `folder`: `State(root)` is a folder that holds a program's state. It only resolves paths: how each
+  file is read and written is up to the code that owns it. A file is named by its key, its path
+  inside the root with `/` separators. `is_valid_key(key)` is false for a key with an empty part or
+  a part that starts with a dot, which covers `..`, absolute paths and the state's own dot files;
+  `file_of(key)` returns the path of a valid key and raises `ValueError` for any other, and
+  `key_of(file)` turns a path back into its key. `keys()` lists the files of the state, leaving out
+  dot files. `folder(key)` returns a `Folder`, which the code that owns the files in it gets instead
+  of a path; `Folder.file(name)` resolves a name inside it by the same rules. `lock()` holds an
+  exclusive `flock` on `<root>/.state.lock`, which every process on the same disk takes on the same
+  file; it waits until the lock is free. `delete(key)` removes a file and records the deletion under
+  `<root>/.deleted/<key>`; `deleted_keys()` lists the records and `forget_deletion(key)` removes
+  one.
+- `files`: helpers that the owners of files choose from. `write_in_one_rename(file, content)`
+  creates the folder if need be, writes the content to `partial_file_for(file)`, the dot file
+  `.<name>.partial` beside it, and renames that into place. `read_text(file)` returns a file's text,
+  empty for a missing file; since anyone may have edited the file, bytes that are not UTF-8 read as
+  replacement characters, with a warning, and a file rewritten from that text is valid UTF-8 again.
+- `merge`: changes to a state from outside the service.
+  - `Changes.read(folder)` reads a folder of changes: `fingerprints.json` maps each key to the
+    SHA-256 of its file as the changes found it, or null for a file that did not exist, and
+    `files/<key>` holds the content each key is to have. A key without a file there is to be
+    deleted, and a file there that the fingerprints do not list makes the read fail with
+    `MergeError`. `fingerprint_of(file)` is that SHA-256 in hex, or None for a missing file.
+  - `merge(state, changes)` raises `MergeError`, naming the files and changing nothing, when a key
+    is not a valid key, or, under the state's lock, when a file it changes has a fingerprint that
+    differs from the one the changes found. Otherwise, still under the lock, it writes each replaced
+    or created file in one rename and deletes the removed ones through `State.delete`. It returns
+    `Merged`, the keys replaced, created and deleted. A file whose new content is the content it had
+    is neither checked nor written, so the changes may carry every file, including ones the service
+    has changed since. It knows nothing of what the files hold, so the readers skip what they cannot
+    use, and nothing of the backup.
+- `backup`: the state mirrored to a bucket, key for key.
+  - `manifest`: `FileState` is a file's size and modification time. `Manifest.load(file)` reads what
+    was synced: for each key, the `FileState` the file had when it was last uploaded or restored. A
+    missing manifest is empty, and an unreadable one is empty with a warning, which only costs
+    uploading everything again. `unsynced(states)` returns the states that differ from the recorded
+    ones; `record(key, state)` and `keep_only(keys)` change it, `forget(key)` drops one key, and
+    `save()` writes it in one rename. `has_been_saved()` tells whether the file is on disk, readable
+    or not. The manifest lives outside the state it describes.
   - `service`: `BackupService` holds the `State`, the storage, the manifest and
     `seconds_between_uploads`, and never takes the lock. `upload_changed_files()` first carries out
-    the deletions: for each marker whose file is still gone it deletes the object and forgets the
-    key, and it then removes the marker either way, since a file written again after its deletion is
-    simply uploaded. Then it uploads every unsynced file and records it with the state it had when
-    scanned, so a file that grew during its upload is uploaded again next time; a file gone since
-    the scan is skipped. `restore_missing_files()` lists the bucket, forgets the manifest entries of
-    objects that are gone, downloads every object that has no file and no deletion marker, through a
+    the recorded deletions: for each key whose file is still gone it deletes the object and forgets
+    the key, and it then forgets the deletion either way, since a file written again after its
+    deletion is simply uploaded. Then it uploads every unsynced file among the state's keys and
+    records it with the state it had when scanned, so a file that grew during its upload is uploaded
+    again next time; a file gone since it was listed or scanned is skipped.
+    `restore_missing_files()` lists the bucket, forgets the manifest entries of objects that are
+    gone, downloads every object with a valid key, no file and no recorded deletion, through a
     partial file, and saves the manifest. It raises `ObjectStorageError` in the two cases the Backup
     design names: a download fails, or the bucket cannot be listed and the manifest has never been
     saved. With a saved manifest, a bucket that cannot be listed is logged as an error and nothing
@@ -206,28 +216,14 @@ They know nothing of segments, channels or prompts.
     left for a later pass.
   - `config`: `BackupConfig` is the optional `[backup]` table: `minutes_between_uploads` (default
     5). The table being there is what turns the backup on.
-- `review`: edits from a review, made in the data folder without knowing what its files hold.
-  - `ReviewPush.read(folder)` reads a push: `fingerprints.json` maps each key in the data folder to
-    the SHA-256 of its file as pulled, or null for a file that did not exist then, and `files/<key>`
-    holds the content each key is to have. A key without a file there is to be deleted, and a file
-    there that the fingerprints do not list makes the read fail with `ReviewPushError`.
-    `fingerprint_of(file)` is that SHA-256 in hex, or None for a missing file.
-  - `MemoryImporter(state)`: `import_push(push)` raises `ReviewPushError`, naming the files and
-    changing nothing, when a key fails `belongs_in_backup`, which refuses `..`, dot files and
-    absolute paths, or, inside one batch, when a file it edits has a fingerprint that differs from
-    the pulled one. Otherwise, in that batch, it writes each replaced or created file in one rename
-    and deletes the removed ones, leaving their deletion markers for the backup. It returns an
-    `ImportedPush` of the keys replaced, created and deleted. A file pushed as it was pulled is
-    neither checked nor written, so a push may carry every pulled file, including ones the service
-    has changed since, and only the edits are made and uploaded. Names and contents are not
-    checked: the readers skip what they cannot use. It never talks to the bucket.
 
 - `web_mirror`: local copies of the web pages that channels list as sources.
   - `store`: `WebMirror(folder)` is one folder of copies, a file per address, the whole address
     percent-encoded so it is always one path component. `save(url, text)` writes the text without
-    the blank lines around it, in one rename, and `read(url)` returns it, read through the folder,
-    or an empty text for an address that was never saved. The folder is `<data_dir>/web-mirror`,
-    which the backup keeps, so a new machine starts with the last copies.
+    the blank lines around it, in one rename and without the lock, since only the mirror writes the
+    copies, and `read(url)` returns it with `read_text`, or an empty text for an address that was
+    never saved. The folder is `web-mirror` in the state, which the backup keeps, so a new machine
+    starts with the last copies.
   - `service`: `WebMirrorService` holds a `Web` client, the mirror, the addresses and
     `seconds_between_refreshes`. `refresh()` fetches each address in turn and saves a text that
     differs from the copy, logging that it did. A failed fetch is logged as a warning and leaves the
@@ -253,14 +249,14 @@ every question.
 - `store`: `Notes(folder, timezone)` is one channel's notes folder. A topic's file is
   `topics/<name>.md`. A viewer's file is `viewers/<login>-<id>.md`, found by its ID and named with
   the login the account had when the file was made, so it is never renamed. `append(statements)`
-  adds each statement as a line at the end of its subject's file, rewriting it through the folder,
-  so the lock is held from the read to the rename. `record_names(viewers, at)` appends `now goes by
-  <login>` for each viewer who has notes under no such name yet. `read(subject)` returns one file's
-  text, `topics()` lists the topics by name and `viewers()` lists the viewers with notes, in the
-  order of their file names, under the name each was last seen with. Every read goes through the
-  folder. A file in `topics/` or `viewers/` whose name, or last name in a `now goes by` line, breaks
-  the rules of `Topic` or `Viewer` is left out of its list with a warning; a review may have made
-  it.
+  adds each statement as a line at the end of its subject's file, rewriting the file whole in one
+  rename and holding the state's lock from the read to the rename. `record_names(viewers, at)`
+  appends `now goes by <login>` for each viewer who has notes under no such name yet.
+  `read(subject)` returns one file's text, `topics()` lists the topics by name and `viewers()` lists
+  the viewers with notes, in the order of their file names, under the name each was last seen with.
+  Every read goes through `read_text`. A file in `topics/` or `viewers/` whose name, or last name in
+  a `now goes by` line, breaks the rules of `Topic` or `Viewer` is left out of its list with a
+  warning; a merge may have made it.
 - `extraction`: `StatementExtractor(instructions, read_knowledge, timezone)` is pure but for reading
   notes and the knowledge, which it reads for every request. `speakers` maps each chat name in a
   stretch to its `Viewer`. `compose_request(notes, speakers, chat_block)` puts every topic's notes
@@ -290,10 +286,10 @@ every question.
   is none. The closed segments are all listed ones except the newest:
   `closed_segments_awaiting_digest(moment)` lists those after the last digested one, and
   `live_segments(moment)` is those followed by the newest listed segment.
-  `digest_entries()` returns the entries of the digest file, read through the folder, split at
+  `digest_entries()` returns the entries of the digest file, read with `read_text`, split at
   blank lines, oldest first. `record_digest_of(segment, digest_entry)` appends the entry, when
-  there is one, and marks the segment and every older one as digested; each file is rewritten in
-  one rename.
+  there is one, and marks the segment and every older one as digested; it rewrites both files in
+  one rename each while holding the state's lock. Segment files are only appended to, without it.
   `Segment.entries(until)` reads complete lines only and skips an unreadable line with a
   warning.
 - `digest`: `DigestComposer(instructions, read_knowledge, timezone)` is pure but for reading the
@@ -405,9 +401,10 @@ every question.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
-- `log`: `AnswerLog(root)` appends one `AnswerRecord` per line to `<root>/<UTC day>.jsonl` and
-  counts a day's records. A record holds when the question was asked, the channel, the asker, the
-  question, the `ClaudeResponse` if there was one, the chat message and any error.
+- `log`: `AnswerLog(folder)` appends one `AnswerRecord` per line to `<UTC day>.jsonl` in its folder,
+  without the lock, and counts a day's records. A record holds when the question was asked, the
+  channel, the asker, the question, the `ClaudeResponse` if there was one, the chat message and any
+  error.
 - `service`: `AnswerService.answer(channel_name, asker, question_text, response_url)` composes the
   prompt, asks Claude, sanitises the answer against the prompt's trusted texts, posts it
   through Nightbot when anything is left and records the outcome. It never raises for a
@@ -433,21 +430,19 @@ every question.
   `[server]`, `[claude]`, `[web_mirror]` and `[backup]` tables, and `[[channels]]`, whose names
   and URLs must be unique ignoring case.
   `load_config(path)` resolves every path against the folder of the config file.
-  `Config.channel(name)` finds a channel or raises `ValueError`; `Config.chat_folder(channel)` is
-  `<data_dir>/chat/<name>`, `Config.speech_folder(channel)` is `<data_dir>/speech/<name>`,
-  `Config.notes_folder(channel)` is `<data_dir>/notes/<name>`,
-  `Config.answers_folder` is `<data_dir>/answers`,
-  `Config.backup_manifest_file` is `<data_dir>/.backup-manifest.json` and
-  `Config.web_mirror_folder` is `<data_dir>/web-mirror`. `Config.web_pages` is every web address
-  among the channels' sources, each once.
+  `Config.channel(name)` finds a channel or raises `ValueError`. `Config.web_pages` is every web
+  address among the channels' sources, each once. The config says where the data folder is, not
+  how it is laid out.
 - `supervisor`: `run_service(config)` gathers the service's jobs in one list and runs them until a
   stop signal. A job is a function that returns a coroutine which runs until cancelled: each
   channel's chat `keep_downloading`, its speech `keep_capturing`, a `keep_consolidating` for its
   chat and one for its speech, and one job that answers questions (an HTTP client for Nightbot, the
   `AnswerService` and `keep_serving`). A consolidator is the journal's `Consolidator`, given the
   source's segments, capture and memory and a closing rule with the quiet period of the source's
-  table; both rules' `channel_is_live` reads `is_live` of the channel's speech capture. Every
-  owner of files gets its folder from one `State` on `data_dir`, and so does the backup. The
+  table; both rules' `channel_is_live` reads `is_live` of the channel's speech capture. The
+  supervisor lays out the data folder: the state is `<data_dir>/state`, and every owner of files
+  gets its folder in it, `chat/<channel>`, `speech/<channel>`, `notes/<channel>`, `answers` and
+  `web-mirror`; the backup's manifest is `<data_dir>/backup-manifest.json`, beside the state. The
   speech captures share one transcriber, which `_transcriber(http)` builds from the environment on
   an HTTP client that waits up to 60 s and stays open while the service runs; without the
   transcriber's variables `run_service` ends before anything else is set up. A speech chunk is 30 s,
@@ -464,17 +459,15 @@ every question.
   `keep_uploading` is one more job, and one more upload follows after every job has stopped. A
   restore that raises ends `run_service` before any job has started. `transcribe_file(audio_file)`
   opens such a client of its own and returns the file's utterances from the transcriber.
-  `import_review_push(config, folder)` imports a push into the data folder's `State`, whose lock
-  every process takes; it needs nothing from the environment.
 - `cli`: Typer app with typed options. `replay` prints the prompt of the supervisor's
-  `channel_prompt_composer`, and with `--send` passes the prompt's system blocks, its context
-  blocks as the cached user blocks and its question block to `Claude`. It reads the data
-  folder and the web mirror as the service left them and fetches nothing. `run`
-  configures logging and calls `run_service`. `transcribe` prints the utterances that
-  `transcribe_file` returns, or a note on standard error when there are none.
-  `import-memory <folder>` calls `import_review_push` and prints `replaced`, `created` or
-  `deleted` before each key, or `nothing to change`. In all four, an expected failure, a refused
-  push included, is printed as `wyndis-ai: <message>` with exit code 1.
+  `channel_prompt_composer`, and with `--send` passes the prompt's system blocks, its context blocks
+  as the cached user blocks and its question block to `Claude`. It reads the data folder and the web
+  mirror as the service left them and fetches nothing. `run` configures logging and calls
+  `run_service`. `transcribe` prints the utterances that `transcribe_file` returns, or a note on
+  standard error when there are none. `merge <state root> <changes folder>` merges the changes into
+  the state with `state.merge`, needing no config, and prints `replaced`, `created` or `deleted`
+  before each key, or `nothing to change`. In all four, an expected failure, a refused merge
+  included, is printed as `wyndis-ai: <message>` with exit code 1.
 
 ### Files outside the package
 
@@ -502,21 +495,21 @@ every question.
   `<notes>` tag and explains the four parts of a statement, whose shape is fixed by the reply
   type in `notes.extraction`, so change them together.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
-  `test_answer_service`, the three `test_backup_*` files, the three `test_notes_*` files, the two
-  `test_server_*` files, the two `test_state_*` files, the three `test_speech_*` files and the three
-  `test_web_mirror_*` files. `test_process` uses real child processes, `test_chat_downloader` pins
-  the command line, `test_capture` replaces `download_chat` with an in-process fake, `test_claude`
-  hands `Claude` a fake SDK object, `test_nightbot`, `test_web` and `test_web_mirror_service` give
-  the HTTP client a mock transport, `test_object_storage` and `test_backup_service` run on obstore's
-  in-memory store and on an address nothing listens to, `test_streamlink` feeds the audio stream by
-  hand, `test_speech_capture` replaces the audio stream and the transcriber, `test_state_folder` and
-  `test_state_review` hold the lock from a second thread, as another process would,
-  `test_consolidation` gives the loop a stand-in rule, capture and memory, and `test_supervisor`
-  replaces the page fetch, so no test reaches the network. `tests/listening.py` finds a free port
-  and tells whether one is listened on, for the two tests that open a real listener.
-  `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share,
-  `tests/folders.py` gives a test that builds one owner of files a folder in a data folder of its
-  own, and `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes with names, IDs and
+  `test_answer_service`, the two `test_backup_*` files, the three `test_notes_*` files, the two
+  `test_server_*` files, the three `test_state_*` files, the three `test_speech_*` files and the
+  three `test_web_mirror_*` files. `test_process` uses real child processes, `test_chat_downloader`
+  pins the command line, `test_capture` replaces `download_chat` with an in-process fake,
+  `test_claude` hands `Claude` a fake SDK object, `test_nightbot`, `test_web` and
+  `test_web_mirror_service` give the HTTP client a mock transport, `test_object_storage` and
+  `test_backup_service` run on obstore's in-memory store and on an address nothing listens to,
+  `test_streamlink` feeds the audio stream by hand, `test_speech_capture` replaces the audio stream
+  and the transcriber, `test_state_folder` and `test_state_merge` hold the lock from a second
+  thread, as another process would, `test_consolidation` gives the loop a stand-in rule, capture and
+  memory, and `test_supervisor` replaces the page fetch, so no test reaches the network.
+  `tests/listening.py` finds a free port and tells whether one is listened on, for the two tests
+  that open a real listener. `tests/chat_samples.py` builds the chat messages and JSONL lines the
+  tests share, `tests/folders.py` gives a test that builds one owner of files a folder in a state of
+  its own, and `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes with names, IDs and
   text replaced.
 
 ## Design
@@ -526,10 +519,9 @@ every question.
 - Chat only: no audio and no transcripts.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
-- Files on the volume are the only state kept across restarts: chat segments and the digest under
-  `<data_dir>/chat/<channel>`, speech segments under `<data_dir>/speech/<channel>`, the notes
-  under `<data_dir>/notes/<channel>`, and the answer log under `<data_dir>/answers`. No
-  database. With
+- Files on the volume are the only state kept across restarts: in `<data_dir>/state`, chat
+  segments and the digest under `chat/<channel>`, speech segments under `speech/<channel>`, the
+  notes under `notes/<channel>`, and the answer log under `answers`. No database. With
   `[backup]` they are mirrored to a bucket. Chat block ends live in memory, so a restart costs
   one cache miss.
 
@@ -720,7 +712,7 @@ every question.
 ### Backup
 
 - Storage is a Tigris bucket, the S3-compatible object storage built into Fly. The disk stays the
-  working copy and the bucket mirrors the data folder under the same relative paths.
+  working copy and the bucket mirrors the state under the same keys.
 - Changed files are uploaded every `minutes_between_uploads` and once more at shutdown, after
   chat-downloader has exited. A file counts as changed when its size or modification time differs
   from what the manifest recorded at its last upload.
@@ -729,12 +721,13 @@ every question.
   segment. A restore never overwrites a file that is on disk.
 - The bucket is listed only at start. Uploads are decided from the disk and the manifest alone,
   because a listing costs one request per 1,000 objects.
-- The manifest, `<data_dir>/.backup-manifest.json`, records the state each file had when it was
-  last uploaded or restored. It is local state and is not uploaded.
+- The manifest, `<data_dir>/backup-manifest.json`, beside the state rather than in it, records the
+  state each file had when it was last uploaded or restored. It describes this disk and is not
+  uploaded.
 - Deletions are not propagated in either direction, with one exception: a file whose object is
-  missing from the bucket at start is uploaded again. A file deleted through the state folder
-  leaves a marker: the next upload pass deletes its object and no restore brings it back. That is
-  the one way a deletion reaches the bucket, and always an explicit act of the code that deletes.
+  missing from the bucket at start is uploaded again. A file deleted through `State.delete` is
+  recorded as deleted: the next upload pass deletes its object and no restore brings it back. That
+  is the one way a deletion reaches the bucket, and always an explicit act of the code that deletes.
 - Channel notes and instructions stay in git; changing them is a commit and a deploy.
 - The disk is the only source of truth and the bucket is a pure backup: a change made in the
   bucket never reaches the service. Taking hand edits from the bucket was considered and
@@ -743,7 +736,7 @@ every question.
 - A hand edit is made on the disk, through `fly ssh console` or `fly ssh sftp`. The next upload
   carries it to the bucket, and because digests and segments are read at question time it takes
   effect on the next question. The open segment should not be edited: chat-downloader holds it
-  open. For the notes and digests, the review in the Memory section makes the edit safely. Fly
+  open. For the notes and digests, the review in the Memory section merges the edit safely. Fly
   has no web UI for a volume's files, and the Tigris console uploads and manages objects without
   editing them.
 - The restore runs once, at start; only uploads run on the timer. No retry loop is planned:
@@ -771,7 +764,7 @@ every question.
 
 Built so far: the one digest file per channel, the privacy rule in the answer and digest
 instructions, the filter on answers, digest entries and statements, notes written when a
-segment closes, notes in the answer prompt and the import of a review. Not built: retention
+segment closes, notes in the answer prompt and the merge of a review. Not built: retention
 and the review's `mise` tasks.
 
 - Three layers per channel. Live chat is the open segment, read word for word. The digest is one
@@ -843,19 +836,21 @@ and the review's `mise` tasks.
   repository and is never pushed anywhere, so each pull shows what changed. Lines can then be edited
   and a viewer's whole file deleted.
 - A push copies every pulled file that is still there, with each pulled file's fingerprint as it was
-  pulled and none for a new file, into a holding folder on the machine, and runs `import-memory`
-  there. The import knows nothing of notes or digests: it takes any file the backup keeps, so what a
-  review covers is the pull's choice, and the readers skip a file they cannot use. A file pushed as
-  pulled is left alone. In one batch of the state folder it refuses the whole push if any file it
-  edits changed since the pull; otherwise it replaces each edited file in one rename and deletes a
-  pulled file missing from the push, leaving a deletion marker. The next
-  upload carries the edits to the bucket and deletes the objects of the deleted files. After a
-  refusal a new pull brings the service's new lines, which git merges with the local edits, since
-  the service only appends.
+  pulled and none for a new file, into a folder of changes on the machine, and runs
+  `wyndis-ai merge <data_dir>/state <folder>` there. The merge knows nothing of the review, notes,
+  digests or the backup: it takes any valid key of the state, so what a review covers is the pull's
+  choice, and the readers skip a file they cannot use. A file pushed as pulled is left alone. Under
+  the state's lock it refuses every change if any file it changes is no longer as pulled; otherwise
+  it replaces each edited file in one rename and deletes a pulled file missing from the push,
+  recording the deletion. The next upload carries the edits to the bucket and deletes the objects of
+  the deleted files. After a refusal a new pull brings the service's new lines, which git merges
+  with the local edits, since the service only appends.
 - The service takes the same lock only while it rewrites a file: it rewrites a notes file or a
-  digest whole to append to it, which would undo an edit made between its read and its rename. The
-  import never touches the bucket: an upload in flight could otherwise recreate an object it had
-  just deleted. With the marker, the backup does both in order and a restore skips the file.
+  digest whole to append to it, which would undo an edit made between its read and its rename.
+  Segment files and the answer log are only appended to, without the lock, so a merge that replaces
+  a live segment can lose the lines appended while it runs. The merge never touches the bucket: an
+  upload in flight could otherwise recreate an object it had just deleted. With the recorded
+  deletion, the backup does both in order and a restore skips the file.
 - Carrying edits through the bucket was considered and dropped: each push would restart the service,
   the restore would need a rule for when the bucket's copy wins, and the backup has no way to say
   that a file was removed. Dropping the volume, so that every start restores from the bucket, was
@@ -891,8 +886,8 @@ and the review's `mise` tasks.
   for every stream. One reader, `Sources`, reads both kinds, and the job takes its addresses
   from the config instead of having them registered at run time, so nothing has to be set up in
   order.
-- The mirror lives in `<data_dir>/web-mirror`, which the backup keeps: a new machine starts with the
-  last copies, and `replay` on a machine where the service never ran reads them once restored. A
+- The mirror lives in `web-mirror` in the state, which the backup keeps: a new machine starts with
+  the last copies, and `replay` on a machine where the service never ran reads them once restored. A
   page never fetched is left out of every prompt.
 - A refresh that brings a new text changes the prompt, so the next question writes the cache
   again. The summary's first line holds its build date, so that happens once per deploy of
@@ -964,7 +959,7 @@ and the review's `mise` tasks.
   closing at the end only ever appends.
 - The speech capture knows whether the channel is live. Both closing rules ask it, through the
   supervisor, instead of running a Streamlink check of their own.
-- Speech has its own digest file, `<data_dir>/speech/<channel>/digest.md`, and adds nothing to the
+- Speech has its own digest file, `speech/<channel>/digest.md` in the state, and adds nothing to the
   notes: a transcript does not say who spoke, and the notes are filed by who said what.
 - The speech digest instructions were shaped on two transcripts of the channels. The model wrote
   about 300 words for a stream of two or three hours whatever word count the instructions named, so

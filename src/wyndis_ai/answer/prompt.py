@@ -5,7 +5,7 @@ from itertools import pairwise
 from wyndis_ai.answer.timeline import render_timeline_block
 from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.speech.entries import SpeechEntry
-from wyndis_ai.tags import escape_tags
+from wyndis_ai.utils.escaping import escape_tags
 
 
 def _newest_within(texts: list[str], max_characters: int) -> list[str]:

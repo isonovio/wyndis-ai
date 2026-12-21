@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from wyndis_ai.partial_files import write_in_one_rename
+from wyndis_ai.state.partial_files import write_in_one_rename
 
 
 @dataclass(frozen=True)

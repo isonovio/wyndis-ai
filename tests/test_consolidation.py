@@ -12,7 +12,7 @@ from wyndis_ai.chat.messages import Author, ChatMessage
 from wyndis_ai.client.claude import ClaudeError
 from wyndis_ai.journal.consolidation import Capture, ClosingRule, Consolidator, Memory
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.memory_lock import MemoryLock
+from wyndis_ai.state.lock import MemoryLock
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _ROOM_STATE = b'{"message_type": "room_state", "channel_id": "100000001"}\n'

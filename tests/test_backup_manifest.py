@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from wyndis_ai.backup.files import FileState
-from wyndis_ai.backup.manifest import Manifest
+from wyndis_ai.state.backup.files import FileState
+from wyndis_ai.state.backup.manifest import Manifest
 
 _STATE = FileState(size=4, modified_ns=1_000)
 _GROWN = FileState(size=8, modified_ns=2_000)
@@ -24,7 +24,7 @@ class ManifestTests(unittest.TestCase):
         manifest.save()
         self.assertTrue(Manifest.load(self.file).has_been_saved())
         self.file.write_text("not json", "utf-8")
-        with self.assertLogs("wyndis_ai.backup.manifest", "WARNING"):
+        with self.assertLogs("wyndis_ai.state.backup.manifest", "WARNING"):
             self.assertTrue(Manifest.load(self.file).has_been_saved())
 
     def test_a_saved_manifest_loads_as_it_was(self) -> None:
@@ -39,7 +39,7 @@ class ManifestTests(unittest.TestCase):
         self.file.parent.mkdir()
         for content in (b"not json", b'{"a.jsonl": {"size": 4}}'):
             self.file.write_bytes(content)
-            with self.subTest(content=content), self.assertLogs("wyndis_ai.backup.manifest", "WARNING") as logs:
+            with self.subTest(content=content), self.assertLogs("wyndis_ai.state.backup.manifest", "WARNING") as logs:
                 self.assertEqual(Manifest.load(self.file).synced, {})
             self.assertIn("every file will be uploaded again", logs.output[0])
 

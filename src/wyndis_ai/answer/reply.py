@@ -1,6 +1,6 @@
 import re
 
-from wyndis_ai.redaction import remove_emails_and_long_numbers
+from wyndis_ai.utils.redaction import remove_emails_and_long_numbers
 
 _NIGHTBOT_MESSAGE_LIMIT = 400
 _COMMAND_PREFIXES = "/.!"

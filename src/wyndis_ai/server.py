@@ -13,7 +13,7 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
 from wyndis_ai.answer.service import AnswerService
-from wyndis_ai.channel import Channel
+from wyndis_ai.core.channel import Channel
 
 _LONGEST_TWITCH_MESSAGE = 500
 _Port = Annotated[int, msgspec.Meta(gt=0, lt=65536)]

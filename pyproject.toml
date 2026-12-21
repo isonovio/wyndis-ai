@@ -21,6 +21,7 @@ wyndis-ai = "wyndis_ai.cli:app"
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.18",
     "pyright[nodejs]>=1.1.414",
     "ruff>=0.12",
 ]
@@ -45,3 +46,30 @@ skip-magic-trailing-comma = true
 
 [tool.pyright]
 typeCheckingMode = "strict"
+
+[tool.importlinter]
+root_package = "wyndis_ai"
+
+[[tool.importlinter.contracts]]
+name = "Layers, highest first"
+type = "layers"
+containers = ["wyndis_ai"]
+layers = [
+    "cli",
+    "supervisor",
+    "config",
+    "server",
+    "chat | speech | answer | web_mirror",
+    "journal | notes",
+    "state",
+    "client",
+    "core",
+    "utils",
+]
+# Crossings that the refactor steps in TODO.md remove.
+ignored_imports = [
+    "wyndis_ai.answer.* -> wyndis_ai.chat.messages",
+    "wyndis_ai.answer.* -> wyndis_ai.speech.entries",
+    "wyndis_ai.answer.channel_prompt -> wyndis_ai.web_mirror.store",
+    "wyndis_ai.state.review -> wyndis_ai.notes.store",
+]

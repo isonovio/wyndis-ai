@@ -13,7 +13,7 @@ from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.object_storage import ObjectStorageError
 from wyndis_ai.client.transcription import TranscriptionError
 from wyndis_ai.config import Config, load_config
-from wyndis_ai.memory_review import ImportedPush, ReviewPushError
+from wyndis_ai.state.review import ImportedPush, ReviewPushError
 from wyndis_ai.supervisor import channel_prompt_composer, import_review_push, run_service, transcribe_file
 
 app = typer.Typer(add_completion=False)

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from wyndis_ai.memory_lock import MemoryLock
+from wyndis_ai.state.lock import MemoryLock
 
 
 class MemoryLockTests(unittest.IsolatedAsyncioTestCase):

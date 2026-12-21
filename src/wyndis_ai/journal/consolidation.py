@@ -7,7 +7,7 @@ from typing import NoReturn, Protocol
 
 from wyndis_ai.client.claude import ClaudeError
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
-from wyndis_ai.memory_lock import MemoryLock
+from wyndis_ai.state.lock import MemoryLock
 
 _LOG = logging.getLogger(__name__)
 

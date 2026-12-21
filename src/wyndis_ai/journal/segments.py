@@ -8,7 +8,7 @@ from typing import Protocol
 
 import msgspec
 
-from wyndis_ai.partial_files import write_in_one_rename
+from wyndis_ai.state.partial_files import write_in_one_rename
 
 _LOG = logging.getLogger(__name__)
 _STEM = "%Y%m%dT%H%M%SZ"

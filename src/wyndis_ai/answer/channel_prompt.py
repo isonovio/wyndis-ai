@@ -5,8 +5,8 @@ from pathlib import Path
 from wyndis_ai.answer.community_notes import render_community_notes
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import BlockEnd, Prompt, PromptComposer, Question
-from wyndis_ai.channel import Channel
 from wyndis_ai.chat.messages import ChatMessage
+from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.speech.entries import SpeechEntry

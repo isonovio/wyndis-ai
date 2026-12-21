@@ -1,6 +1,6 @@
 import unittest
 
-from wyndis_ai.redaction import remove_emails_and_long_numbers
+from wyndis_ai.utils.redaction import remove_emails_and_long_numbers
 
 
 def _redacted(text: str) -> str:

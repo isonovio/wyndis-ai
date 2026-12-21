@@ -9,8 +9,8 @@ import obstore
 from obstore.store import MemoryStore
 
 from wyndis_ai.client.object_storage import ObjectStorage
-from wyndis_ai.memory_lock import MemoryLock
-from wyndis_ai.memory_review import (
+from wyndis_ai.state.lock import MemoryLock
+from wyndis_ai.state.review import (
     ImportedPush,
     MemoryFiles,
     MemoryImporter,

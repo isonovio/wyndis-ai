@@ -8,7 +8,7 @@ import httpx2
 
 from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.answer.service import AnswerService
-from wyndis_ai.channel import Channel
+from wyndis_ai.core.channel import Channel
 from wyndis_ai.server import create_app, keep_serving
 
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"

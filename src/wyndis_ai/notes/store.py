@@ -5,7 +5,7 @@ from datetime import datetime, tzinfo
 from pathlib import Path, PurePath
 
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
-from wyndis_ai.partial_files import write_in_one_rename
+from wyndis_ai.state.partial_files import write_in_one_rename
 
 _RENAME = "now goes by"
 _NAME_IN_A_RENAME_LINE = re.compile(rf"^\S+ \S+ {_RENAME} (\S+)$", re.MULTILINE)

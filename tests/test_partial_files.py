@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from wyndis_ai.partial_files import partial_file_for, write_in_one_rename
+from wyndis_ai.state.partial_files import partial_file_for, write_in_one_rename
 
 
 class PartialFilesTests(unittest.TestCase):

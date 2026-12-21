@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from wyndis_ai.backup.files import FileState, belongs_in_backup, file_states
-from wyndis_ai.backup.manifest import Manifest
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
-from wyndis_ai.memory_lock import MemoryLock
-from wyndis_ai.partial_files import partial_file_for
+from wyndis_ai.state.backup.files import FileState, belongs_in_backup, file_states
+from wyndis_ai.state.backup.manifest import Manifest
+from wyndis_ai.state.lock import MemoryLock
+from wyndis_ai.state.partial_files import partial_file_for
 
 _LOG = logging.getLogger(__name__)
 _NEVER_SYNCED = "refusing to start on a disk that was never synced with the backup"

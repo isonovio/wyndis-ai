@@ -5,11 +5,11 @@ from typing import Self
 
 import msgspec
 
-from wyndis_ai.backup.files import belongs_in_backup
 from wyndis_ai.client.object_storage import ObjectStorage
-from wyndis_ai.memory_lock import MemoryLock
 from wyndis_ai.notes.store import is_notes_file
-from wyndis_ai.partial_files import write_in_one_rename
+from wyndis_ai.state.backup.files import belongs_in_backup
+from wyndis_ai.state.lock import MemoryLock
+from wyndis_ai.state.partial_files import write_in_one_rename
 
 _FINGERPRINTS_FILE = "fingerprints.json"
 _FILES_FOLDER = "files"

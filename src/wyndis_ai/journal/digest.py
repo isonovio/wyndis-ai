@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import tzinfo
 
 from wyndis_ai.journal.segments import Timestamped
-from wyndis_ai.redaction import remove_emails_and_long_numbers
+from wyndis_ai.utils.redaction import remove_emails_and_long_numbers
 
 _NOTHING_TO_KEEP = "NOTHING"
 

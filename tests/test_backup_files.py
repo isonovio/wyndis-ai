@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from wyndis_ai.backup.files import FileState, belongs_in_backup, file_states
-from wyndis_ai.partial_files import partial_file_for
+from wyndis_ai.state.backup.files import FileState, belongs_in_backup, file_states
+from wyndis_ai.state.partial_files import partial_file_for
 
 
 class FileStateTests(unittest.TestCase):

@@ -7,8 +7,8 @@ import msgspec
 
 from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.redaction import remove_emails_and_long_numbers
-from wyndis_ai.tags import escape_tags
+from wyndis_ai.utils.escaping import escape_tags
+from wyndis_ai.utils.redaction import remove_emails_and_long_numbers
 
 type _Kind = Literal["topic", "viewer"]
 

@@ -5,7 +5,7 @@ from typing import Annotated, Self
 
 import msgspec
 
-from wyndis_ai.tags import escape_tags
+from wyndis_ai.utils.escaping import escape_tags
 
 
 class SpeechEntry(msgspec.Struct, frozen=True):

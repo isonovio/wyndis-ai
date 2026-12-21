@@ -4,7 +4,7 @@ from typing import Self
 
 import msgspec
 
-from wyndis_ai.tags import escape_tags
+from wyndis_ai.utils.escaping import escape_tags
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 

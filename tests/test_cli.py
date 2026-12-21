@@ -17,8 +17,8 @@ from wyndis_ai.cli import app
 from wyndis_ai.client.claude import ClaudeResponse
 from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utterance
 from wyndis_ai.journal.segments import Segments
-from wyndis_ai.memory_review import fingerprint_of
 from wyndis_ai.speech.entries import SpeechEntry
+from wyndis_ai.state.review import fingerprint_of
 from wyndis_ai.web_mirror.store import WebMirror
 
 _VIEWER_NOTES = "notes/alice/viewers/viewer_one-1001.md"

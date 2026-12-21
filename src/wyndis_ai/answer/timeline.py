@@ -5,7 +5,7 @@ from itertools import groupby
 
 from wyndis_ai.chat.messages import ChatMessage
 from wyndis_ai.speech.entries import SpeechEntry, join_by_minute
-from wyndis_ai.tags import escape_tags
+from wyndis_ai.utils.escaping import escape_tags
 
 
 @dataclass(frozen=True)

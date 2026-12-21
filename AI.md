@@ -39,7 +39,8 @@ code.
 
 - Tooling: mise pins Python and uv (`mise.toml`); uv manages dependencies (`pyproject.toml`, `uv.lock`).
 - `mise trust && mise install`, then `uv sync`.
-- `mise run test`: unittest, Ruff lint, Ruff format check, pyright. Keep all four clean.
+- `mise run test`: unittest, Ruff lint, Ruff format check, pyright and the layer contract
+  (`lint-imports`). Keep all five clean.
 - `uv run wyndis-ai replay --config config.toml --channel qiyarah [--at <moment>] [--asker <name>]
   "<question>"` prints the prompt that question would produce. `--at` is ISO 8601, read in the
   channel's timezone when it has no offset, and defaults to now. `python -m wyndis_ai` also works.
@@ -57,13 +58,37 @@ code.
 
 ## Layout
 
-`src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from layers
-listed before its own: `client`, `channel`, `memory_lock`, `partial_files`, `redaction` and
-`tags`, then `notes`, `web_mirror` and `journal`, then `chat`, `speech` and `backup`, which never
-import each other, then `answer` and `memory_review`, which never import each other either, then
-`server`, then `config`, then `supervisor`, then `cli`. Each
-layer owns the config class for its own table; `journal` owns the one that `[chat]` and
-`[speech]` share.
+`src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from its own
+layer or lower ones. Lowest first: `utils`, text helpers for prompts and replies; `core`, the
+channel record; `client`, the outside world; `state`, the data folder with its atomic writes, its
+lock, its backup and its review; `journal` and `notes`, the file structures the bot remembers in;
+the services `chat`, `speech`, `answer` and `web_mirror`; then `server`, `config`, `supervisor` and
+`cli`, each above the one before. Packages in one layer never import each other. `lint-imports`
+checks this in `mise run test`, with the contract in `pyproject.toml`. The contract still lists the
+crossings that the refactor steps in `TODO.md` remove: the answer reads the chat and speech records
+and the web mirror's store, and the review checks the names of notes files. Each layer owns the
+config class for its own table; `journal` owns the one that `[chat]` and `[speech]` share.
+
+### `utils`: text helpers for prompts and replies
+
+- `escaping`: `escape_tags(text)` writes `<` as `&lt;`, so text that comes from chat cannot close or
+  open the tags that frame it in a prompt.
+- `redaction`: `remove_emails_and_long_numbers(text, allowed_texts)` is pure. It replaces with
+  `[removed]` every email address and every long number: 7 or more digits in a row; 9 or more digits
+  in groups joined by a space, dot or dash when one group has 3 or more, which covers phone and card
+  numbers; and five or more pairs of digits joined by one same separator. A detail that one of the
+  allowed texts contains stays. Dates, times, scores, runs of scores and digits inside a name are
+  left alone.
+
+### `core`: the channel record
+
+- `channel`: `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
+  (`https://www.twitch.tv/<login>`), `knowledge_files` (a list of at least one path), `timezone`
+  (IANA name, default `UTC`) and `web_pages` (a list of `https://` addresses without spaces, quotes
+  or angle brackets, empty by default). `zone_info` is the `ZoneInfo` and `twitch_login` the
+  lower-case login from the URL. `read_knowledge()` returns the text of each knowledge file, which
+  every prompt gets. The text of the web pages is not read here: it comes from the web mirror and
+  only the answer prompt gets it.
 
 ### `client`: external programs and services
 
@@ -132,44 +157,59 @@ They know nothing of segments, channels or prompts.
   raised on one line, with the status first where there is one. The token is left out of
   the client's text form.
 
-### `channel`
+### `state`: the data folder, its backup and its review
 
-- `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
-  (`https://www.twitch.tv/<login>`), `knowledge_files` (a list of at least one path),
-  `timezone` (IANA name, default `UTC`) and `web_pages` (a list of `https://` addresses
-  without spaces, quotes or angle brackets, empty by default). `zone_info` is the `ZoneInfo`
-  and `twitch_login` the lower-case login from the URL. `read_knowledge()` returns the text
-  of each knowledge file, which every prompt gets. The text of the web pages is not read
-  here: it comes from the web mirror and only the answer prompt gets it.
-
-### `memory_lock`
-
-- `MemoryLock(file)` is the lock on the digests and notes, on `<data_dir>/.memory.lock`. `held()` is
-  an async context manager that holds an exclusive `flock` on that file, trying every 0.1 s rather
-  than blocking the event loop, so a holder cancelled while it waits leaves nothing behind. The lock
-  is on an open file, so two holders exclude each other whether they are tasks of one process or two
-  processes: the service, which holds it to file a closed segment and for each restore and upload
-  pass, and `import-memory` running beside it.
-
-### `partial_files`
-
-- `partial_file_for(file)` is `.<name>.partial` beside the file, and
-  `write_in_one_rename(file, content)` writes there and renames it into place. In the data
-  folder a name that starts with a dot marks working state, which is never backed up.
-
-### `redaction`
-
-- `remove_emails_and_long_numbers(text, allowed_texts)` is pure. It replaces with `[removed]`
-  every email address and every long number: 7 or more digits in a row; 9 or more digits in
-  groups joined by a space, dot or dash when one group has 3 or more, which covers phone and
-  card numbers; and five or more pairs of digits joined by one same separator. A detail that
-  one of the allowed texts contains stays. Dates, times, scores, runs of scores and digits
-  inside a name are left alone.
-
-### `tags`
-
-- `escape_tags(text)` writes `<` as `&lt;`, so text that comes from chat cannot close or open
-  the tags that frame it in a prompt.
+- `partial_files`: `partial_file_for(file)` is `.<name>.partial` beside the file, and
+  `write_in_one_rename(file, content)` writes there and renames it into place. In the data folder a
+  name that starts with a dot marks working state, which is never backed up.
+- `lock`: `MemoryLock(file)` is the lock on the digests and notes, on `<data_dir>/.memory.lock`.
+  `held()` is an async context manager that holds an exclusive `flock` on that file, trying every
+  0.1 s rather than blocking the event loop, so a holder cancelled while it waits leaves nothing
+  behind. The lock is on an open file, so two holders exclude each other whether they are tasks of
+  one process or two processes: the service, which holds it to file a closed segment and for each
+  restore and upload pass, and `import-memory` running beside it.
+- `backup`: the data folder mirrored to a bucket.
+  - `files`: `FileState` is a file's size and modification time. `file_states(folder)` maps every
+    file under the folder to its state, keyed by its path inside the folder with `/` separators;
+    that key is also the object's key in the bucket. `belongs_in_backup(key)` is false for a key
+    with an empty part or a part that starts with a dot, which covers dot files, `..` and absolute
+    paths. Such files are not scanned and such keys are not restored.
+  - `manifest`: `Manifest.load(file)` reads what was synced: for each key, the `FileState` the file
+    had when it was last uploaded or restored. A missing manifest is empty, and an unreadable one is
+    empty with a warning, which only costs uploading everything again. `unsynced(states)` returns
+    the states that differ from the recorded ones; `record(key, state)` and `keep_only(keys)` change
+    it and `save()` writes it in one rename. `has_been_saved()` tells whether the file is on disk,
+    readable or not.
+  - `service`: `BackupService` holds the data folder, the storage, the manifest, the memory lock and
+    `seconds_between_uploads`. Each restore and each upload pass holds the lock.
+    `upload_changed_files()` uploads every unsynced file and records it with the state it had when
+    scanned, so a file that grew during its upload is uploaded again next time.
+    `restore_missing_files()` lists the bucket, forgets the manifest entries of objects that are
+    gone, downloads every object that has no file, through a partial file, and saves the manifest.
+    It raises `ObjectStorageError` in the two cases the Backup design names: a download fails, or
+    the bucket cannot be listed and the manifest has never been saved. With a saved manifest, a
+    bucket that cannot be listed is logged as an error and nothing is restored. `keep_uploading()`
+    sleeps and uploads. A failed upload is logged and left for a later pass.
+  - `config`: `BackupConfig` is the optional `[backup]` table: `minutes_between_uploads` (default
+    5). The table being there is what turns the backup on.
+- `review`: edits from a review, made in the data folder.
+  - `ReviewPush.read(folder)` reads a push: `fingerprints.json` maps each key in the data folder to
+    the SHA-256 of its file as pulled, or null for a file that did not exist then, and `files/<key>`
+    holds the content each key is to have. A key without a file there is to be deleted, and a file
+    there that the fingerprints do not list makes the read fail with `ReviewPushError`.
+    `fingerprint_of(file)` is that SHA-256 in hex, or None for a missing file.
+  - `MemoryFiles(data_folder, digest_files, notes_folders)` is which keys a review may change: each
+    channel's two digest files, and the files in a channel's notes folder that `is_notes_file`
+    accepts. A key must also pass `belongs_in_backup`, which refuses `..`, dot files and absolute
+    paths.
+  - `MemoryImporter(memory_files, memory_lock, storage)`: `import_push(push)` raises
+    `ReviewPushError`, naming the files and changing nothing, when a key is not a memory file, when
+    a new content is not UTF-8, or, once it holds the lock, when a file's fingerprint differs from
+    the pulled one. Otherwise it deletes the objects of removed files in the bucket, when there is
+    one, then writes each replaced or created file in one rename and deletes the removed ones on
+    disk. It returns an `ImportedPush` of the keys replaced, created and deleted. A file pushed as
+    it was pulled is not written, so a push may carry every pulled file and only the edits are
+    uploaded.
 
 ### `notes`: dated statements per subject
 
@@ -319,51 +359,6 @@ every question.
   the entry and marks the segment as digested. Speech adds nothing to the notes. A segment without
   speech is marked without asking the model. A Claude failure is raised, with nothing filed.
 
-### `backup`: the data folder mirrored to a bucket
-
-- `files`: `FileState` is a file's size and modification time. `file_states(folder)` maps every
-  file under the folder to its state, keyed by its path inside the folder with `/` separators;
-  that key is also the object's key in the bucket. `belongs_in_backup(key)` is false for a key
-  with an empty part or a part that starts with a dot, which covers dot files, `..` and
-  absolute paths. Such files are not scanned and such keys are not restored.
-- `manifest`: `Manifest.load(file)` reads what was synced: for each key, the `FileState` the
-  file had when it was last uploaded or restored. A missing manifest is empty, and an
-  unreadable one is empty with a warning, which only costs uploading everything again.
-  `unsynced(states)` returns the states that differ from the recorded ones; `record(key, state)`
-  and `keep_only(keys)` change it and `save()` writes it in one rename. `has_been_saved()`
-  tells whether the file is on disk, readable or not.
-- `service`: `BackupService` holds the data folder, the storage, the manifest, the memory lock and
-  `seconds_between_uploads`. Each restore and each upload pass holds the lock.
-  `upload_changed_files()` uploads every unsynced file and records it with the state it had when
-  scanned, so a file that grew during its upload is uploaded again next time.
-  `restore_missing_files()` lists the bucket, forgets the manifest entries of objects that are gone,
-  downloads every object that has no file, through a partial file, and saves the manifest. It raises
-  `ObjectStorageError` in the two cases the Backup design names: a download fails, or the bucket
-  cannot be listed and the manifest has never been saved. With a saved manifest, a bucket that
-  cannot be listed is logged as an error and nothing is restored. `keep_uploading()` sleeps and
-  uploads. A failed upload is logged and left for a later pass.
-- `config`: `BackupConfig` is the optional `[backup]` table: `minutes_between_uploads`
-  (default 5). The table being there is what turns the backup on.
-
-### `memory_review`: edits from a review
-
-- `ReviewPush.read(folder)` reads a push: `fingerprints.json` maps each key in the data folder to
-  the SHA-256 of its file as pulled, or null for a file that did not exist then, and `files/<key>`
-  holds the content each key is to have. A key without a file there is to be deleted, and a file
-  there that the fingerprints do not list makes the read fail with `ReviewPushError`.
-  `fingerprint_of(file)` is that SHA-256 in hex, or None for a missing file.
-- `MemoryFiles(data_folder, digest_files, notes_folders)` is which keys a review may change: each
-  channel's two digest files, and the files in a channel's notes folder that `is_notes_file`
-  accepts. A key must also pass `belongs_in_backup`, which refuses `..`, dot files and absolute
-  paths.
-- `MemoryImporter(memory_files, memory_lock, storage)`: `import_push(push)` raises
-  `ReviewPushError`, naming the files and changing nothing, when a key is not a memory file, when a
-  new content is not UTF-8, or, once it holds the lock, when a file's fingerprint differs from the
-  pulled one. Otherwise it deletes the objects of removed files in the bucket, when there is one,
-  then writes each replaced or created file in one rename and deletes the removed ones on disk. It
-  returns an `ImportedPush` of the keys replaced, created and deleted. A file pushed as it was
-  pulled is not written, so a push may carry every pulled file and only the edits are uploaded.
-
 ### `answer`: a question in, a chat line out
 
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
@@ -488,7 +483,8 @@ every question.
   `<notes>` tag and explains the four parts of a statement, whose shape is fixed by the reply
   type in `notes.extraction`, so change them together.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
-  `test_answer_service`, the three `test_backup_*` files, the three `test_notes_*` files,
+  `test_answer_service`, the three `test_backup_*` files, the three `test_notes_*` files, the two
+  `test_state_*` files,
   the three `test_speech_*` files and the two `test_web_mirror_*` files.
   `test_process` uses real child processes, `test_chat_downloader` pins the command line,
   `test_capture` replaces `download_chat` with an in-process fake, `test_claude` hands `Claude`
@@ -496,7 +492,7 @@ every question.
   client a mock transport,
   `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an
   address nothing listens to, `test_streamlink` feeds the audio stream by hand,
-  `test_speech_capture` replaces the audio stream and the transcriber, `test_memory_lock` takes
+  `test_speech_capture` replaces the audio stream and the transcriber, `test_state_lock` takes
   the lock through a file opened anew, as another process would, `test_consolidation`
   gives the loop a stand-in rule, capture and memory, and `test_supervisor` replaces the
   page fetch, so no test reaches the network.

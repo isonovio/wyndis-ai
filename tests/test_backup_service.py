@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock, patch
 import obstore
 from obstore.store import MemoryStore, S3Store
 
-from wyndis_ai.backup.manifest import Manifest
-from wyndis_ai.backup.service import BackupService
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
-from wyndis_ai.memory_lock import MemoryLock
-from wyndis_ai.partial_files import partial_file_for
+from wyndis_ai.state.backup.manifest import Manifest
+from wyndis_ai.state.backup.service import BackupService
+from wyndis_ai.state.lock import MemoryLock
+from wyndis_ai.state.partial_files import partial_file_for
 
-_LOGGER = "wyndis_ai.backup.service"
+_LOGGER = "wyndis_ai.state.backup.service"
 _SEGMENT = "chat/alice/20261219T190000Z.jsonl"
 _DIGEST = "chat/alice/20261219T190000Z.md"
 _ANSWERS = "answers/2026-12-19.jsonl"

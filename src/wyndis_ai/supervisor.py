@@ -10,9 +10,6 @@ import httpx2
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.log import AnswerLog
 from wyndis_ai.answer.service import AnswerService
-from wyndis_ai.backup.manifest import Manifest
-from wyndis_ai.backup.service import BackupService
-from wyndis_ai.channel import Channel
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.chat.messages import ChatMessage
@@ -23,19 +20,22 @@ from wyndis_ai.client.object_storage import ObjectStorage
 from wyndis_ai.client.transcription import Transcriber, Utterance
 from wyndis_ai.client.web import Web
 from wyndis_ai.config import Config
+from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.closing import QuietOfflineClosingRule
 from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segments
-from wyndis_ai.memory_lock import MemoryLock
-from wyndis_ai.memory_review import ImportedPush, MemoryFiles, MemoryImporter, ReviewPush
 from wyndis_ai.notes.extraction import StatementExtractor
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.server import create_app, keep_serving
 from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.speech.entries import SpeechEntry
 from wyndis_ai.speech.memory import SpeechMemory
+from wyndis_ai.state.backup.manifest import Manifest
+from wyndis_ai.state.backup.service import BackupService
+from wyndis_ai.state.lock import MemoryLock
+from wyndis_ai.state.review import ImportedPush, MemoryFiles, MemoryImporter, ReviewPush
 from wyndis_ai.web_mirror.service import WebMirrorService
 from wyndis_ai.web_mirror.store import WebMirror
 

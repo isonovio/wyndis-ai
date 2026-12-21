@@ -5,8 +5,8 @@ from typing import Self
 
 import msgspec
 
-from wyndis_ai.backup.files import FileState
-from wyndis_ai.partial_files import write_in_one_rename
+from wyndis_ai.state.backup.files import FileState
+from wyndis_ai.state.partial_files import write_in_one_rename
 
 _LOG = logging.getLogger(__name__)
 

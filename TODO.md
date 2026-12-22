@@ -4,7 +4,6 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Release
 
-- [ ] Deploy: the app, its bucket and the bucket's four secrets from `fly storage create -a wyndis-ai`; the Anthropic API key and the Cloudflare account ID and token as secrets; a first deploy with one machine, checked in the logs and on the volume; the private GitHub repository with a Fly deploy token as `FLY_API_TOKEN`, and a first CI run
 - [ ] `mise` tasks `memory:pull` and `memory:push` over `fly ssh`: pull `notes/` and the digests into a local git folder; push every pulled file still there with its pulled fingerprint, and new files with none, into a folder of changes and run `wyndis-ai merge <data_dir>/state <folder>` on it
 - [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards to `POST /ask` and returns a single space; end-to-end test on the test channel; forward the asker's Twitch ID so their notes are found by account
 

@@ -525,10 +525,12 @@ through `render_notes`.
 
 ### Files outside the package
 
-- `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir`
-  is `data/`, which is ignored by git. Both channels list the archive site's `summary.txt` among
-  their `reference_files`. Its `[backup]` table is empty, which turns the backup on with the default
-  interval.
+- `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir` is
+  `data/`, which is ignored by git. The channels `qiyarah` and `nayomy` list the archive site's
+  `summary.txt` among their `reference_files`. `wyndmeer` is the test channel, for trying a change
+  in a real chat; it leaves the summary out, which makes a question there cost a fraction.
+  `wyndis-api` lists the same three channels. Its `[backup]` table is empty, which turns the backup
+  on with the default interval.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
   notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
   channels; list shared files first to keep the common part of the prompt at the front. The
@@ -615,12 +617,14 @@ through `render_notes`.
 
 ### Request path
 
-1. Nightbot's `$(urlfetch ...)` calls the public API (`wyndis-api`, a separate repo). It validates
-   the Nightbot headers, applies its rate limits, answers with a single space at once, and forwards
-   the question to this service at `<app>.internal` as `POST /ask` with a JSON body:
-   `twitch_channel` (the login from `Nightbot-Channel`), `asker` (the display name from
-   `Nightbot-User`), `question` (at most 500 characters, the longest Twitch message) and
-   `response_url` (the `Nightbot-Response-Url`).
+1. Nightbot's `$(urlfetch ...)` calls `/api/nightbot/ai` of the public API (`wyndis-api`, a separate
+   repo) with a secret key in the URL, since nothing else proves that a request comes from Nightbot.
+   It checks the key and the Nightbot headers, hands the question to this service at
+   `<app>.internal` as `POST /ask`, waits up to 3 seconds for the 202 and always answers Nightbot
+   with a single space. The JSON body holds `twitch_channel` (the login from `Nightbot-Channel`),
+   `asker` (the display name from `Nightbot-User`), `question` (at most 500 characters, the longest
+   Twitch message) and `response_url` (the `Nightbot-Response-Url`). It also sends `asker_id`, the
+   asker's Twitch ID, which this service does not read yet.
 2. This service replies 202 with an empty body, then composes the prompt, calls the model,
    sanitises the answer and POSTs it to the response URL. It replies 400 with the reason when
    the body is not such a question, and 404 when no configured channel has that Twitch login.

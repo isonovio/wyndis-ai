@@ -1418,5 +1418,3 @@ and the review's `mise` tasks.
 - Default to no comments. A function that composes a prompt, or the request that carries one, has
   a docstring showing the final shape, with `{placeholders}`, `…` for more of the same and `---`
   between blocks, and no prose.
-- `capture-test/` holds the config used to prove capture works on Fly; it goes away when the real
-  `fly.toml` lands.

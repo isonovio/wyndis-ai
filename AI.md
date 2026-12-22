@@ -542,8 +542,8 @@ through `render_notes`.
   the package itself, not editable; the runtime stage holds the virtual environment, `config.toml`
   and `prompts/` in `/app`, on the same slim Python image. Python and uv match `mise.toml`. The
   build fails unless `wyndis-ai`, Streamlink and chat-downloader start, and the image runs
-  `wyndis-ai run --config config.toml`. `.dockerignore` keeps `.git`, `.venv`, bytecode and
-  `data/` out of what is sent to the builder.
+  `wyndis-ai run --config config.toml`. `.dockerignore` keeps `.env`, `.git`, `.venv`, bytecode
+  and `data/` out of what is sent to the builder.
 - `fly.toml`: app `wyndis-ai` in `ams` on one shared CPU with 512 MB. It has no `[http_service]`,
   so only apps in the organization reach it, at `wyndis-ai.internal:8080`. The volume `data` is
   mounted at `/app/data`, where `config.toml` puts `data_dir` in the image; it starts at 1 GB and
@@ -555,6 +555,11 @@ through `render_notes`.
   `flyctl deploy --remote-only` with the `FLY_API_TOKEN` secret, one deploy at a time. It never
   runs on pull requests. The first deploy is made by hand with one machine, so CI only ever updates
   that machine.
+- `.env.example`: every environment variable, empty, in groups by where it is used: the runtime's
+  Claude key, its transcription account and its backup bucket, whose four `fly storage create`
+  sets on Fly, then the deploy token that CI reads from GitHub's secrets. On Fly the runtime ones
+  are app secrets; locally a copy named `.env`, ignored by git and Docker, serves
+  `uv run --env-file .env`.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_prompt`, `test_assembly_sources`, the four `test_cli_*` files, `test_answer_service`,
   `test_chat_prompt`, the two `test_backup_*` files, the three `test_notes_*` files, the two

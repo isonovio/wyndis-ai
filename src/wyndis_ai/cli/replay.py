@@ -18,13 +18,14 @@ def replay(
     channel_name: Annotated[str, typer.Option("--channel", help="Channel name from the configuration")],
     at: Annotated[str | None, typer.Option(help="ISO 8601 moment, channel-local; default now")] = None,
     asker: Annotated[str, typer.Option(help="Name shown as the asker")] = "replay",
+    asker_id: Annotated[str, typer.Option(help="Twitch ID of the asker, to find their notes")] = "",
     send: Annotated[bool, typer.Option("--send", help="Send the prompt to the model and print its answer")] = False,
 ) -> None:
     """Print the prompt this question would produce at a moment."""
     with a_failure_ends_the_command(OSError, ValueError, ClaudeError):
         config = load_config(config_path)
         channel = config.channel(channel_name)
-        asked = Question(asker, question, _parse_moment(at, channel.zone_info))
+        asked = Question(asker, asker_id, question, _parse_moment(at, channel.zone_info))
         prompt = channel_prompt_composer(config, channel).compose(asked)
         typer.echo(_format_prompt(prompt))
         if send:

@@ -4,7 +4,6 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Release
 
-- [ ] Find the asker's notes by the Twitch ID that `wyndis-api` sends as `asker_id`
 - [ ] Answer log records with fields of their own in place of the Claude client's response
 - [ ] Turn `!ai` on in both channels, with a cooldown of 15 seconds or more
 

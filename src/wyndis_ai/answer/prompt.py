@@ -58,6 +58,7 @@ class BlockEnd:
 @dataclass(frozen=True)
 class Question:
     asker: str
+    asker_id: str
     text: str
     asked_at: datetime
 
@@ -87,6 +88,7 @@ class PromptComposer:
         speech_entries: list[SpeechEntry],
         block_ends: list[BlockEnd],
         question: Question,
+        asker_in_notes: str | None,
     ) -> Prompt:
         """
         system_blocks:
@@ -137,6 +139,7 @@ class PromptComposer:
             …
         question_block:
             Current time: {YYYY-MM-DD HH:MM:SS TZ}
+            Community notes about the asker: {viewer name, or none}
             <question>
             {asker}: {question}
             </question>
@@ -156,7 +159,7 @@ class PromptComposer:
                 *notes_blocks,
                 *timeline_blocks,
             ],
-            question_block=self._render_question_block(question),
+            question_block=self._render_question_block(question, asker_in_notes),
             trusted_texts=[*system_blocks, *reference_texts.values()],
         )
 
@@ -181,7 +184,12 @@ class PromptComposer:
         blocks = (render_timeline_block(chat, speech, self.timezone) for chat, speech in both_by_block)
         return [block for block in blocks if block]
 
-    def _render_question_block(self, question: Question) -> str:
+    def _render_question_block(self, question: Question, asker_in_notes: str | None) -> str:
         asked_at = question.asked_at.astimezone(self.timezone)
+        notes_heading = f"viewer {asker_in_notes}" if asker_in_notes else "none"
         asked = escape_tags(f"{question.asker}: {question.text}")
-        return f"Current time: {asked_at:%Y-%m-%d %H:%M:%S %Z}\n<question>\n{asked}\n</question>"
+        return (
+            f"Current time: {asked_at:%Y-%m-%d %H:%M:%S %Z}\n"
+            f"Community notes about the asker: {notes_heading}\n"
+            f"<question>\n{asked}\n</question>"
+        )

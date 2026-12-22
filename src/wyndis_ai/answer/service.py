@@ -20,8 +20,8 @@ class AnswerService:
     answer_log: AnswerLog
     max_answers_per_day: int
 
-    async def answer(self, channel_name: str, asker: str, question_text: str, response_url: str) -> None:
-        question = Question(asker, question_text, datetime.now(UTC))
+    async def answer(self, channel_name: str, asker: str, asker_id: str, question_text: str, response_url: str) -> None:
+        question = Question(asker, asker_id, question_text, datetime.now(UTC))
         if self.answer_log.count_on(question.asked_at.date()) >= self.max_answers_per_day:
             _LOG.warning("%s: daily limit of %s answers reached", channel_name, self.max_answers_per_day)
             return

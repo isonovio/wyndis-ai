@@ -69,7 +69,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
             chat.write(chat_line(ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), text, text)))
 
     async def ask(self) -> None:
-        await self.service.answer("alice", "Viewer9", "what map is this?", _RESPONSE_URL)
+        await self.service.answer("alice", "Viewer9", "200000009", "what map is this?", _RESPONSE_URL)
 
     def records(self) -> list[AnswerRecord]:
         files = sorted(self.log.root.glob("*.jsonl")) if self.log.root.exists() else []

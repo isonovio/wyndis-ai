@@ -45,8 +45,9 @@ code.
 - `mise run test`: unittest, Ruff lint, Ruff format check, pyright and the layer contract
   (`lint-imports`). Keep all five clean.
 - `uv run wyndis-ai replay --config config.toml --channel qiyarah [--at <moment>] [--asker <name>]
-  "<question>"` prints the prompt that question would produce. `--at` is ISO 8601, read in the
-  channel's timezone when it has no offset, and defaults to now. `python -m wyndis_ai` also works.
+  [--asker-id <Twitch ID>] "<question>"` prints the prompt that question would produce. `--at` is
+  ISO 8601, read in the channel's timezone when it has no offset, and defaults to now. `python -m
+  wyndis_ai` also works.
 - `uv run wyndis-ai run --config config.toml` runs the service until SIGINT or SIGTERM. It
   needs the same Claude API credentials as `--send`, the two variables listed under
   `cloudflare_whisper` below and, since `config.toml` has a `[backup]` table, the four
@@ -416,24 +417,26 @@ through `render_notes`.
 
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
   channel's fixed parts, `knowledge` being a list of texts. `compose(reference_texts,
-  speech_digests, chat_digests, community_notes, chat_entries, speech_entries, block_ends,
-  question)` is pure and returns a `Prompt` of `system_blocks`, `context_blocks`, `question_block`
-  and `trusted_texts`. `reference_texts` maps a source to its text. A `BlockEnd` is how many chat
-  entries and speech entries an earlier question saw. The trusted texts are the system blocks and
-  the text of each reference: what a reply may take links and numbers from. `Question` is the asker,
-  the text and when it was asked. It knows nothing of files or of any model vendor.
-  `render_timeline_block(chat_entries, speech_entries, timezone)` is chat and speech together: a
-  `<chat_and_speech date="...">` tag per local date, holding each chat entry as it renders itself
-  and one `HH:MM [speech] text` line for each minute of speech, in order of time, a minute's speech
-  before that minute's chat.
+  speech_digests, chat_digests, community_notes, chat_entries, speech_entries, block_ends, question,
+  asker_in_notes)` is pure and returns a `Prompt` of `system_blocks`, `context_blocks`,
+  `question_block` and `trusted_texts`. `reference_texts` maps a source to its text. A `BlockEnd` is
+  how many chat entries and speech entries an earlier question saw. The trusted texts are the system
+  blocks and the text of each reference: what a reply may take links and numbers from. `Question` is
+  the asker's name and Twitch ID, the text and when it was asked. `asker_in_notes` is the name that
+  heads the asker's community notes, or None; the question block states it, or `none`. It knows
+  nothing of files or of any model vendor. `render_timeline_block(chat_entries, speech_entries,
+  timezone)` is chat and speech together: a `<chat_and_speech date="...">` tag per local date,
+  holding each chat entry as it renders itself and one `HH:MM [speech] text` line for each minute of
+  speech, in order of time, a minute's speech before that minute's chat.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
   sources).compose(question)` reads the instructions file, the channel's knowledge and references
   through `sources`, the digest entries of speech and of chat, all notes and the live segments of
   both as of `question.asked_at`, and composes the prompt. The community notes are `render_notes` of
-  every viewer with notes, under their logins in the order of their files. It is the one place files
-  meet composition, and it keeps the block ends between questions: each call ends a block at the
-  numbers of chat entries and speech entries it saw, and the ends are forgotten when the first live
-  segment of either source changes. `replay` uses a fresh composer, which has no ends.
+  every viewer with notes, under their logins in the order of their files, and the asker's own are
+  found among them by `question.asker_id`. It is the one place files meet composition, and it keeps
+  the block ends between questions: each call ends a block at the numbers of chat entries and speech
+  entries it saw, and the ends are forgotten when the first live segment of either source changes.
+  `replay` uses a fresh composer, which has no ends.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
@@ -441,11 +444,11 @@ through `render_notes`.
   without the lock, and counts a day's records. A record holds when the question was asked, the
   channel, the asker, the question, the `ClaudeResponse` if there was one, the chat message and any
   error.
-- `service`: `AnswerService.answer(channel_name, asker, question_text, response_url)` composes the
-  prompt, asks Claude, sanitises the answer against the prompt's trusted texts, posts it
-  through Nightbot when anything is left and records the outcome. It never raises for a
-  Claude or Nightbot failure; it logs and records it.
-  Once the day's records reach `max_answers_per_day` it answers nothing more that day.
+- `service`: `AnswerService.answer(channel_name, asker, asker_id, question_text, response_url)`
+  composes the prompt, asks Claude, sanitises the answer against the prompt's trusted texts, posts
+  it through Nightbot when anything is left and records the outcome. It never raises for a Claude or
+  Nightbot failure; it logs and records it. Once the day's records reach `max_answers_per_day` it
+  answers nothing more that day.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
   `max_digest_characters` (default 100000), which bounds the speech digests and the chat
   digests each on their own, and `max_answers_per_day` (default 200). `resolved_against(folder)`
@@ -628,9 +631,8 @@ through `render_notes`.
    It checks the key and the Nightbot headers, hands the question to this service at
    `<app>.internal` as `POST /ask`, waits up to 3 seconds for the 202 and always answers Nightbot
    with a single space. The JSON body holds `twitch_channel` (the login from `Nightbot-Channel`),
-   `asker` (the display name from `Nightbot-User`), `question` (at most 500 characters, the longest
-   Twitch message) and `response_url` (the `Nightbot-Response-Url`). It also sends `asker_id`, the
-   asker's Twitch ID, which this service does not read yet.
+   `asker` and `asker_id` (the display name and Twitch ID from `Nightbot-User`), `question` (at most
+   500 characters, the longest Twitch message) and `response_url` (the `Nightbot-Response-Url`).
 2. This service replies 202 with an empty body, then composes the prompt, calls the model,
    sanitises the answer and POSTs it to the response URL. It replies 400 with the reason when
    the body is not such a question, and 404 when no configured channel has that Twitch login.
@@ -697,10 +699,11 @@ through `render_notes`.
   topics and then others up to a character budget. That block differed between askers, so
   it sat outside the cache at the full input price, and a subject longer than the budget
   was left out whole.
-- A viewer's notes are headed by the login on file, which is the name shown in chat but for
-  capitals, and the model matches the asker to them by name. Heading them by the name in
-  live chat would change the block during a stream. Known limits: someone renamed since
-  their notes were last written, or whose display name is not their login, is not matched.
+- A viewer's notes are headed by the login on file, which is usually the name shown in chat but for
+  capitals. Heading them by the name in live chat would change the block during a stream. The asker
+  is matched by Twitch ID in code and the question block, which is never cached, names their heading
+  or says `none`, so a renamed asker is recognised and someone who took over an old login is not
+  mistaken for its former owner. Known limit: everyone else is still matched by name, by the model.
 - The notes are the one part with no upper bound: they are never trimmed. Every 350
   statements are about 10,000 tokens, 8 cents once per stream day and 0.2 cents a question.
 - Each digest block holds its source's newest digest entries that fit `max_digest_characters`,
@@ -917,9 +920,7 @@ too. Not built: retention.
   a hundred newer lines.
 - In the answer prompt the notes are material, like chat and digests, not instructions, and
   their links may not be posted. The prompt carries all of them; the Prompt section says why.
-- The model matches the asker to their notes by name, since the request carries no account
-  ID. Nightbot's `Nightbot-User` header carries the Twitch ID, which the public API could
-  forward; the question could then name the account and the headings carry the IDs.
+- The asker's notes are found by Twitch ID, never by name; the Prompt section says how.
 - Privacy rule for every prompt: birthdays, countries or regions of residence and minor ailments
   may be kept; precise addresses, phone and ID numbers, passwords and payment details, and
   serious medical details never are. The answer instructions need it too, since live chat is in
@@ -1241,12 +1242,18 @@ too. Not built: retention.
   questions said only that it did not know. Those two runs named a removed message by its author and
   time. With the removal line repeating its text, and a timed-out viewer added, 19 more questions
   gave nothing away either. All three runs cost about 17 cents.
-- Live check of all notes in the cached part on `claude-opus-5-5` at low effort, with made-up
-  notes for four viewers and one topic and three of the viewers in live chat. Each of three
-  askers was answered from their own notes, one of them without having written in live chat.
-  Asked for everything about another viewer, the bot gave one light sentence and left the
-  rest to her. The first question wrote 2,037 tokens to the cache; each later one read all
-  2,037, wrote nothing and sent about 50 tokens uncached.
+- Live check of all notes in the cached part on `claude-opus-5-5` at low effort, with made-up notes
+  for four viewers and one topic and three of the viewers in live chat. Each of three askers was
+  answered from their own notes, one of them without having written in live chat. Asked for
+  everything about another viewer, the bot gave one light sentence and left the rest to her. The
+  first question wrote 2,037 tokens to the cache; each later one read all 2,037, wrote nothing and
+  sent about 50 tokens uncached.
+- Live check of the asker's notes by Twitch ID on `claude-opus-5-5` at low effort (December 2026,
+  made-up notes). A viewer who now showed another name, in Japanese characters, was answered from
+  their notes in every question, and in none without the ID. Naming the heading only when there were
+  notes was not enough: a new account under a former login was told the first owner's country. With
+  `none` stated, it got "I don't know" six times of six, while the others were still answered from
+  their own notes. The two runs, 18 questions, cost about 9 cents.
 - Structured outputs (docs): `output_config.format` is `{"type": "json_schema", "schema": ...}`
   and needs no beta header; the JSON arrives in the text block. Objects must set
   `additionalProperties` to false. `$defs` and `$ref`, `enum` and simple `pattern` are

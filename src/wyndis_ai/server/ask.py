@@ -17,6 +17,7 @@ class _AskRequest(msgspec.Struct):
 
     twitch_channel: str
     asker: str
+    asker_id: str
     question: Annotated[str, msgspec.Meta(max_length=_LONGEST_TWITCH_MESSAGE)]
     response_url: str
 
@@ -33,7 +34,9 @@ def ask_route(channels: list[Channel], answer_service: AnswerService) -> Route:
         channel = channels_by_twitch_login.get(asked.twitch_channel.casefold())
         if channel is None:
             return PlainTextResponse(f"Unknown Twitch channel: {asked.twitch_channel}", 404)
-        answer = BackgroundTask(answer_service.answer, channel.name, asked.asker, asked.question, asked.response_url)
+        answer = BackgroundTask(
+            answer_service.answer, channel.name, asked.asker, asked.asker_id, asked.question, asked.response_url
+        )
         return Response(status_code=202, background=answer)
 
     return Route("/ask", ask, methods=["POST"])

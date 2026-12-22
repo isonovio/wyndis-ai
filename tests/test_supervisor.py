@@ -108,11 +108,17 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_runs_both_captures_and_consolidation_for_every_channel_and_answers_over_http(self) -> None:
         service = await self.start()
-        question = {"twitch_channel": "bob_tv", "asker": "Viewer9", "question": "hi?", "response_url": _RESPONSE_URL}
+        question = {
+            "twitch_channel": "bob_tv",
+            "asker": "Viewer9",
+            "asker_id": "200000009",
+            "question": "hi?",
+            "response_url": _RESPONSE_URL,
+        }
         async with httpx2.AsyncClient() as http:
             response = await http.post(f"http://[::1]:{self.config.server.port}/ask", json=question)
         self.assertEqual(response.status_code, 202)
-        self.answer.assert_awaited_once_with("bob", "Viewer9", "hi?", _RESPONSE_URL)
+        self.answer.assert_awaited_once_with("bob", "Viewer9", "200000009", "hi?", _RESPONSE_URL)
         self.assertEqual(sorted(self.started), ["chat"] * 2 + ["consolidation"] * 4 + ["speech"] * 2)
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)

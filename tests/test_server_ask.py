@@ -14,7 +14,13 @@ _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
 
 
 def _question(**changes: Any) -> dict[str, Any]:
-    asked = {"twitch_channel": "bob_tv", "asker": "Viewer9", "question": "what map?", "response_url": _RESPONSE_URL}
+    asked = {
+        "twitch_channel": "bob_tv",
+        "asker": "Viewer9",
+        "asker_id": "200000009",
+        "question": "what map?",
+        "response_url": _RESPONSE_URL,
+    }
     return {**asked, **changes}
 
 
@@ -36,12 +42,12 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
     async def test_accepts_a_question_and_answers_it_for_the_channel_with_that_twitch_login(self) -> None:
         response = await self.request("POST", json=_question())
         self.assertEqual((response.status_code, response.content), (202, b""))
-        self.answer.assert_awaited_once_with("bob", "Viewer9", "what map?", _RESPONSE_URL)
+        self.answer.assert_awaited_once_with("bob", "Viewer9", "200000009", "what map?", _RESPONSE_URL)
 
     async def test_the_twitch_login_matches_whatever_the_case(self) -> None:
         response = await self.request("POST", json=_question(twitch_channel="ALICE_tv"))
         self.assertEqual(response.status_code, 202)
-        self.answer.assert_awaited_once_with("alice", "Viewer9", "what map?", _RESPONSE_URL)
+        self.answer.assert_awaited_once_with("alice", "Viewer9", "200000009", "what map?", _RESPONSE_URL)
 
     async def test_an_unknown_twitch_channel_is_not_found(self) -> None:
         response = await self.request("POST", json=_question(twitch_channel="carol_tv"))

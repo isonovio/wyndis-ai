@@ -29,6 +29,7 @@ class PromptComposerTests(unittest.TestCase):
         max_digest_characters: int = 1000,
         community_notes: str = "",
         reference_texts: dict[str, str] | None = None,
+        asker_in_notes: str | None = None,
     ) -> Prompt:
         knowledge = ["SHARED NOTES", "CHANNEL NOTES"]
         composer = PromptComposer("INSTRUCTIONS", knowledge, _ONE_HOUR_AHEAD, max_digest_characters)
@@ -40,7 +41,8 @@ class PromptComposerTests(unittest.TestCase):
             chat_entries=list(chat_entries),
             speech_entries=list(speech_entries),
             block_ends=list(block_ends),
-            question=Question("Viewer9", question, minute_after_start(30)),
+            question=Question("Viewer9", "200000009", question, minute_after_start(30)),
+            asker_in_notes=asker_in_notes,
         )
 
     def test_system_blocks_are_instructions_then_each_knowledge_text_in_order(self) -> None:
@@ -67,8 +69,13 @@ class PromptComposerTests(unittest.TestCase):
         self.assertEqual(prompt.trusted_texts, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES", "Alpha 2-1 Beta"])
 
     def test_question_block_gives_local_time_asker_and_text(self) -> None:
-        expected = "Current time: 2026-12-19 20:30:00 UTC+01:00\n<question>\nViewer9: what map is this?\n</question>"
+        time_and_notes = "Current time: 2026-12-19 20:30:00 UTC+01:00\nCommunity notes about the asker: none"
+        expected = f"{time_and_notes}\n<question>\nViewer9: what map is this?\n</question>"
         self.assertEqual(self.compose().question_block, expected)
+
+    def test_question_block_names_the_heading_of_the_notes_about_the_asker(self) -> None:
+        lines = self.compose(asker_in_notes="old_name").question_block.split("\n")
+        self.assertEqual(lines[1:3], ["Community notes about the asker: viewer old_name", "<question>"])
 
     def test_the_speech_digests_are_one_block_before_the_chat_digests(self) -> None:
         prompt = self.compose(speech_digests=["STREAM ONE", "STREAM TWO"], chat_digests=["CHAT ONE"])

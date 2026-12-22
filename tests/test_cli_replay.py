@@ -41,7 +41,8 @@ class ReplayTests(unittest.TestCase):
             "=== system 1/2\nINSTRUCTIONS\n"
             "=== system 2/2\nKNOWLEDGE\n"
             '=== context 1/1\n<chat_and_speech date="2026-12-19">\n20:01:00 Viewer1: early\n</chat_and_speech>\n'
-            "=== question\nCurrent time: 2026-12-19 20:10:00 CET\n<question>\nViewer9: what map is this?\n</question>\n"
+            "=== question\nCurrent time: 2026-12-19 20:10:00 CET\nCommunity notes about the asker: none\n"
+            "<question>\nViewer9: what map is this?\n</question>\n"
         )
         self.assertEqual(result.output, expected)
 

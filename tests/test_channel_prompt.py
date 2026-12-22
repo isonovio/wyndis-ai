@@ -40,7 +40,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         )
 
     def compose_at(self, minute: int) -> Prompt:
-        return self.composer.compose(Question("Viewer9", "what map is this?", minute_after_start(minute)))
+        return self.composer.compose(Question("Viewer9", "200000009", "what map is this?", minute_after_start(minute)))
 
     def append_chat(self, segment: Segment[ChatEntry], minute: int, text: str) -> None:
         with segment.file.open("ab") as chat:
@@ -201,11 +201,19 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.assertEqual(notes, expected)
         self.assertTrue(digests.startswith("<chat_digests>") and chat.startswith("<chat_and_speech"))
 
+    def test_the_asker_is_matched_to_their_notes_by_id_and_never_by_name(self) -> None:
+        self.write_notes()
+        for asker, asker_id, heading in (("観客", "200000001", "viewer viewer1"), ("viewer1", "200000009", "none")):
+            with self.subTest(asker=asker):
+                question = Question(asker, asker_id, "where am I from?", minute_after_start(5))
+                lines = self.composer.compose(question).question_block.split("\n")
+                self.assertEqual(lines[1], f"Community notes about the asker: {heading}")
+
     def test_the_context_is_the_same_whoever_asks(self) -> None:
         self.append_chat(self.segments.start_segment(minute_after_start(0)), 1, "hi")
         self.write_notes()
         asked_at = minute_after_start(5)
-        by_one = self.composer.compose(Question("Viewer1", "where am I from?", asked_at))
-        by_another = self.composer.compose(Question("someone_else", "what map is this?", asked_at))
+        by_one = self.composer.compose(Question("Viewer1", "200000001", "where am I from?", asked_at))
+        by_another = self.composer.compose(Question("someone_else", "200000008", "what map is this?", asked_at))
         self.assertEqual(by_another.context_blocks, by_one.context_blocks)
         self.assertEqual(len(by_one.context_blocks), 2)

@@ -6,7 +6,7 @@ from pathlib import Path
 from typer.testing import CliRunner, Result
 
 from wyndis_ai.cli.app import app
-from wyndis_ai.state.merge import fingerprint_of
+from wyndis_ai.state.changes.comparison import fingerprint_of
 
 _VIEWER_NOTES = "notes/alice/viewers/viewer_one-1001.md"
 _TOPIC_NOTES = "notes/alice/topics/schedule.md"
@@ -62,3 +62,10 @@ class MergeTests(unittest.TestCase):
         expected = f"wyndis-ai: no longer as the changes found it, so nothing was merged: {_VIEWER_NOTES}\n"
         self.assertEqual(result.output, expected)
         self.assertIn(b"plays support", (self.state_root / _VIEWER_NOTES).read_bytes())
+
+    def test_a_malformed_folder_of_changes_fails_with_a_message(self) -> None:
+        self.changes.mkdir()
+        (self.changes / "fingerprints.json").write_text("[]", "utf-8")
+        result = self.merge()
+        self.assertEqual(result.exit_code, 1)
+        self.assertTrue(result.output.startswith("wyndis-ai: fingerprints.json: "), result.output)

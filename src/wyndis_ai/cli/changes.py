@@ -4,7 +4,7 @@ from typing import Annotated
 import typer
 
 from wyndis_ai.cli.failures import a_failure_ends_the_command
-from wyndis_ai.state.merge import write_changes
+from wyndis_ai.state.changes.write import write_changes
 
 
 def write_changes_between(

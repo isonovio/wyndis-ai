@@ -5,7 +5,8 @@ from pathlib import Path
 from typer.testing import CliRunner, Result
 
 from wyndis_ai.cli.app import app
-from wyndis_ai.state.merge import Changes, fingerprint_of
+from wyndis_ai.state.changes.comparison import fingerprint_of
+from wyndis_ai.state.changes.format import Changes
 
 _VIEWER_NOTES = "notes/alice/viewers/viewer_one-1001.md"
 
@@ -31,7 +32,7 @@ class ChangesTests(unittest.TestCase):
         self.assertEqual(result.output, "")
         changes = Changes.read(self.changes)
         self.assertEqual(changes.fingerprints_before, {_VIEWER_NOTES: fingerprint_of(self.before / _VIEWER_NOTES)})
-        self.assertEqual(changes.content_of(_VIEWER_NOTES), b"edited\n")
+        self.assertEqual(changes.contents_after, {_VIEWER_NOTES: b"edited\n"})
 
     def test_a_changes_folder_that_exists_fails_with_a_message(self) -> None:
         self.changes.mkdir()

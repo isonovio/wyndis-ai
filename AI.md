@@ -185,21 +185,24 @@ They know nothing of segments, channels or prompts.
   `.<name>.partial` beside it, and renames that into place. `read_text(file)` returns a file's text,
   empty for a missing file; since anyone may have edited the file, bytes that are not UTF-8 read as
   replacement characters, with a warning, and a file rewritten from that text is valid UTF-8 again.
-- `merge`: changes to a state from outside the service.
-  - `Changes.read(folder)` reads a folder of changes: `fingerprints.json` maps each path to the
-    SHA-256 of its file as the changes found it, or null for a file that did not exist, and
-    `files/<path>` holds the content each path is to have. A path without a file there is to be
-    deleted, and a file there that the fingerprints do not list makes the read fail with
-    `MergeError`. `fingerprint_of(file)` is that SHA-256 in hex, or None for a missing file.
-  - `write_changes(before, after, folder)` is the other side: it creates the folder, which must not
-    exist yet, with the changes that turn the files of the state at `before` into those of the state
-    at `after`. Only the paths whose files differ are listed, and dot files on either side are left
-    out, as `State.paths()` leaves them out.
-  - `merge(state, changes)` raises `MergeError`, naming the files and changing nothing, when a path
-    is not a valid path, or, under the state's lock, when a file it changes has a fingerprint that
-    differs from the one the changes found. Otherwise, still under the lock, it writes each replaced
-    or created file in one rename and deletes the removed ones through `State.delete`. It returns
-    `Merged`, the paths replaced, created and deleted. A file whose new content is the content it
+- `changes`: changes to a state from outside the service, carried in a folder.
+  - `comparison`: `fingerprint_of(file)` is the SHA-256 of a file's content in hex, or None for a
+    missing file. `compare(before, after)` sorts out the paths whose fingerprints differ between two
+    maps into a `Difference`: the paths replaced, created and deleted.
+  - `format`: `Changes` holds the fingerprint each path had before, None for a file that did not
+    exist, and the content each is to have; a path without content is to be deleted. It is the only
+    module that knows the folder: `fingerprints.json` maps the paths to their fingerprints and
+    `files/<path>` holds the contents. `Changes.read(folder)` raises `ChangesError` when the
+    fingerprints do not decode or do not list a file under `files/`. `Changes.write(folder)` creates
+    the folder, which must not exist yet.
+  - `write`: `write_changes(before, after, folder)` writes the changes that turn the files of the
+    state at `before` into those of the state at `after`. Only the paths whose files differ are
+    listed, and dot files on either side are left out, as `State.paths()` leaves them out.
+  - `merge`: `merge(state, changes)` raises `MergeError`, naming the files and changing nothing,
+    when a path is not a valid path, or, under the state's lock, when a file it changes has a
+    fingerprint that differs from the one the changes found. Otherwise, still under the lock, it
+    writes each replaced or created file in one rename and deletes the removed ones through
+    `State.delete`. It returns the `Difference` it made. A file whose new content is the content it
     had is neither checked nor written, so the changes may carry every file, including ones the
     service has changed since. It knows nothing of what the files hold, so the readers skip what
     they cannot use, and nothing of the backup.
@@ -515,9 +518,9 @@ through `render_notes`.
   - `transcribe`: prints the utterances of `assembly.speech`'s `transcriber()` for the file, or a
     note on standard error when there are none.
   - `changes`: `changes <before> <after> <changes folder>` writes the folder of changes from one
-    folder of files to another with `state.merge`'s `write_changes`, printing nothing.
+    folder of files to another with `state.changes`' `write_changes`, printing nothing.
   - `merge`: `merge <state root> <changes folder>` merges the changes into the state with
-    `state.merge`, needing no config, and prints `replaced`, `created` or `deleted` before each
+    `state.changes`, needing no config, and prints `replaced`, `created` or `deleted` before each
     path, or `nothing to change`.
 
 ### Files outside the package
@@ -569,23 +572,24 @@ through `render_notes`.
   `uv run --env-file .env`.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_prompt`, `test_assembly_sources`, the five `test_cli_*` files, `test_answer_service`,
-  `test_chat_prompt`, the two `test_backup_*` files, the three `test_notes_*` files, the two
-  `test_server_*` files, the three `test_state_*` files, the four `test_speech_*` files and the
-  three `test_sources_*` files. `test_process` uses real child processes, `test_chat_downloader`
-  pins the command line, `test_capture` replaces `download_chat` with an in-process fake,
-  `test_claude` hands `Claude` a fake SDK object, `test_nightbot`, `test_web` and
-  `test_sources_web_mirror_service` give the HTTP client a mock transport, `test_object_storage` and
-  `test_backup_service` run on obstore's in-memory store and on an address nothing listens to,
-  `test_streamlink` feeds the audio stream by hand, `test_speech_capture` replaces the audio stream
-  and the transcriber, `test_state_folder` and `test_state_merge` hold the lock from a second
-  thread, as another process would, `test_consolidation` gives the loop a stand-in rule, capture and
-  memory, and `test_supervisor` replaces the page fetch, patching each class where it is defined, so
-  no test reaches the network. `tests/listening.py` finds a free port and tells whether one is
-  listened on, for the two tests that open a real listener. `tests/config_samples.py` holds the
-  config text that the `replay` and `run` tests share, `tests/chat_samples.py` builds the chat
-  messages and JSONL lines the tests share, `tests/folders.py` gives a test that builds one owner of
-  files a folder in a state of its own, and `tests/fixtures/chat.jsonl` holds real ChatDownloader
-  line shapes with names, IDs and text replaced.
+  `test_chat_prompt`, the two `test_backup_*` files, the four `test_changes_*` files, the three
+  `test_notes_*` files, the two `test_server_*` files, the two `test_state_*` files, the four
+  `test_speech_*` files and the three `test_sources_*` files. `test_process` uses real child
+  processes, `test_chat_downloader` pins the command line, `test_capture` replaces `download_chat`
+  with an in-process fake, `test_claude` hands `Claude` a fake SDK object, `test_nightbot`,
+  `test_web` and `test_sources_web_mirror_service` give the HTTP client a mock transport,
+  `test_object_storage` and `test_backup_service` run on obstore's in-memory store and on an address
+  nothing listens to, `test_streamlink` feeds the audio stream by hand, `test_speech_capture`
+  replaces the audio stream and the transcriber, `test_state_folder` and `test_changes_merge` hold
+  the lock from a second thread, as another process would, `test_consolidation` gives the loop a
+  stand-in rule, capture and memory, and `test_supervisor` replaces the page fetch, patching each
+  class where it is defined, so no test reaches the network. `tests/listening.py` finds a free port
+  and tells whether one is listened on, for the two tests that open a real listener.
+  `tests/config_samples.py` holds the config text that the `replay` and `run` tests share,
+  `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share,
+  `tests/folders.py` gives a test that builds one owner of files a folder in a state of its own, and
+  `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes with names, IDs and text
+  replaced.
 
 ## Design
 

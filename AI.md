@@ -19,10 +19,10 @@ disk lacks, refusing to start when it cannot. The whole service has run that way
 server, and the backup on its own, without the rest of the service, against a real Tigris bucket.
 The bot's memory is built: one digest file per channel and notes per subject, both written when a
 segment closes. `mise run memory:pull` and `memory:push` bring them into a local git folder and
-merge edits back into the running service's state; both have run only against a stand-in for `fly`,
-not yet against the machine. A channel's knowledge and reference files may be web addresses: the
-service keeps a local copy of each page in the data folder, and the prompts read it as they read any
-file, which has run against the archive site with a real model call.
+merge edits back into the running service's state; both have run against the machine with a made-up
+note. A channel's knowledge and reference files may be web addresses: the service keeps a local copy
+of each page in the data folder, and the prompts read it as they read any file, which has run
+against the archive site with a real model call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
 interface that names no provider, with settings chosen on a sample of eight minutes, and a
 capture turns a channel's audio into timestamped entries. The service runs the capture for
@@ -1185,12 +1185,14 @@ too. Not built: retention.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the
   machine, and `[mounts]` creates the volume on first deploy. Process groups run on separate
   machines and cannot share a volume. Apps in one organization reach each other at `<app>.internal`.
-  From Fly's configuration reference: the default stop signal is SIGINT, `kill_timeout` is whole
-  seconds, 5 by default and at most 300, and `[[restart]]` with `policy = "always"` restarts a
-  machine whatever its exit code, where `on-failure`, the default, needs a non-zero one. Without
-  `[http_service]` or `[[services]]` an app is reachable only over the private network. A volume
-  grows by itself with `auto_extend_size_threshold`, `auto_extend_size_increment` and
-  `auto_extend_size_limit`. The reference does not say how many machines a first deploy creates.
+  `fly ssh console --command` passes a tar through its output unchanged, and `fly ssh sftp put
+  --recursive` creates the folders it needs. From Fly's configuration reference: the default stop
+  signal is SIGINT, `kill_timeout` is whole seconds, 5 by default and at most 300, and `[[restart]]`
+  with `policy = "always"` restarts a machine whatever its exit code, where `on-failure`, the
+  default, needs a non-zero one. Without `[http_service]` or `[[services]]` an app is reachable only
+  over the private network. A volume grows by itself with `auto_extend_size_threshold`,
+  `auto_extend_size_increment` and `auto_extend_size_limit`. The reference does not say how many
+  machines a first deploy creates.
 - Live check of the archive summary as a knowledge file, read from a local build. The
   bot recounted a tournament from it (group record, quarter-final, semi-final and bronze match
   with scores), gave the date the twins joined a team and their team-mates in a given year,

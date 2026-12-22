@@ -4,7 +4,6 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Release
 
-- [ ] Run `memory:pull` and `memory:push` against the machine: a first pull, then one harmless edit pushed and pulled back
 - [ ] `wyndis-api`: `/api/nightbot/ai` route that forwards to `POST /ask` and returns a single space; end-to-end test on the test channel; forward the asker's Twitch ID so their notes are found by account
 
 ## Backlog

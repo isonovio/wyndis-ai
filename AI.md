@@ -12,17 +12,18 @@ The whole service runs locally with `run`: chat capture, consolidation into dige
 endpoint that answers questions. It has captured a live channel and answered a question sent over
 HTTP with a real model call, and on a test channel it has closed quiet segments, digested them and
 answered from the digests. It is deployed on Fly as app `wyndis-ai`, where CI deploys every push to
-`main` that passes the tests, and captures both channels; nothing forwards questions to it yet. Not
-done yet: a post through the real Nightbot API. With a `[backup]` table, which `config.toml` has,
-the service also mirrors its data folder to an object storage bucket and restores at start what the
-disk lacks, refusing to start when it cannot. The whole service has run that way against a local S3
-server, and the backup on its own, without the rest of the service, against a real Tigris bucket.
-The bot's memory is built: one digest file per channel and notes per subject, both written when a
-segment closes. `mise run memory:pull` and `memory:push` bring them into a local git folder and
-merge edits back into the running service's state; both have run against the machine with a made-up
-note. A channel's knowledge and reference files may be web addresses: the service keeps a local copy
-of each page in the data folder, and the prompts read it as they read any file, which has run
-against the archive site with a real model call.
+`main` that passes the tests, and captures the channels in `config.toml`. `!ai` works end to end on
+the test channel, from Nightbot through `wyndis-api` to an answer in chat; it is not turned on in
+the other two yet. With a `[backup]` table, which `config.toml` has, the service also mirrors its
+data folder to an object storage bucket and restores at start what the disk lacks, refusing to start
+when it cannot. The whole service has run that way against a local S3 server, and the backup on its
+own, without the rest of the service, against a real Tigris bucket. The bot's memory is built: one
+digest file per channel and notes per subject, both written when a segment closes. `mise run
+memory:pull` and `memory:push` bring them into a local git folder and merge edits back into the
+running service's state; both have run against the machine with a made-up note. A channel's
+knowledge and reference files may be web addresses: the service keeps a local copy of each page in
+the data folder, and the prompts read it as they read any file, which has run against the archive
+site with a real model call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
 interface that names no provider, with settings chosen on a sample of eight minutes, and a
 capture turns a channel's audio into timestamped entries. The service runs the capture for
@@ -1079,7 +1080,9 @@ too. Not built: retention.
   `Nightbot-Response-Url`, `Nightbot-User` (absent when called from a timer) and `Nightbot-Channel`.
   The response URL accepts an unauthenticated POST with `message` (at most 400 characters), one
   request per 5 seconds. Undocumented: the `urlfetch` timeout and how long the response URL stays
-  valid.
+  valid. On the test channel (December 2026) a `urlfetch` that returned one space showed nothing in
+  chat, and a message sent to the response URL afterwards appeared in chat, six seconds after the
+  question.
 - chat-downloader 0.2.8 on Twitch: writes each message as it arrives (on disk within 4 s);
   joins an offline channel, writes one `room_state` line and stays connected; `--overwrite=false`
   appends; SIGINT ends it within a second. A very busy chat (about 600 messages a minute) wrote

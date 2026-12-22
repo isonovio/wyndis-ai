@@ -4,7 +4,6 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Release
 
-- [ ] End-to-end test of `/api/nightbot/ai` on the test channel, listed in both configs: does Nightbot post the answer?
 - [ ] Find the asker's notes by the Twitch ID that `wyndis-api` sends as `asker_id`
 - [ ] Turn `!ai` on in both channels, with a cooldown of 15 seconds or more
 

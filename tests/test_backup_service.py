@@ -225,7 +225,7 @@ class RestoreTests(BackupServiceTests):
         ):
             await self.service().restore_missing_files()
         download.assert_not_awaited()
-        self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["backup-manifest.json"])
+        self.assertEqual(sorted(file.name for file in self.root.iterdir()), ["backup-manifest.json"])
         self.assertEqual(self.files(), [])
 
     async def test_a_failed_download_is_raised_and_leaves_neither_that_file_nor_a_manifest(self) -> None:

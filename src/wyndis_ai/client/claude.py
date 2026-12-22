@@ -76,6 +76,17 @@ class Claude:
         uncached_user_block: str,
         reply_schema: dict[str, object] | None = None,
     ) -> ClaudeResponse:
+        """
+        system:
+            {system block}
+            …
+            {last system block}  ← cache_control 1h
+        user:
+            {cached user block}
+            …
+            {last cached user block}  ← cache_control 1h
+            {uncached user block}
+        """
         cached = _text_blocks_cached_up_to_the_last(cached_user_blocks)
         uncached = BetaTextBlockParam(type="text", text=uncached_user_block)
         try:

@@ -52,7 +52,14 @@ def render_chat_block(chat_messages: list[ChatMessage], timezone: tzinfo) -> str
 
 
 def digest_request(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
-    """The chat followed by a one-line request for its digest entry."""
+    """
+    <chat_messages date="{YYYY-MM-DD}">
+    {HH:MM:SS} {display name}: {message}
+    …
+    </chat_messages>
+    …
+    Write the digest of the chat above.
+    """
     return f"{render_chat_block(chat_messages, timezone)}\n{_DIGEST_REQUEST}"
 
 
@@ -93,8 +100,23 @@ class StatementExtractor:
         return _json_schema_with_an_object_at_its_root(_Reply)
 
     def compose_request(self, notes: Notes, speakers: dict[str, Viewer], chat_messages: list[ChatMessage]) -> str:
-        """Every topic's notes and the speakers' notes under the chat names they use now, then the chat and a
-        one-line request."""
+        """
+        <notes>
+        topic {topic}
+        {YYYY-MM-DD HH:MM} {statement}
+        …
+
+        viewer {chat name}
+        {YYYY-MM-DD HH:MM} {statement}
+        …
+        </notes>
+        <chat_messages date="{YYYY-MM-DD}">
+        {HH:MM:SS} {display name}: {message}
+        …
+        </chat_messages>
+        …
+        Write the new statements for the notes.
+        """
         known = escape_tags(render_notes(notes, speakers))
         chat_block = render_chat_block(chat_messages, self.timezone)
         return f"<notes>\n{known}\n</notes>\n{chat_block}\n{_STATEMENTS_REQUEST}"

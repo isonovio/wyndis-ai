@@ -114,6 +114,6 @@ class SegmentsTests(unittest.TestCase):
         self.write(0, digest="first")
         self.write(60, digest="second")
         self.write(120)
-        names = sorted(path.name for path in self.segments.root.iterdir())
+        names = sorted(file.name for file in self.segments.root.iterdir())
         self.assertEqual(names, ["digest.md", "digested-until.txt", "segments"])
         self.assertEqual(len(list((self.segments.root / "segments").iterdir())), 3)

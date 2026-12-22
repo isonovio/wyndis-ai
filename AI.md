@@ -1415,6 +1415,8 @@ and the review's `mise` tasks.
 - Where code tells the variants of a type apart, such as a topic from a viewer, it uses `match`
   with one case per variant. Pyright reports a `match` that misses a variant.
 - Inputs are typed at boundaries with msgspec.
-- Default to no comments.
+- Default to no comments. A function that composes a prompt, or the request that carries one, has
+  a docstring showing the final shape, with `{placeholders}`, `…` for more of the same and `---`
+  between blocks, and no prose.
 - `capture-test/` holds the config used to prove capture works on Fly; it goes away when the real
   `fly.toml` lands.

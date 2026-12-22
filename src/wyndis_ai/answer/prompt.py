@@ -88,6 +88,58 @@ class PromptComposer:
         block_ends: list[BlockEnd],
         question: Question,
     ) -> Prompt:
+        """
+        system_blocks:
+            {instructions}
+            ---
+            {knowledge text}
+            ---
+            …
+        context_blocks:
+            <reference source="{source}">
+            {text}
+            </reference>
+            ---
+            …
+            ---
+            <speech_digests>
+            {YYYY-MM-DD HH:MM} to {[YYYY-MM-DD ]HH:MM}
+            {digest}
+
+            …
+            </speech_digests>
+            ---
+            <chat_digests>
+            {YYYY-MM-DD HH:MM} to {[YYYY-MM-DD ]HH:MM}
+            {digest}
+
+            …
+            </chat_digests>
+            ---
+            <community_notes>
+            topic {topic}
+            {YYYY-MM-DD HH:MM} {statement}
+            …
+
+            viewer {name}
+            {YYYY-MM-DD HH:MM} {statement}
+            …
+            </community_notes>
+            ---
+            <chat_and_speech date="{YYYY-MM-DD}">
+            {HH:MM} [speech] {speech}
+            {HH:MM:SS} {display name}: {message}
+            …
+            </chat_and_speech>
+            …
+            ---
+            …
+        question_block:
+            Current time: {YYYY-MM-DD HH:MM:SS TZ}
+            <question>
+            {asker}: {question}
+            </question>
+        """
         system_blocks = [self.instructions, *self.knowledge]
         reference_blocks = self._render_reference_blocks(reference_texts)
         speech_digest_blocks = self._render_digest_blocks("speech_digests", speech_digests)

@@ -20,5 +20,12 @@ def render_speech_block(entries: Iterable[SpeechEntry], timezone: tzinfo) -> str
 
 
 def digest_request(entries: Iterable[SpeechEntry], timezone: tzinfo) -> str:
-    """The speech followed by a one-line request for its digest entry."""
+    """
+    <speech date="{YYYY-MM-DD}">
+    {HH:MM} {speech}
+    …
+    </speech>
+    …
+    Write the digest of the speech above.
+    """
     return f"{render_speech_block(entries, timezone)}\n{_DIGEST_REQUEST}"

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from wyndis_ai.state.folder import State
-from wyndis_ai.state.merge import Changes, Merged, MergeError, fingerprint_of, merge
+from wyndis_ai.state.merge import Changes, Merged, MergeError, fingerprint_of, merge, write_changes
 
 _VIEWER = "notes/alice/viewers/viewer_one-1001.md"
 _TOPIC = "notes/alice/topics/schedule.md"
@@ -102,7 +102,7 @@ class MergeTests(unittest.TestCase):
             merge(self.state, self.changes(before, {_TOPIC: b"written by hand\n"}))
         self.assertEqual((self.root / _TOPIC).read_bytes(), b"written by the service\n")
 
-    def test_takes_any_key_whatever_the_name_or_content_of_its_file(self) -> None:
+    def test_takes_any_path_whatever_the_name_or_content_of_its_file(self) -> None:
         segment, badly_named = "chat/alice/segments/20261219T190000Z.jsonl", "notes/alice/topics/Schedule.md"
         before = self.fingerprints(segment, badly_named, _VIEWER)
         merged = merge(self.state, self.changes(before, {segment: b"{", badly_named: b"x\n", _VIEWER: b"\xff"}))
@@ -152,7 +152,7 @@ class ChangesTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
 
-    def test_reads_the_fingerprints_from_before_and_the_content_of_each_key(self) -> None:
+    def test_reads_the_fingerprints_from_before_and_the_content_of_each_path(self) -> None:
         (self.folder / "fingerprints.json").write_text(f'{{"{_TOPIC}": null, "{_VIEWER}": "abc"}}', "utf-8")
         (self.folder / "files" / _TOPIC).parent.mkdir(parents=True)
         (self.folder / "files" / _TOPIC).write_bytes(b"x\n")
@@ -167,7 +167,67 @@ class ChangesTests(unittest.TestCase):
         with self.assertRaisesRegex(MergeError, f"not in fingerprints.json, so nothing was merged: {_TOPIC}$"):
             Changes.read(self.folder)
 
-    def test_refuses_fingerprints_that_are_not_a_map_of_keys_to_fingerprints(self) -> None:
+    def test_refuses_fingerprints_that_are_not_a_map_of_paths_to_fingerprints(self) -> None:
         (self.folder / "fingerprints.json").write_text('["abc"]', "utf-8")
         with self.assertRaisesRegex(MergeError, "^fingerprints.json: "):
             Changes.read(self.folder)
+
+
+class WriteChangesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        self.before = folder / "before"
+        self.after = folder / "after"
+        self.changes_folder = folder / "changes"
+
+    def write(self, root: Path, path: str, content: bytes) -> None:
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
+
+    def test_lists_only_the_paths_whose_files_differ(self) -> None:
+        maps = "notes/alice/topics/maps.md"
+        for root in (self.before, self.after):
+            self.write(root, _DIGEST, b"2026-12-01 20:00 to 23:00\nplayed ranked\n")
+        self.write(self.before, _VIEWER, b"2026-12-01 10:00 likes tea\n")
+        self.write(self.after, _VIEWER, b"2026-12-01 10:00 likes green tea\n")
+        self.write(self.before, _TOPIC, b"2026-12-01 10:00 streams on Sundays\n")
+        self.write(self.after, maps, b"2026-12-01 10:00 plays Mirage\n")
+        write_changes(self.before, self.after, self.changes_folder)
+        changes = Changes.read(self.changes_folder)
+        expected = {
+            maps: None,
+            _TOPIC: fingerprint_of(self.before / _TOPIC),
+            _VIEWER: fingerprint_of(self.before / _VIEWER),
+        }
+        self.assertEqual(changes.fingerprints_before, expected)
+        contents = [changes.content_of(path) for path in (maps, _TOPIC, _VIEWER)]
+        self.assertEqual(contents, [b"2026-12-01 10:00 plays Mirage\n", None, b"2026-12-01 10:00 likes green tea\n"])
+
+    def test_merged_into_the_state_at_before_they_give_the_files_at_after(self) -> None:
+        self.write(self.before, _VIEWER, b"2026-12-01 10:00 likes tea\n")
+        self.write(self.before, _TOPIC, b"2026-12-01 10:00 streams on Sundays\n")
+        self.write(self.after, _VIEWER, b"2026-12-01 10:00 likes green tea\n")
+        self.write(self.after, _DIGEST, b"2026-12-01 20:00 to 23:00\nplayed ranked\n")
+        write_changes(self.before, self.after, self.changes_folder)
+        state = State(self.before)
+        merge(state, Changes.read(self.changes_folder))
+        after = State(self.after)
+        self.assertEqual(state.paths(), after.paths())
+        for path in after.paths():
+            self.assertEqual(state.file_of(path).read_bytes(), after.file_of(path).read_bytes())
+
+    def test_leaves_out_dot_files_on_either_side(self) -> None:
+        self.write(self.before, ".DS_Store", b"x")
+        self.write(self.after, "notes/.DS_Store", b"y")
+        self.write(self.after, ".git/HEAD", b"ref: refs/heads/main\n")
+        write_changes(self.before, self.after, self.changes_folder)
+        self.assertEqual(Changes.read(self.changes_folder).fingerprints_before, {})
+        self.assertFalse((self.changes_folder / "files").exists())
+
+    def test_refuses_a_changes_folder_that_exists(self) -> None:
+        self.changes_folder.mkdir()
+        with self.assertRaises(FileExistsError):
+            write_changes(self.before, self.after, self.changes_folder)

@@ -16,9 +16,13 @@ class MergeError(Exception):
     pass
 
 
+def _fingerprint_of_content(content: bytes | None) -> str | None:
+    return hashlib.sha256(content).hexdigest() if content is not None else None
+
+
 def fingerprint_of(file: Path) -> str | None:
     """The SHA-256 of a file's content in hex, or None when there is no such file."""
-    return hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else None
+    return _fingerprint_of_content(file.read_bytes() if file.is_file() else None)
 
 
 def _paths_under(folder: Path) -> list[str]:
@@ -48,6 +52,27 @@ class Changes:
     def content_of(self, path: str) -> bytes | None:
         file = self.folder / _FILES_FOLDER / path
         return file.read_bytes() if file.is_file() else None
+
+
+def write_changes(before: Path, after: Path, folder: Path) -> None:
+    """Writes into a new folder the changes that turn the files of the state at `before` into those of the state at
+    `after`, listing only the paths whose files differ."""
+    before_state, after_state = State(before), State(after)
+    fingerprints_before = {path: fingerprint_of(before_state.file_of(path)) for path in before_state.paths()}
+    contents_after = {path: after_state.file_of(path).read_bytes() for path in after_state.paths()}
+    differing = sorted(
+        path
+        for path in fingerprints_before.keys() | contents_after.keys()
+        if _fingerprint_of_content(contents_after.get(path)) != fingerprints_before.get(path)
+    )
+    folder.mkdir(parents=True)
+    (folder / _FINGERPRINTS_FILE).write_bytes(
+        msgspec.json.encode({path: fingerprints_before.get(path) for path in differing})
+    )
+    for path in differing:
+        content = contents_after.get(path)
+        if content is not None:
+            write_in_one_rename(folder / _FILES_FOLDER / path, content)
 
 
 @dataclass(frozen=True)
@@ -88,7 +113,7 @@ def _sort_out(fingerprints_before: dict[str, str | None], contents: dict[str, by
             case str(), None:
                 deleted.append(path)
             case str(before), bytes(content):
-                if hashlib.sha256(content).hexdigest() != before:
+                if _fingerprint_of_content(content) != before:
                     replaced.append(path)
     return Merged(replaced, created, deleted)
 

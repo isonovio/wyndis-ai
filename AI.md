@@ -8,20 +8,21 @@ state with no private information; rewrite affected sections when the code chang
 
 ## Status
 
-The whole service runs locally with `run`: chat capture, consolidation into digests and the
-HTTP endpoint that answers questions. It has captured a live channel and answered a question
-sent over HTTP with a real model call, and on a test channel it has closed quiet segments,
-digested them and answered from the digests. Not done yet: a post through the real Nightbot API
-and any deployment. With a `[backup]` table, which `config.toml` has, the service also mirrors
-its data folder to an object storage bucket and restores at start what the disk lacks, refusing
-to start when it cannot. The whole service has run that way against a local S3 server, and the
-backup on its own, without the rest of the service, against a real Tigris bucket.
-The bot's memory is built: one digest file per channel and notes per subject, both written when
-a segment closes. Edits to them from a review can be merged into the running service's state; the
-tasks that pull and push them over `fly ssh` come with the deployment. A channel's knowledge and
-reference files may be web addresses: the service keeps a local copy of each page in the data
-folder, and the prompts read it as they read any file, which has run against the archive site
-with a real model call.
+The whole service runs locally with `run`: chat capture, consolidation into digests and the HTTP
+endpoint that answers questions. It has captured a live channel and answered a question sent over
+HTTP with a real model call, and on a test channel it has closed quiet segments, digested them and
+answered from the digests. It is deployed on Fly as app `wyndis-ai`, where CI deploys every push to
+`main` that passes the tests, and captures both channels; nothing forwards questions to it yet. Not
+done yet: a post through the real Nightbot API. With a `[backup]` table, which `config.toml` has,
+the service also mirrors its data folder to an object storage bucket and restores at start what the
+disk lacks, refusing to start when it cannot. The whole service has run that way against a local S3
+server, and the backup on its own, without the rest of the service, against a real Tigris bucket.
+The bot's memory is built: one digest file per channel and notes per subject, both written when a
+segment closes. Edits to them from a review can be merged into the running service's state; the
+tasks that pull and push them over `fly ssh` are not built yet. A channel's knowledge and reference
+files may be web addresses: the service keeps a local copy of each page in the data folder, and the
+prompts read it as they read any file, which has run against the archive site with a real model
+call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
 interface that names no provider, with settings chosen on a sample of eight minutes, and a
 capture turns a channel's audio into timestamped entries. The service runs the capture for
@@ -190,6 +191,10 @@ They know nothing of segments, channels or prompts.
     `files/<path>` holds the content each path is to have. A path without a file there is to be
     deleted, and a file there that the fingerprints do not list makes the read fail with
     `MergeError`. `fingerprint_of(file)` is that SHA-256 in hex, or None for a missing file.
+  - `write_changes(before, after, folder)` is the other side: it creates the folder, which must not
+    exist yet, with the changes that turn the files of the state at `before` into those of the state
+    at `after`. Only the paths whose files differ are listed, and dot files on either side are left
+    out, as `State.paths()` leaves them out.
   - `merge(state, changes)` raises `MergeError`, naming the files and changing nothing, when a path
     is not a valid path, or, under the state's lock, when a file it changes has a fingerprint that
     differs from the one the changes found. Otherwise, still under the lock, it writes each replaced
@@ -509,6 +514,8 @@ through `render_notes`.
   - `run`: configures logging and calls the supervisor's `run_service`.
   - `transcribe`: prints the utterances of `assembly.speech`'s `transcriber()` for the file, or a
     note on standard error when there are none.
+  - `changes`: `changes <before> <after> <changes folder>` writes the folder of changes from one
+    folder of files to another with `state.merge`'s `write_changes`, printing nothing.
   - `merge`: `merge <state root> <changes folder>` merges the changes into the state with
     `state.merge`, needing no config, and prints `replaced`, `created` or `deleted` before each
     path, or `nothing to change`.
@@ -542,8 +549,8 @@ through `render_notes`.
   the package itself, not editable; the runtime stage holds the virtual environment, `config.toml`
   and `prompts/` in `/app`, on the same slim Python image. Python and uv match `mise.toml`. The
   build fails unless `wyndis-ai`, Streamlink and chat-downloader start, and the image runs
-  `wyndis-ai run --config config.toml`. `.dockerignore` keeps `.env`, `.git`, `.venv`, bytecode
-  and `data/` out of what is sent to the builder.
+  `wyndis-ai run --config config.toml`. `.dockerignore` keeps `.env`, `.git`, `.venv`, bytecode,
+  `data/` and `memory/` out of what is sent to the builder.
 - `fly.toml`: app `wyndis-ai` in `ams` on one shared CPU with 512 MB. It has no `[http_service]`,
   so only apps in the organization reach it, at `wyndis-ai.internal:8080`. The volume `data` is
   mounted at `/app/data`, where `config.toml` puts `data_dir` in the image; it starts at 1 GB and
@@ -561,7 +568,7 @@ through `render_notes`.
   are app secrets; locally a copy named `.env`, ignored by git and Docker, serves
   `uv run --env-file .env`.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
-  `test_answer_prompt`, `test_assembly_sources`, the four `test_cli_*` files, `test_answer_service`,
+  `test_answer_prompt`, `test_assembly_sources`, the five `test_cli_*` files, `test_answer_service`,
   `test_chat_prompt`, the two `test_backup_*` files, the three `test_notes_*` files, the two
   `test_server_*` files, the three `test_state_*` files, the four `test_speech_*` files and the
   three `test_sources_*` files. `test_process` uses real child processes, `test_chat_downloader`

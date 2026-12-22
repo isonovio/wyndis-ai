@@ -42,20 +42,20 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(Manifest.load(self.location).stamps, {})
             self.assertIn("every file will be uploaded again", logs.output[0])
 
-    def test_unsynced_are_the_states_that_differ_from_what_was_recorded(self) -> None:
+    def test_unsynced_are_the_stamps_that_differ_from_what_was_recorded(self) -> None:
         manifest = Manifest.load(self.location)
         manifest.record("same.jsonl", _STAMP)
         manifest.record("grown.jsonl", _STAMP)
         stamps = {"same.jsonl": _STAMP, "grown.jsonl": _GROWN, "new.jsonl": _STAMP}
         self.assertEqual(manifest.unsynced(stamps), {"grown.jsonl": _GROWN, "new.jsonl": _STAMP})
 
-    def test_recording_a_key_again_replaces_what_was_recorded(self) -> None:
+    def test_recording_a_path_again_replaces_what_was_recorded(self) -> None:
         manifest = Manifest.load(self.location)
         manifest.record("a.jsonl", _STAMP)
         manifest.record("a.jsonl", _GROWN)
         self.assertEqual(manifest.stamps, {"a.jsonl": _GROWN})
 
-    def test_keep_only_forgets_every_other_key(self) -> None:
+    def test_keep_only_forgets_every_other_path(self) -> None:
         manifest = Manifest.load(self.location)
         for path in ("kept.jsonl", "forgotten.jsonl"):
             manifest.record(path, _STAMP)

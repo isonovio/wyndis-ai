@@ -24,7 +24,7 @@ class StateTests(unittest.TestCase):
         file.write_bytes(content)
         return file
 
-    def test_a_key_is_a_path_of_plain_names_inside_the_state(self) -> None:
+    def test_a_path_is_made_of_plain_names_inside_the_state(self) -> None:
         self.assertEqual(self.state.file_of(_VIEWER), self.root / _VIEWER)
         self.assertEqual(self.state.path_of(self.root / _VIEWER), _VIEWER)
         for path in (*_NOT_PATHS, *_DOT_PATHS):
@@ -33,7 +33,7 @@ class StateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.state.file_of(path)
 
-    def test_its_keys_are_its_files_without_its_own_dot_files(self) -> None:
+    def test_its_paths_are_its_files_without_its_own_dot_files(self) -> None:
         self.write(_VIEWER)
         self.write("chat/alice/digest.md")
         self.write("notes/viewers/.viewer_two-1002.md.partial")
@@ -42,7 +42,7 @@ class StateTests(unittest.TestCase):
         self.write("chat/alice/digest.md")
         self.assertEqual(self.state.paths(), ["chat/alice/digest.md", _VIEWER])
 
-    def test_a_state_that_does_not_exist_has_no_keys(self) -> None:
+    def test_a_state_that_does_not_exist_has_no_paths(self) -> None:
         self.assertEqual(self.state.paths(), [])
 
     def test_a_folder_names_its_files_relative_to_itself(self) -> None:

@@ -538,6 +538,18 @@ through `render_notes`.
 - `prompts/notes.md` instructs the model that extracts statements for the notes. It names the
   `<notes>` tag and explains the four parts of a statement, whose shape is fixed by the reply
   type in `chat.prompt`, so change them together.
+- `Dockerfile`: a builder stage installs the dependencies from `uv.lock` without the dev group, then
+  the package itself, not editable; the runtime stage holds the virtual environment, `config.toml`
+  and `prompts/` in `/app`, on the same slim Python image. Python and uv match `mise.toml`. The
+  build fails unless `wyndis-ai`, Streamlink and chat-downloader start, and the image runs
+  `wyndis-ai run --config config.toml`. `.dockerignore` keeps `.git`, `.venv`, bytecode and
+  `data/` out of what is sent to the builder.
+- `fly.toml`: app `wyndis-ai` in `ams` on one shared CPU with 512 MB. It has no `[http_service]`,
+  so only apps in the organization reach it, at `wyndis-ai.internal:8080`. The volume `data` is
+  mounted at `/app/data`, where `config.toml` puts `data_dir` in the image; it starts at 1 GB and
+  grows by 1 GB at 80% use, up to 10 GB. `kill_signal` is SIGTERM and `kill_timeout` 60 seconds,
+  enough for the child processes' 10 seconds and the last upload. The restart policy is `always`,
+  so a start the backup refused is tried again.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_prompt`, `test_assembly_sources`, the four `test_cli_*` files, `test_answer_service`,
   `test_chat_prompt`, the two `test_backup_*` files, the three `test_notes_*` files, the two
@@ -803,8 +815,8 @@ through `render_notes`.
 - Known limits: a start that stopped during its restore saved no manifest, so the files it
   had restored are uploaded once more after the start that succeeds;
   files are uploaded and restored one at a time; the manifest is rewritten whole
-  after every pass that uploaded something; Fly stops a machine 5 seconds after SIGTERM unless
-  `kill_timeout` says otherwise, which bounds the upload at shutdown.
+  after every pass that uploaded something; Fly stops the machine 60 seconds after SIGTERM, the
+  `kill_timeout` in `fly.toml`, which bounds the upload at shutdown.
 
 ### Memory (agreed, partly built)
 
@@ -1137,6 +1149,12 @@ and the review's `mise` tasks.
   `[processes]` passes arguments to the image entrypoint, `[[files]]` writes a local file into the
   machine, and `[mounts]` creates the volume on first deploy. Process groups run on separate
   machines and cannot share a volume. Apps in one organization reach each other at `<app>.internal`.
+  From Fly's configuration reference: the default stop signal is SIGINT, `kill_timeout` is whole
+  seconds, 5 by default and at most 300, and `[[restart]]` with `policy = "always"` restarts a
+  machine whatever its exit code, where `on-failure`, the default, needs a non-zero one. Without
+  `[http_service]` or `[[services]]` an app is reachable only over the private network. A volume
+  grows by itself with `auto_extend_size_threshold`, `auto_extend_size_increment` and
+  `auto_extend_size_limit`. The reference does not say how many machines a first deploy creates.
 - Live check of the archive summary as a knowledge file, read from a local build. The
   bot recounted a tournament from it (group record, quarter-final, semi-final and bronze match
   with scores), gave the date the twins joined a team and their team-mates in a given year,

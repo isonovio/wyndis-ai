@@ -1,0 +1,19 @@
+app = "wyndis-ai"
+primary_region = "ams"
+kill_signal = "SIGTERM"
+kill_timeout = 60
+
+[mounts]
+source = "data"
+destination = "/app/data"
+initial_size = "1gb"
+auto_extend_size_threshold = 80
+auto_extend_size_increment = "1GB"
+auto_extend_size_limit = "10GB"
+
+[[restart]]
+policy = "always"
+
+[[vm]]
+memory = "512mb"
+cpus = 1

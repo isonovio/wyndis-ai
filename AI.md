@@ -18,11 +18,11 @@ the service also mirrors its data folder to an object storage bucket and restore
 disk lacks, refusing to start when it cannot. The whole service has run that way against a local S3
 server, and the backup on its own, without the rest of the service, against a real Tigris bucket.
 The bot's memory is built: one digest file per channel and notes per subject, both written when a
-segment closes. Edits to them from a review can be merged into the running service's state; the
-tasks that pull and push them over `fly ssh` are not built yet. A channel's knowledge and reference
-files may be web addresses: the service keeps a local copy of each page in the data folder, and the
-prompts read it as they read any file, which has run against the archive site with a real model
-call.
+segment closes. `mise run memory:pull` and `memory:push` bring them into a local git folder and
+merge edits back into the running service's state; both have run only against a stand-in for `fly`,
+not yet against the machine. A channel's knowledge and reference files may be web addresses: the
+service keeps a local copy of each page in the data folder, and the prompts read it as they read any
+file, which has run against the archive site with a real model call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
 interface that names no provider, with settings chosen on a sample of eight minutes, and a
 capture turns a channel's audio into timestamped entries. The service runs the capture for
@@ -565,6 +565,15 @@ through `render_notes`.
   `flyctl deploy --remote-only` with the `FLY_API_TOKEN` secret, one deploy at a time. It never
   runs on pull requests. The first deploy is made by hand with one machine, so CI only ever updates
   that machine.
+- `mise-tasks/memory/pull` and `push` are the review's `mise run memory:pull` and `memory:push`,
+  fish scripts around git, `fly ssh` and the `changes` and `merge` commands. `--no-config` keeps
+  `config.fish` from changing the `PATH` that mise sets. Both stop at uncommitted edits. The pull
+  streams a tar of the notes and digests, picked by path, through `fly ssh console`, and a transfer
+  that fails or is cut off records nothing. The push uploads the folder of changes to `/tmp` on the
+  machine with `fly ssh sftp put` and removes it after the merge. Fish runs no exit handler when
+  interrupted, so both work in `memory/.temp`, cleared at each start: a run that stops halfway
+  leaves no notes outside `memory/`. `memory/` is anchored to the root in `.gitignore`, or it would
+  hide the tasks' own folder.
 - `.env.example`: every environment variable, empty, in groups by where it is used: the runtime's
   Claude key, its transcription account and its backup bucket, whose four `fly storage create`
   sets on Fly, then the deploy token that CI reads from GitHub's secrets. On Fly the runtime ones
@@ -842,9 +851,9 @@ through `render_notes`.
 ### Memory (agreed, partly built)
 
 Built so far: the one digest file per channel, the privacy rule in the answer and digest
-instructions, the filter on answers, digest entries and statements, notes written when a
-segment closes, notes in the answer prompt and the merge of a review. Not built: retention
-and the review's `mise` tasks.
+instructions, the filter on answers, digest entries and statements, notes written when a segment
+closes, notes in the answer prompt and the merge of a review. The review's `mise` tasks are written
+too. Not built: retention.
 
 - Three layers per channel. Live chat is the open segment, read word for word. The digest is one
   file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
@@ -911,19 +920,25 @@ and the review's `mise` tasks.
 - There is no command to forget a viewer: their notes file is removed by hand, in a review. Their
   raw chat ages out with the segments.
 - Review is optional and goes over `fly ssh`, so the disk stays the one source of truth. A pull
-  copies `notes/` and every channel's two digests off the machine into a local folder that is a git
-  repository and is never pushed anywhere, so each pull shows what changed. Lines can then be edited
-  and a viewer's whole file deleted.
-- A push copies every pulled file that is still there, with each pulled file's fingerprint as it was
-  pulled and none for a new file, into a folder of changes on the machine, and runs
-  `wyndis-ai merge <data_dir>/state <folder>` there. The merge knows nothing of the review, notes,
-  digests or the backup: it takes any valid path of the state, so what a review covers is the pull's
-  choice, and the readers skip a file they cannot use. A file pushed as pulled is left alone. Under
-  the state's lock it refuses every change if any file it changes is no longer as pulled; otherwise
-  it replaces each edited file in one rename and deletes a pulled file missing from the push,
+  copies `notes/` and every channel's two digests off the machine into `memory/`, a git repository
+  of its own that is ignored by this one and never pushed anywhere. Lines can then be edited, files
+  added and a viewer's whole file deleted, as commits.
+- In `memory/`, `machine` is a ref under `refs/remotes`, as `origin/main` is in a clone: what the
+  machine had when last pulled or pushed to. A pull commits what it copied on top of `machine`, if
+  anything changed, and merges it into the checked-out branch. `git diff machine` shows the edits
+  not pushed yet.
+- A push sends the difference between `machine` and the committed edits as a folder of changes, runs
+  `wyndis-ai merge <data_dir>/state <folder>` on the machine and moves `machine` up to the edits.
+  The merge knows nothing of the review, notes, digests or the backup: it takes any valid path of
+  the state, so what a review covers is the pull's choice, and the readers skip a file they cannot
+  use. Under the state's lock it refuses every change if any file it changes is no longer as pulled;
+  otherwise it replaces each edited file in one rename and deletes a file missing from the edits,
   recording the deletion. The next upload carries the edits to the bucket and deletes the objects of
-  the deleted files. After a refusal a new pull brings the service's new lines, which git merges
-  with the local edits, since the service only appends.
+  the deleted files.
+- After a refusal a new pull brings the service's new lines, and git merges them with the edits. The
+  service only appends, so this conflicts only when the edit touches the end of a file or deletes
+  it, and is then resolved by hand. A push whose connection drops after the merge leaves `machine`
+  behind; the next push is refused and a pull puts it right.
 - The service takes the same lock only while it rewrites a file: it rewrites a notes file or a
   digest whole to append to it, which would undo an edit made between its read and its rename.
   Segment files and the answer log are only appended to, without the lock, so a merge that replaces

@@ -550,6 +550,11 @@ through `render_notes`.
   grows by 1 GB at 80% use, up to 10 GB. `kill_signal` is SIGTERM and `kill_timeout` 60 seconds,
   enough for the child processes' 10 seconds and the last upload. The restart policy is `always`,
   so a start the backup refused is tried again.
+- `.github/workflows/fly-deploy.yml`: on every push to `main`, one job installs the tools in
+  `mise.toml` and runs `mise run test`, and only if that passes a second job runs
+  `flyctl deploy --remote-only` with the `FLY_API_TOKEN` secret, one deploy at a time. It never
+  runs on pull requests. The first deploy is made by hand with one machine, so CI only ever updates
+  that machine.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_prompt`, `test_assembly_sources`, the four `test_cli_*` files, `test_answer_service`,
   `test_chat_prompt`, the two `test_backup_*` files, the three `test_notes_*` files, the two

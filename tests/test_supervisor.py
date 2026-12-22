@@ -24,7 +24,7 @@ from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.config import NotesConfig
-from wyndis_ai.records.chat import Author, ChatMessage
+from wyndis_ai.records.chat import Author, ChatEntry, ChatMessage, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.server.http import ServerConfig
 from wyndis_ai.sources.web_mirror import WebMirror
@@ -125,19 +125,19 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.replace("wyndis_ai.speech.capture.SpeechCapture.keep_capturing", capture_speech_of_bob_only)
         self.replace("wyndis_ai.journal.consolidation.Consolidator.keep_consolidating", _KEEP_CONSOLIDATING)
 
-    def quiet_chat_of(self, channel: Channel) -> Segments[ChatMessage]:
-        segments = Segments(self.state.folder(f"chat/{channel.name}"), ChatMessage.parse)
+    def quiet_chat_of(self, channel: Channel) -> Segments[ChatEntry]:
+        segments = Segments(self.state.folder(f"chat/{channel.name}"), parse_chat_line)
         an_hour_ago = (datetime.now(UTC) - timedelta(hours=1) - _EPOCH) // timedelta(microseconds=1)
-        message = ChatMessage(an_hour_ago, Author("200000001", "viewer1", "Viewer1"), "13-9 gg")
+        message = ChatMessage(an_hour_ago, Author("200000001", "viewer1", "Viewer1"), "13-9 gg", "message-1")
         segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(chat_line(message))
         return segments
 
     async def test_a_channel_s_quiet_chat_is_closed_only_while_its_own_speech_capture_is_not_live(self) -> None:
         alice, bob = (self.quiet_chat_of(channel) for channel in self.config.channels)
         self.config = replace(self.config, chat=replace(self.config.chat, minutes_between_checks=0.0001))
-        remembered: list[Segment[ChatMessage]] = []
+        remembered: list[Segment[ChatEntry]] = []
 
-        async def remember(_: object, segment: Segment[ChatMessage]) -> str:
+        async def remember(_: object, segment: Segment[ChatEntry]) -> str:
             remembered.append(segment)
             return ""
 

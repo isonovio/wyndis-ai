@@ -6,7 +6,7 @@ from typing import NoReturn
 
 from wyndis_ai.client import chat_downloader
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import ChatEntry
 
 _LOG = logging.getLogger(__name__)
 
@@ -19,7 +19,7 @@ async def _cancel_and_wait(task: asyncio.Task[int]) -> None:
 @dataclass
 class ChatCapture:
     channel_url: str
-    segments: Segments[ChatMessage]
+    segments: Segments[ChatEntry]
     seconds_before_restart: float
     _download: asyncio.Task[int] | None = field(default=None, init=False, repr=False)
 
@@ -36,7 +36,7 @@ class ChatCapture:
         if self._download:
             await _cancel_and_wait(self._download)
 
-    async def _download_into(self, segment: Segment[ChatMessage]) -> int | None:
+    async def _download_into(self, segment: Segment[ChatEntry]) -> int | None:
         self._download = asyncio.create_task(chat_downloader.download_chat(self.channel_url, segment.file))
         try:
             await asyncio.wait([self._download])

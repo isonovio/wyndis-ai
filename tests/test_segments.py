@@ -6,7 +6,7 @@ from pathlib import Path
 from chat_samples import START, chat_line, chat_message_at, minute_after_start
 from folders import folder_at
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import ChatEntry, ChatMessage, parse_chat_line
 
 _ROOM_STATE = b'{"message_type": "room_state", "channel_id": "100000001"}\n'
 
@@ -15,9 +15,9 @@ class SegmentsTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(folder_at(Path(temp.name) / "channel"), ChatMessage.parse)
+        self.segments = Segments(folder_at(Path(temp.name) / "channel"), parse_chat_line)
 
-    def write(self, minute: int, *messages: ChatMessage, digest: str | None = None) -> Segment[ChatMessage]:
+    def write(self, minute: int, *messages: ChatMessage, digest: str | None = None) -> Segment[ChatEntry]:
         segment = self.segments.start_segment(minute_after_start(minute))
         segment.file.write_bytes(b"".join(chat_line(message) for message in messages))
         if digest is not None:

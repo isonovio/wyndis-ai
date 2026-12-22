@@ -6,7 +6,7 @@ from wyndis_ai.config import Config
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import ChatEntry, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.backup.manifest import Manifest
@@ -19,8 +19,8 @@ def state(config: Config) -> State:
     return State(Path(config.data_dir) / "state")
 
 
-def chat_segments(config: Config, channel: Channel) -> Segments[ChatMessage]:
-    return Segments(state(config).folder(f"chat/{channel.name}"), ChatMessage.parse)
+def chat_segments(config: Config, channel: Channel) -> Segments[ChatEntry]:
+    return Segments(state(config).folder(f"chat/{channel.name}"), parse_chat_line)
 
 
 def speech_segments(config: Config, channel: Channel) -> Segments[SpeechEntry]:

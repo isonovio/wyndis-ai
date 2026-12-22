@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import msgspec
 
-from wyndis_ai.records.chat import Author, ChatMessage
+from wyndis_ai.records.chat import Author, ChatMessage, MessageDeletion
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 START = datetime(2026, 12, 19, 19, tzinfo=UTC)
@@ -14,7 +14,15 @@ def minute_after_start(count: int) -> datetime:
 
 def chat_message_at(minute: int, text: str) -> ChatMessage:
     microseconds = (minute_after_start(minute) - _EPOCH) // timedelta(microseconds=1)
-    return ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), text)
+    return ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), text, f"{minute}:{text}")
+
+
+def deletion_at(minute: int, message: ChatMessage) -> MessageDeletion:
+    return MessageDeletion(chat_message_at(minute, "").timestamp, message.message, message.message_id)
+
+
+def deletion_line(deletion: MessageDeletion) -> bytes:
+    return msgspec.json.encode({"message_type": "delete_message", **msgspec.to_builtins(deletion)}) + b"\n"
 
 
 def chat_line(message: ChatMessage) -> bytes:

@@ -11,7 +11,7 @@ from wyndis_ai.config import Config
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.digest import DigestComposer
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.speech.capture import SpeechCapture
 
 _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD = 15
@@ -23,7 +23,7 @@ def chat_capture(config: Config, channel: Channel) -> ChatCapture:
 
 def chat_consolidator(
     config: Config, channel: Channel, capture: ChatCapture, speech_capture: SpeechCapture, claude: Claude
-) -> Consolidator[ChatMessage]:
+) -> Consolidator[ChatEntry]:
     """The chat's consolidator, which closes a segment only while the channel's speech capture is not live."""
     return Consolidator(
         segments=capture.segments,

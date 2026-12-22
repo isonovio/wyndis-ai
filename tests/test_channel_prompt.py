@@ -3,7 +3,7 @@ import unittest
 from datetime import timedelta
 from pathlib import Path
 
-from chat_samples import chat_line, chat_message_at, minute_after_start
+from chat_samples import chat_line, chat_message_at, deletion_at, deletion_line, minute_after_start
 from folders import folder_at
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
@@ -12,7 +12,7 @@ from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import ChatEntry, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.reader import Sources
 from wyndis_ai.sources.web_mirror import WebMirror
@@ -30,7 +30,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         (folder / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
         knowledge_files = [str(folder / "shared.md"), str(folder / "alice.md")]
         channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam", [_ARCHIVE])
-        self.segments = Segments(folder_at(folder / "chat"), ChatMessage.parse)
+        self.segments = Segments(folder_at(folder / "chat"), parse_chat_line)
         self.speech_segments = Segments(folder_at(folder / "speech"), SpeechEntry.parse)
         config = AnswerConfig(str(folder / "instructions.md"))
         self.notes = Notes(folder_at(folder / "notes"), channel.zone_info)
@@ -42,7 +42,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
     def compose_at(self, minute: int) -> Prompt:
         return self.composer.compose(Question("Viewer9", "what map is this?", minute_after_start(minute)))
 
-    def append_chat(self, segment: Segment[ChatMessage], minute: int, text: str) -> None:
+    def append_chat(self, segment: Segment[ChatEntry], minute: int, text: str) -> None:
         with segment.file.open("ab") as chat:
             chat.write(chat_line(chat_message_at(minute, text)))
 
@@ -118,6 +118,20 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.assertEqual(second.context_blocks[:1], first.context_blocks)
         self.assertEqual(third.context_blocks[:2], second.context_blocks)
         self.assertIn("three", third.context_blocks[2])
+
+    def test_a_message_deleted_between_questions_keeps_the_earlier_blocks_and_is_marked_in_the_new_one(self) -> None:
+        segment = self.segments.start_segment(minute_after_start(0))
+        self.append_chat(segment, 1, "one")
+        self.append_chat(segment, 2, "two")
+        first = self.compose_at(5)
+        with segment.file.open("ab") as chat:
+            chat.write(deletion_line(deletion_at(6, chat_message_at(1, "one"))))
+        second = self.compose_at(10)
+        self.append_chat(segment, 11, "three")
+        third = self.compose_at(15)
+        self.assertEqual(second.context_blocks[:1], first.context_blocks)
+        self.assertEqual(third.context_blocks[:2], second.context_blocks)
+        self.assertIn('20:06:00 [removed by a moderator] the message "one"', second.context_blocks[1])
 
     def test_a_question_without_new_chat_reuses_the_same_blocks(self) -> None:
         segment = self.segments.start_segment(minute_after_start(0))

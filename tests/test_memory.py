@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import msgspec
 
-from chat_samples import chat_line, minute_after_start
+from chat_samples import chat_line, deletion_at, deletion_line, minute_after_start
 from folders import folder_at
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.chat.prompt import StatementExtractor
@@ -19,7 +19,7 @@ from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.statements import Topic, Viewer
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.records.chat import Author, ChatMessage
+from wyndis_ai.records.chat import Author, ChatEntry, ChatMessage, parse_chat_line
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _LOGGER = "wyndis_ai.chat.memory"
@@ -38,14 +38,16 @@ def _statements(*written: tuple[str, str, str, str]) -> ClaudeResponse:
 
 
 def _message(minute: int, author: Author, text: str) -> ChatMessage:
-    return ChatMessage((minute_after_start(minute) - _EPOCH) // timedelta(microseconds=1), author, text)
+    return ChatMessage(
+        (minute_after_start(minute) - _EPOCH) // timedelta(microseconds=1), author, text, f"{minute}:{text}"
+    )
 
 
 class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(folder_at(Path(temp.name) / "chat" / "demo"), ChatMessage.parse)
+        self.segments = Segments(folder_at(Path(temp.name) / "chat" / "demo"), parse_chat_line)
         self.notes = Notes(folder_at(Path(temp.name) / "notes" / "demo"), UTC)
         self.send_message = AsyncMock(side_effect=[_reply("SUMMARY"), _statements()])
         self.memory = ChatMemory(
@@ -55,7 +57,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
             statement_extractor=StatementExtractor("NOTES INSTRUCTIONS", lambda: ["CHANNEL NOTES"], UTC),
         )
 
-    def closed_segment(self, minute: int, *chat_messages: ChatMessage) -> Segment[ChatMessage]:
+    def closed_segment(self, minute: int, *chat_messages: ChatMessage) -> Segment[ChatEntry]:
         segment = self.segments.start_segment(minute_after_start(minute))
         segment.file.write_bytes(b"".join(chat_line(message) for message in chat_messages))
         return segment
@@ -117,6 +119,18 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("wyndis_ai.chat.prompt", "WARNING"):
             await self.memory.remember(segment)
         self.assertFalse(self.notes.root.exists())
+
+    async def test_a_removed_message_reaches_neither_the_digest_nor_the_notes(self) -> None:
+        secret = _message(1, _JOHN, "Alice lives at 5 Mill Lane")
+        segment = self.closed_segment(0, secret, _message(2, _ALICE, "gg"))
+        with segment.file.open("ab") as chat:
+            chat.write(deletion_line(deletion_at(3, secret)))
+        await self.memory.remember(segment)
+        for call in (0, 1):
+            request = cast(str, self.sent(call)["uncached_user_block"])
+            self.assertIn("gg", request)
+            self.assertNotIn("Mill Lane", request)
+            self.assertNotIn("John123", request)
 
     async def test_a_segment_without_chat_has_an_empty_entry_without_asking_the_model(self) -> None:
         self.assertEqual(await self.memory.remember(self.closed_segment(0)), "")

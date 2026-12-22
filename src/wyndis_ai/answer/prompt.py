@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from itertools import groupby, pairwise
 
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry, join_by_minute
 from wyndis_ai.utils.escaping import escape_tags
 
@@ -37,11 +37,11 @@ def _render_one_date(local_date: date, lines: list[_Line]) -> str:
 
 
 def render_timeline_block(
-    chat_messages: Sequence[ChatMessage], speech_entries: Sequence[SpeechEntry], timezone: tzinfo
+    chat_entries: Sequence[ChatEntry], speech_entries: Sequence[SpeechEntry], timezone: tzinfo
 ) -> str:
     """Chat lines and one speech line a minute in order of time, a minute's speech before its chat."""
     speech_lines = [_speech_line(minute, timezone) for minute in join_by_minute(speech_entries)]
-    chat_lines = [_Line(message.at, message.render(timezone)) for message in chat_messages]
+    chat_lines = [_Line(entry.at, entry.render(timezone)) for entry in chat_entries]
     in_order_of_time = sorted([*speech_lines, *chat_lines], key=lambda line: line.at)
     by_local_date = groupby(in_order_of_time, key=lambda line: line.at.astimezone(timezone).date())
     return "\n".join(_render_one_date(local_date, list(on_date)) for local_date, on_date in by_local_date)
@@ -51,7 +51,7 @@ def render_timeline_block(
 class BlockEnd:
     """How much of the live chat and speech an earlier question saw."""
 
-    chat_message_count: int
+    chat_entry_count: int
     speech_entry_count: int
 
 
@@ -83,7 +83,7 @@ class PromptComposer:
         speech_digests: list[str],
         chat_digests: list[str],
         community_notes: str,
-        chat_messages: list[ChatMessage],
+        chat_entries: list[ChatEntry],
         speech_entries: list[SpeechEntry],
         block_ends: list[BlockEnd],
         question: Question,
@@ -129,6 +129,7 @@ class PromptComposer:
             <chat_and_speech date="{YYYY-MM-DD}">
             {HH:MM} [speech] {speech}
             {HH:MM:SS} {display name}: {message}
+            {HH:MM:SS} [removed by a moderator] {which messages}
             …
             </chat_and_speech>
             …
@@ -145,7 +146,7 @@ class PromptComposer:
         speech_digest_blocks = self._render_digest_blocks("speech_digests", speech_digests)
         chat_digest_blocks = self._render_digest_blocks("chat_digests", chat_digests)
         notes_blocks = self._render_notes_blocks(community_notes)
-        timeline_blocks = self._render_timeline_blocks(chat_messages, speech_entries, block_ends)
+        timeline_blocks = self._render_timeline_blocks(chat_entries, speech_entries, block_ends)
         return Prompt(
             system_blocks=system_blocks,
             context_blocks=[
@@ -172,9 +173,9 @@ class PromptComposer:
         return [f"<community_notes>\n{escape_tags(community_notes)}\n</community_notes>"] if community_notes else []
 
     def _render_timeline_blocks(
-        self, chat_messages: list[ChatMessage], speech_entries: list[SpeechEntry], block_ends: list[BlockEnd]
+        self, chat_entries: list[ChatEntry], speech_entries: list[SpeechEntry], block_ends: list[BlockEnd]
     ) -> list[str]:
-        chat_blocks = _split_at(chat_messages, [end.chat_message_count for end in block_ends])
+        chat_blocks = _split_at(chat_entries, [end.chat_entry_count for end in block_ends])
         speech_blocks = _split_at(speech_entries, [end.speech_entry_count for end in block_ends])
         both_by_block = zip(chat_blocks, speech_blocks, strict=True)
         blocks = (render_timeline_block(chat, speech, self.timezone) for chat, speech in both_by_block)

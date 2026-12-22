@@ -11,7 +11,7 @@ from chat_samples import chat_line
 from folders import folder_at
 from wyndis_ai.journal.consolidation import Capture, ClosingRule, Consolidator, Memory, NotRememberedYet
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.records.chat import Author, ChatMessage
+from wyndis_ai.records.chat import Author, ChatEntry, ChatMessage, parse_chat_line
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _ROOM_STATE = b'{"message_type": "room_state", "channel_id": "100000001"}\n'
@@ -24,42 +24,42 @@ def _minutes_ago(minutes: float) -> datetime:
 
 def _message_from(minutes_ago: float) -> ChatMessage:
     microseconds = (_minutes_ago(minutes_ago) - _EPOCH) // timedelta(microseconds=1)
-    return ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), "13-9 gg")
+    return ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), "13-9 gg", "message-1")
 
 
 class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(folder_at(Path(temp.name) / "alice"), ChatMessage.parse)
-        self.remembered: list[Segment[ChatMessage]] = []
+        self.segments = Segments(folder_at(Path(temp.name) / "alice"), parse_chat_line)
+        self.remembered: list[Segment[ChatEntry]] = []
         self.remember = AsyncMock(side_effect=self.remember_with_an_entry)
         self.allows_closing = AsyncMock(return_value=False)
         self.switch_to_new_segment = AsyncMock(side_effect=self.start_segment_now)
 
-    async def remember_with_an_entry(self, segment: Segment[ChatMessage]) -> str:
+    async def remember_with_an_entry(self, segment: Segment[ChatEntry]) -> str:
         self.remembered.append(segment)
         return f"entry of {segment.file.stem}"
 
     async def start_segment_now(self) -> None:
         self.segments.start_segment(datetime.now(UTC))
 
-    def consolidator(self, seconds_between_checks: float = 3600) -> Consolidator[ChatMessage]:
+    def consolidator(self, seconds_between_checks: float = 3600) -> Consolidator[ChatEntry]:
         return Consolidator(
             segments=self.segments,
-            closing_rule=cast(ClosingRule[ChatMessage], SimpleNamespace(allows_closing=self.allows_closing)),
+            closing_rule=cast(ClosingRule[ChatEntry], SimpleNamespace(allows_closing=self.allows_closing)),
             capture=cast(Capture, SimpleNamespace(switch_to_new_segment=self.switch_to_new_segment)),
-            memory=cast(Memory[ChatMessage], SimpleNamespace(remember=self.remember)),
+            memory=cast(Memory[ChatEntry], SimpleNamespace(remember=self.remember)),
             seconds_between_checks=seconds_between_checks,
         )
 
-    def segment(self, started_minutes_ago: float, *message_minutes_ago: float) -> Segment[ChatMessage]:
+    def segment(self, started_minutes_ago: float, *message_minutes_ago: float) -> Segment[ChatEntry]:
         segment = self.segments.start_segment(_minutes_ago(started_minutes_ago))
         lines = [chat_line(_message_from(minutes)) for minutes in message_minutes_ago]
         segment.file.write_bytes(_ROOM_STATE + b"".join(lines))
         return segment
 
-    def all_segments(self) -> list[Segment[ChatMessage]]:
+    def all_segments(self) -> list[Segment[ChatEntry]]:
         return self.segments.before(datetime.now(UTC))
 
     async def test_closes_and_remembers_the_newest_segment_when_the_rule_allows_closing(self) -> None:

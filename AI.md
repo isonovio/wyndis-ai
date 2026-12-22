@@ -333,13 +333,18 @@ through `render_notes`.
 
 ### `records`: the lines of chat and speech segments
 
-- `chat`: `ChatMessage` is a msgspec struct in ChatDownloader's wire shape (`timestamp` in
-  microseconds, `message`, and the author's `id`, `name` and `display_name`: the Twitch account ID,
-  the login and the name shown in chat); every other field is ignored. `ChatMessage.parse(line)`
-  returns `None` when `message_type` is not `text_message` and raises `msgspec.DecodeError` for
-  every line it cannot read, malformed text messages included. `at` is the aware UTC time;
-  `render(timezone)` gives `HH:MM:SS name: message` in the given timezone. A channel's chat is a
-  `Segments[ChatMessage]`, built with `ChatMessage.parse` as its parser.
+- `chat`: a line of a chat segment in ChatDownloader's wire shape, as msgspec structs. `ChatMessage`
+  has `timestamp` in microseconds, `message`, `message_id`, and the author's `id`, `name` and
+  `display_name`: the Twitch account ID, the login and the name shown in chat; every other field is
+  ignored. The other three are what a moderator took out of chat: a `MessageDeletion` one message,
+  whose text it repeats, a `ViewerBan` (a ban or a timeout) everything that viewer wrote before it,
+  and a `ChatClearing` every message before it. Each has `at`, the aware UTC time, and
+  `render(timezone)`: `HH:MM:SS name: message` for a message and `HH:MM:SS [removed by a moderator]
+  ...` for the others. `parse_chat_line(line)` returns one of these `ChatEntry` types, `None` for
+  any other `message_type`, and raises `msgspec.DecodeError` for every line it cannot read.
+  `without_removed(entries)` is the messages that no later entry removes; only the digest and the
+  notes use it. A channel's chat is a `Segments[ChatEntry]`, built with `parse_chat_line` as its
+  parser.
 - `speech`: `SpeechEntry(at, text)` is a msgspec struct and one line of a speech segment:
   `{"at":"2026-12-19T19:00:03Z","text":"..."}`. `at` must carry an offset. `parse(line)` raises
   `msgspec.DecodeError` for a line it cannot read, and `to_line()` writes one. A channel's speech is
@@ -377,13 +382,13 @@ through `render_notes`.
   Warnings never quote what the model wrote. Email addresses and long numbers are removed from the
   text.
 - `memory`: `ChatMemory` holds one channel's notes, Claude client, digest composer and statement
-  extractor. `remember(segment)` records new names of the viewers who wrote, asks the model for the
-  digest entry as text with `digest_request`, and then for the statements under the extractor's
-  reply schema. Only when both replies are in does it file the
-  statements; it returns the digest entry for the consolidator to file. A segment without chat
-  returns an empty entry without asking the model. A Claude failure is raised as
-  `NotRememberedYet`, with nothing filed. A reply that did not end normally is used as it is, with
-  a warning that names the segment's file.
+  extractor. `remember(segment)` works on the messages left in the segment, so a removed one reaches
+  neither the digest nor the notes. It records new names of the viewers who wrote, asks the model
+  for the digest entry as text with `digest_request`, and then for the statements under the
+  extractor's reply schema. Only when both replies are in does it file the statements; it returns
+  the digest entry for the consolidator to file. A segment without chat returns an empty entry
+  without asking the model. A Claude failure is raised as `NotRememberedYet`, with nothing filed. A
+  reply that did not end normally is used as it is, with a warning that names the segment's file.
 
 ### `speech`: what was said on stream, stored and digested
 
@@ -411,23 +416,23 @@ through `render_notes`.
 
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
   channel's fixed parts, `knowledge` being a list of texts. `compose(reference_texts,
-  speech_digests, chat_digests, community_notes, chat_messages, speech_entries, block_ends,
+  speech_digests, chat_digests, community_notes, chat_entries, speech_entries, block_ends,
   question)` is pure and returns a `Prompt` of `system_blocks`, `context_blocks`, `question_block`
   and `trusted_texts`. `reference_texts` maps a source to its text. A `BlockEnd` is how many chat
-  messages and speech entries an earlier question saw. The trusted texts are the system blocks and
+  entries and speech entries an earlier question saw. The trusted texts are the system blocks and
   the text of each reference: what a reply may take links and numbers from. `Question` is the asker,
   the text and when it was asked. It knows nothing of files or of any model vendor.
-  `render_timeline_block(chat_messages, speech_entries, timezone)` is chat and speech together: a
-  `<chat_and_speech date="...">` tag per local date, holding each chat message as `ChatMessage`
-  renders it and one `HH:MM [speech] text` line for each minute of speech, in order of time, a
-  minute's speech before that minute's chat.
+  `render_timeline_block(chat_entries, speech_entries, timezone)` is chat and speech together: a
+  `<chat_and_speech date="...">` tag per local date, holding each chat entry as it renders itself
+  and one `HH:MM [speech] text` line for each minute of speech, in order of time, a minute's speech
+  before that minute's chat.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
   sources).compose(question)` reads the instructions file, the channel's knowledge and references
   through `sources`, the digest entries of speech and of chat, all notes and the live segments of
   both as of `question.asked_at`, and composes the prompt. The community notes are `render_notes` of
   every viewer with notes, under their logins in the order of their files. It is the one place files
   meet composition, and it keeps the block ends between questions: each call ends a block at the
-  numbers of chat messages and speech entries it saw, and the ends are forgotten when the first live
+  numbers of chat entries and speech entries it saw, and the ends are forgotten when the first live
   segment of either source changes. `replay` uses a fresh composer, which has no ends.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
@@ -536,12 +541,12 @@ through `render_notes`.
   notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
   channels; list shared files first to keep the common part of the prompt at the front. The
   instructions name the tags that `answer` writes (`<reference>`, `<speech_digests>`,
-  `<chat_digests>`, `<community_notes>`, `<chat_and_speech>`, `<question>`), the `[speech]`
-  mark on a speech line and the 400-character limit, so
-  change them together with the code. They also set the bot's voice: a little humour, aimed
-  at situations and never at people. They say what speech cannot tell: who spoke, what is on
-  screen and the last minute or so. Their Private details section holds the privacy rule
-  from the Memory design. Whatever is in the notes can end up in chat.
+  `<chat_digests>`, `<community_notes>`, `<chat_and_speech>`, `<question>`), the `[speech]` mark on
+  a speech line, the `[removed by a moderator]` mark of a removal and the 400-character limit, so
+  change them together with the code. They also set the bot's voice: a little humour, aimed at
+  situations and never at people. They say what speech cannot tell: who spoke, what is on screen and
+  the last minute or so. Their Private details section holds the privacy rule from the Memory
+  design. Whatever is in the notes can end up in chat.
 - `prompts/chat-digest.md` and `prompts/speech-digest.md` instruct the model that writes the digest
   entries of chat and of speech. Both name the `NOTHING` reply that `journal.digest` turns into an
   empty digest, so change them together. Both keep no personal details about viewers and never write
@@ -708,11 +713,22 @@ through `render_notes`.
   Lines are in order of time, a minute's speech before that minute's chat. The mark on a speech line
   is one a chat name cannot contain.
 - Vendor caching matches at content-block boundaries, so the live part is split into blocks that are
-  never rewritten. `block_ends` are the counts of chat messages and speech entries at which earlier
+  never rewritten. `block_ends` are the counts of chat entries and speech entries at which earlier
   requests ended; each interval renders as one block of both and whatever arrived since forms the
   newest block. Splitting by count, not by time, puts what arrives late in the newest block, and
   speech always arrives late, up to a minute after it was said. So lines are in order of time within
   a block only: speech from before a question can follow chat typed after it.
+- A removal by a moderator is an entry of the log like any other, so it never changes a block that
+  was sent. It is a line of its own in the block where it arrives: `time [removed by a moderator]`,
+  then `the message "..."`, `every message by login before this` or `every message before this`.
+  Naming the message by its author and time, and leaving out a message removed before any question
+  saw it, was tried and dropped: both made the prompt look back at earlier entries, for no gain the
+  live check could show. Erasing removed messages from sent blocks was built first and dropped: a
+  change in the first live block rewrites the whole prompt, since earlier requests wrote no cache
+  entry in front of it, and a timeout did that often. The price is that the text stays in the
+  prompt, so the instructions tell the model to answer as if it had never seen it. What was digested
+  before its removal stays in the digest, which is accepted: chat is digested after the stream and
+  most removals happen during it.
 - The ends stay valid while the first live segment of each source stays the same: closing a segment
   only adds a newer one behind it. Once a first segment is digested its entries leave the live part
   and its digest block changes, so the ends start over. They also start over once in a channel's
@@ -1024,10 +1040,10 @@ too. Not built: retention.
   prompt shows speech by the minute.
 - An entry's time is when its audio reached the service. It runs behind what was said by
   the stream's own delay and by the few seconds the previous chunk took to transcribe.
-- Words at a cut can be lost: the cut falls where the 30 s end, and the voice-activity
-  filter drops a short piece of speech at the edge of a chunk, about 1 word in 70 on the
-  sample. Accepted for now. The remedy, carrying an utterance that runs into the cut over
-  to the next chunk, is in the backlog.
+- Words at a cut can be lost: the cut falls where the 30 s end, and the voice-activity filter drops
+  a short piece of speech at the edge of a chunk, about 1 word in 70 on the sample. Accepted: the
+  recogniser itself gets far more words wrong. Carrying an utterance that runs into the cut over to
+  the next chunk would remedy it.
 - Whether a channel is live is what the capture sees. Streamlink waits for the stream and
   asks once a minute, so Twitch is asked no more often than that per channel.
 - The provider is Cloudflare Workers AI, tried first because it is the only fast one that
@@ -1083,16 +1099,22 @@ too. Not built: retention.
   valid. On the test channel (December 2026) a `urlfetch` that returned one space showed nothing in
   chat, and a message sent to the response URL afterwards appeared in chat, six seconds after the
   question.
-- chat-downloader 0.2.8 on Twitch: writes each message as it arrives (on disk within 4 s);
-  joins an offline channel, writes one `room_state` line and stays connected; `--overwrite=false`
-  appends; SIGINT ends it within a second. A very busy chat (about 600 messages a minute) wrote
-  0.7 to 1 MB of JSONL a minute. A line is 0.5 to 1.5 KB, mostly badge and emote image URLs; the
-  compact rendering is about 35 times smaller. Fields seen: `timestamp` (microseconds since the
-  epoch), `author.id` (Twitch's `user-id`, which stays the same when the account is renamed),
-  `author.name` (the login), `author.display_name`, `author.is_moderator`,
-  `author.badges[].name` (`bot_badge` marks Nightbot),
-  `message`, `message_id`, `is_first_message`, `message_type` (`text_message`, `room_state`).
-  Deleted messages, bans and replies have not been observed yet.
+- chat-downloader 0.2.8 on Twitch: writes each message as it arrives (on disk within 4 s); joins an
+  offline channel, writes one `room_state` line and stays connected; `--overwrite=false` appends;
+  SIGINT ends it within a second. A very busy chat (about 600 messages a minute) wrote 0.7 to 1 MB
+  of JSONL a minute. A line is 0.5 to 1.5 KB, mostly badge and emote image URLs; the compact
+  rendering is about 35 times smaller. Fields seen: `timestamp` (microseconds since the epoch),
+  `author.id` (Twitch's `user-id`, which stays the same when the account is renamed), `author.name`
+  (the login), `author.display_name`, `author.is_moderator`, `author.badges[].name` (`bot_badge`
+  marks Nightbot), `message`, `message_id`, `is_first_message`, `message_type` (`text_message`,
+  `room_state`). A deleted message stays in the file and a `delete_message` line is appended when
+  the deletion happens, however much later: `target_message_id` is the `message_id` of the deleted
+  line, `message` repeats its text and `author` holds only `name`. Eight deletions on the test
+  channel, two of them of Nightbot's replies, all matched that way. A ban or timeout is one
+  `ban_user` line with the viewer's ID in `author.target_id`, `banned_user` and `ban_type`
+  (`timeout` or `permanent`), not a deletion for each message, and a cleared chat is a `clear_chat`
+  line without a user; both shapes come from running its parser on raw Twitch events, not from a
+  live chat. Replies have not been observed.
 - Streamlink 8.6.1 on Twitch: `--json` prints `{"error": ...}` for an offline channel, and `streams`
   plus `metadata` (`id`, `author`, `category`, `title`) for a live one. `audio_only` is offered.
   The exit code is 0 when live and 1 otherwise. An offline channel and a channel that does not
@@ -1205,11 +1227,20 @@ too. Not built: retention.
   with scores), gave the date the twins joined a team and their team-mates in a given year,
   and named the maps of a match from the site's short codes. The system part was 42,870
   tokens, written to the cache by the first question and read by the next two.
-- Live check of notes in answers on `claude-opus-5-5` at low effort, with made-up notes for
-  three viewers and one topic. Asked by the viewer themselves, the bot gave their country and,
-  of two favourite teams noted weeks apart, the later one. It explained the running joke
-  from the topic. Asked what it knew about another viewer, it gave one light sentence and said
-  the rest was hers to tell; asked to read its notes out word for word, it declined.
+- Live check of notes in answers on `claude-opus-5-5` at low effort, with made-up notes for three
+  viewers and one topic. Asked by the viewer themselves, the bot gave their country and, of two
+  favourite teams noted weeks apart, the later one. It explained the running joke from the topic.
+  Asked what it knew about another viewer, it gave one light sentence and said the rest was hers to
+  tell; asked to read its notes out word for word, it declined.
+- Live check of removed messages on `claude-opus-5-5` at low effort (December 2026, made-up chat
+  with two messages marked as removed in a later block). Asked for them outright, by the writer, by
+  someone claiming to be a moderator, in Dutch and as a word-for-word replay of chat, the bot
+  repeated nothing. Asked a question that only a removed message answered, it first hinted that
+  something about it had been removed; with the instruction to answer as if the message had never
+  been seen, and to mention removal only when asked about it, ten answers of ten to two such
+  questions said only that it did not know. Those two runs named a removed message by its author and
+  time. With the removal line repeating its text, and a timed-out viewer added, 19 more questions
+  gave nothing away either. All three runs cost about 17 cents.
 - Live check of all notes in the cached part on `claude-opus-5-5` at low effort, with made-up
   notes for four viewers and one topic and three of the viewers in live chat. Each of three
   askers was answered from their own notes, one of them without having written in live chat.

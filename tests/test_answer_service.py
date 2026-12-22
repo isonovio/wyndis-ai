@@ -19,7 +19,7 @@ from wyndis_ai.client.nightbot import Nightbot, NightbotError
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.records.chat import Author, ChatMessage
+from wyndis_ai.records.chat import Author, ChatMessage, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.reader import Sources
 from wyndis_ai.sources.web_mirror import WebMirror
@@ -43,7 +43,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         channel = Channel(
             "alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")], reference_files=[_ARCHIVE]
         )
-        segments = Segments(folder_at(folder / "chat"), ChatMessage.parse)
+        segments = Segments(folder_at(folder / "chat"), parse_chat_line)
         self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).file
         speech_segments = Segments(folder_at(folder / "speech"), SpeechEntry.parse)
         notes = Notes(folder_at(folder / "notes"), UTC)
@@ -66,7 +66,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
     def add_chat(self, text: str) -> None:
         microseconds = (datetime.now(UTC) - timedelta(seconds=1) - _EPOCH) // timedelta(microseconds=1)
         with self.chat.open("ab") as chat:
-            chat.write(chat_line(ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), text)))
+            chat.write(chat_line(ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), text, text)))
 
     async def ask(self) -> None:
         await self.service.answer("alice", "Viewer9", "what map is this?", _RESPONSE_URL)

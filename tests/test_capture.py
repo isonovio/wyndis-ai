@@ -9,7 +9,7 @@ from unittest.mock import patch
 from folders import folder_at
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import ChatEntry, parse_chat_line
 
 type _Download = Callable[[str, Path], Awaitable[int]]
 
@@ -30,7 +30,7 @@ async def _append_once_and_fail(channel_url: str, output_file: Path) -> int:
     return 3
 
 
-def _line_count(segment: Segment[ChatMessage]) -> int:
+def _line_count(segment: Segment[ChatEntry]) -> int:
     return len(segment.file.read_bytes().splitlines())
 
 
@@ -44,7 +44,7 @@ class ChatCaptureTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.segments = Segments(folder_at(Path(temp.name) / "channel"), ChatMessage.parse)
+        self.segments = Segments(folder_at(Path(temp.name) / "channel"), parse_chat_line)
         self.capture = ChatCapture("https://www.twitch.tv/alice", self.segments, 0.01)
 
     async def start_downloading(self, download: _Download) -> asyncio.Task[None]:
@@ -59,7 +59,7 @@ class ChatCaptureTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
-    def segments_so_far(self) -> list[Segment[ChatMessage]]:
+    def segments_so_far(self) -> list[Segment[ChatEntry]]:
         return self.segments.before(datetime.now(UTC))
 
     def only_segment_has_lines(self, at_least: int) -> bool:

@@ -10,7 +10,7 @@ from config_samples import CONFIG
 from wyndis_ai.cli.app import app
 from wyndis_ai.client.claude import ClaudeResponse
 from wyndis_ai.journal.segments import Segments
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.folder import State
@@ -27,7 +27,7 @@ class ReplayTests(unittest.TestCase):
         (folder / "alice.md").write_text("KNOWLEDGE", "utf-8")
         self.state = State(folder / "data" / "state")
         lines = chat_line(chat_message_at(1, "early")) + chat_line(chat_message_at(30, "late"))
-        segments = Segments(self.state.folder("chat/alice"), ChatMessage.parse)
+        segments = Segments(self.state.folder("chat/alice"), parse_chat_line)
         segments.start_segment(minute_after_start(0)).file.write_bytes(lines)
 
     def replay(self, *arguments: str, channel: str = "alice") -> Result:

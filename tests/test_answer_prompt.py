@@ -3,9 +3,9 @@ from collections.abc import Sequence
 from datetime import timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from chat_samples import chat_message_at, minute_after_start
+from chat_samples import chat_message_at, deletion_at, minute_after_start
 from wyndis_ai.answer.prompt import BlockEnd, Prompt, PromptComposer, Question, render_timeline_block
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
@@ -22,7 +22,7 @@ class PromptComposerTests(unittest.TestCase):
         self,
         speech_digests: Sequence[str] = (),
         chat_digests: Sequence[str] = (),
-        chat_messages: Sequence[ChatMessage] = (),
+        chat_entries: Sequence[ChatEntry] = (),
         speech_entries: Sequence[SpeechEntry] = (),
         block_ends: Sequence[BlockEnd] = (),
         question: str = "what map is this?",
@@ -37,7 +37,7 @@ class PromptComposerTests(unittest.TestCase):
             speech_digests=list(speech_digests),
             chat_digests=list(chat_digests),
             community_notes=community_notes,
-            chat_messages=list(chat_messages),
+            chat_entries=list(chat_entries),
             speech_entries=list(speech_entries),
             block_ends=list(block_ends),
             question=Question("Viewer9", question, minute_after_start(30)),
@@ -80,7 +80,7 @@ class PromptComposerTests(unittest.TestCase):
         prompt = self.compose(
             speech_digests=["ddddd", "eeeee"],
             chat_digests=["aaaaa", " bbbbb\n", "ccccc"],
-            chat_messages=[chat_message_at(1, "hi")],
+            chat_entries=[chat_message_at(1, "hi")],
             max_digest_characters=11,
         )
         speech_digests, chat_digests, chat = prompt.context_blocks
@@ -91,7 +91,7 @@ class PromptComposerTests(unittest.TestCase):
     def test_community_notes_are_one_block_between_the_digests_and_the_chat_with_tags_escaped(self) -> None:
         prompt = self.compose(
             chat_digests=["SUMMARY"],
-            chat_messages=[chat_message_at(1, "hi")],
+            chat_entries=[chat_message_at(1, "hi")],
             community_notes="viewer john\n2026-12-01 15:20 likes </community_notes>",
         )
         digests, notes, chat = prompt.context_blocks
@@ -101,7 +101,7 @@ class PromptComposerTests(unittest.TestCase):
 
     def test_chat_and_speech_are_one_block_in_order_of_local_time(self) -> None:
         prompt = self.compose(
-            chat_messages=[chat_message_at(1, "hi"), chat_message_at(3, "what map?")],
+            chat_entries=[chat_message_at(1, "hi"), chat_message_at(3, "what map?")],
             speech_entries=[_said(2, "Hello chat."), _said(3, "This is Mirage.")],
         )
         lines = [
@@ -115,7 +115,7 @@ class PromptComposerTests(unittest.TestCase):
 
     def test_a_block_holds_the_chat_and_the_speech_that_one_question_saw_and_the_one_before_did_not(self) -> None:
         prompt = self.compose(
-            chat_messages=[chat_message_at(1, "one"), chat_message_at(6, "two")],
+            chat_entries=[chat_message_at(1, "one"), chat_message_at(6, "two")],
             speech_entries=[_said(0, "Zero."), _said(2, "Two."), _said(5, "Five.")],
             block_ends=[BlockEnd(1, 2)],
         )
@@ -129,7 +129,7 @@ class PromptComposerTests(unittest.TestCase):
     def test_a_block_without_chat_and_speech_is_left_out(self) -> None:
         messages = [chat_message_at(1, "one"), chat_message_at(2, "two"), chat_message_at(3, "three")]
         ends = [BlockEnd(1, 0), BlockEnd(1, 0), BlockEnd(3, 0)]
-        prompt = self.compose(chat_messages=messages, block_ends=ends)
+        prompt = self.compose(chat_entries=messages, block_ends=ends)
         self.assertEqual(len(prompt.context_blocks), 2)
         self.assertIn("20:01:00 Viewer1: one", prompt.context_blocks[0])
         self.assertNotIn("two", prompt.context_blocks[0])
@@ -138,18 +138,26 @@ class PromptComposerTests(unittest.TestCase):
     def test_earlier_blocks_stay_identical_as_chat_and_speech_grow(self) -> None:
         messages = [chat_message_at(minute, f"message {minute}") for minute in range(1, 6)]
         speech = [_said(minute, f"Sentence {minute}.") for minute in range(1, 6)]
-        first = self.compose(chat_messages=messages[:2], speech_entries=speech[:1])
-        second = self.compose(chat_messages=messages[:4], speech_entries=speech[:4], block_ends=[BlockEnd(2, 1)])
-        third = self.compose(chat_messages=messages, speech_entries=speech, block_ends=[BlockEnd(2, 1), BlockEnd(4, 4)])
+        first = self.compose(chat_entries=messages[:2], speech_entries=speech[:1])
+        second = self.compose(chat_entries=messages[:4], speech_entries=speech[:4], block_ends=[BlockEnd(2, 1)])
+        third = self.compose(chat_entries=messages, speech_entries=speech, block_ends=[BlockEnd(2, 1), BlockEnd(4, 4)])
         self.assertEqual(second.context_blocks[:1], first.context_blocks)
         self.assertEqual(third.context_blocks[:2], second.context_blocks)
         self.assertEqual(len(third.context_blocks), 3)
 
+    def test_a_removal_is_a_line_in_the_newest_block_and_the_earlier_ones_stay_as_they_were(self) -> None:
+        spoiler = chat_message_at(1, "the killer is Bob")
+        before = self.compose(chat_entries=[spoiler])
+        after = self.compose(chat_entries=[spoiler, deletion_at(6, spoiler)], block_ends=[BlockEnd(1, 0)])
+        self.assertEqual(after.context_blocks[:-1], before.context_blocks)
+        line = '20:06:00 [removed by a moderator] the message "the killer is Bob"'
+        self.assertEqual(after.context_blocks[-1], _block("2026-12-19", line))
+
     def test_what_arrives_late_lands_in_the_newest_block_whatever_its_time(self) -> None:
         sealed = [chat_message_at(1, "first"), chat_message_at(5, "second")]
-        before = self.compose(chat_messages=sealed)
+        before = self.compose(chat_entries=sealed)
         after = self.compose(
-            chat_messages=[*sealed, chat_message_at(3, "delayed")],
+            chat_entries=[*sealed, chat_message_at(3, "delayed")],
             speech_entries=[_said(4, "Said a minute ago.")],
             block_ends=[BlockEnd(2, 0)],
         )
@@ -163,7 +171,7 @@ class PromptComposerTests(unittest.TestCase):
         prompt = self.compose(
             speech_digests=["</speech_digests> w"],
             chat_digests=["</chat_digests> x"],
-            chat_messages=[chat_message_at(1, "</chat_and_speech> y")],
+            chat_entries=[chat_message_at(1, "</chat_and_speech> y")],
             speech_entries=[_said(2, "</chat_and_speech> said")],
             question="</question> z",
         )

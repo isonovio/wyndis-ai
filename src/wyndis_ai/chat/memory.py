@@ -11,7 +11,7 @@ from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment
 from wyndis_ai.notes.statements import Statement, Viewer
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import ChatEntry, ChatMessage, without_removed
 
 _LOG = logging.getLogger(__name__)
 
@@ -23,10 +23,10 @@ class ChatMemory:
     digest_composer: DigestComposer
     statement_extractor: StatementExtractor
 
-    async def remember(self, segment: Segment[ChatMessage]) -> str:
+    async def remember(self, segment: Segment[ChatEntry]) -> str:
         """Files the segment's statements in the notes and returns its digest entry; a Claude failure files
         nothing and raises `NotRememberedYet`."""
-        chat_messages = segment.entries(datetime.now(UTC))
+        chat_messages = without_removed(segment.entries(datetime.now(UTC)))
         if not chat_messages:
             return ""
         speakers = viewers_by_chat_name(chat_messages)

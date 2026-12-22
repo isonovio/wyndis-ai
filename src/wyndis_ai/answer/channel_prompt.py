@@ -8,7 +8,7 @@ from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 from wyndis_ai.notes.prompt import render_notes
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.reader import Sources
 
@@ -21,7 +21,7 @@ def _entries_of[Entry: Timestamped](segments: list[Segment[Entry]], until: datet
 class ChannelPromptComposer:
     config: AnswerConfig
     channel: Channel
-    chat_segments: Segments[ChatMessage]
+    chat_segments: Segments[ChatEntry]
     speech_segments: Segments[SpeechEntry]
     notes: Notes
     sources: Sources
@@ -31,7 +31,7 @@ class ChannelPromptComposer:
     def compose(self, question: Question) -> Prompt:
         live_chat = self.chat_segments.live_segments(question.asked_at)
         live_speech = self.speech_segments.live_segments(question.asked_at)
-        chat_messages = _entries_of(live_chat, question.asked_at)
+        chat_entries = _entries_of(live_chat, question.asked_at)
         speech_entries = _entries_of(live_speech, question.asked_at)
         self._forget_block_ends_unless_first_live_files_are(
             [*(segment.file for segment in live_chat[:1]), *(segment.file for segment in live_speech[:1])]
@@ -41,12 +41,12 @@ class ChannelPromptComposer:
             speech_digests=self.speech_segments.digest_entries(),
             chat_digests=self.chat_segments.digest_entries(),
             community_notes=render_notes(self.notes, {viewer.name: viewer for viewer in self.notes.viewers()}),
-            chat_messages=chat_messages,
+            chat_entries=chat_entries,
             speech_entries=speech_entries,
             block_ends=self._block_ends,
             question=question,
         )
-        self._end_block_at(BlockEnd(len(chat_messages), len(speech_entries)))
+        self._end_block_at(BlockEnd(len(chat_entries), len(speech_entries)))
         return prompt
 
     def _read_fixed_parts(self) -> PromptComposer:

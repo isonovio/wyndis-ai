@@ -5,18 +5,14 @@ Steps in order; each is one reviewable change with its own check.
 ## Release
 
 - [ ] Find the asker's notes by the Twitch ID that `wyndis-api` sends as `asker_id`
+- [ ] Answer log records with fields of their own in place of the Claude client's response
 - [ ] Turn `!ai` on in both channels, with a cooldown of 15 seconds or more
 
 ## Backlog
 
-- [ ] Carry an utterance that runs into the end of a chunk over to the next chunk, so that no word is lost at a cut
+- [ ] Digest backfill from the existing VOD transcripts, written locally and added with `memory:push`; needs their location and how far back to go
 - [ ] Cache keep-alive while live: once a question has been asked, one `max_tokens` 0 request before the hour runs out
-- [ ] Digest backfill from the existing VOD transcripts
+- [ ] Retention: delete chat and speech segments some time after they are digested, on disk and in the bucket; decide that time, and what the answer log keeps and for how long
+- [ ] Stream title and category as context, from a check that also tells chat's closing rule whether the channel is live
 - [ ] `replay` refreshes the web mirror first, so it prints the web pages on a machine where the service never ran
-- [ ] Retention: delete chat segments, and later speech transcripts, some time after they are digested, on disk and in the bucket; decide what the answer log keeps and for how long
-- [ ] Trim `digest.md` to a window of recent entries
-- [ ] Purge deleted messages and banned users; needs a sample of how ChatDownloader records them
-- [ ] Spam collapsing
-- [ ] Stream title, category and FACEIT results as context
-- [ ] Answer log records with fields of their own in place of the Claude client's response
-- [ ] Chat's closing rule learns whether the channel is live from something other than the speech capture
+- [ ] An alert when capture, digests or answers keep failing

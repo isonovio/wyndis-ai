@@ -11,9 +11,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx2
+import msgspec
 from obstore.store import MemoryStore
 
-from chat_samples import chat_line
+from chat_samples import VIEWER1, VIEWER9, chat_line
 from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.client.claude import ClaudeConfig, ClaudeResponse
@@ -24,7 +25,7 @@ from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.config import NotesConfig
-from wyndis_ai.records.chat import Author, ChatEntry, ChatMessage, parse_chat_line
+from wyndis_ai.records.chat import ChatEntry, ChatMessage, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.server.http import ServerConfig
 from wyndis_ai.sources.web_mirror import WebMirror
@@ -110,15 +111,14 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         service = await self.start()
         question = {
             "twitch_channel": "bob_tv",
-            "asker": "Viewer9",
-            "asker_id": "200000009",
+            "asker": msgspec.to_builtins(VIEWER9),
             "question": "hi?",
             "response_url": _RESPONSE_URL,
         }
         async with httpx2.AsyncClient() as http:
             response = await http.post(f"http://[::1]:{self.config.server.port}/ask", json=question)
         self.assertEqual(response.status_code, 202)
-        self.answer.assert_awaited_once_with("bob", "Viewer9", "200000009", "hi?", _RESPONSE_URL)
+        self.answer.assert_awaited_once_with("bob", VIEWER9, "hi?", _RESPONSE_URL)
         self.assertEqual(sorted(self.started), ["chat"] * 2 + ["consolidation"] * 4 + ["speech"] * 2)
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
@@ -134,7 +134,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
     def quiet_chat_of(self, channel: Channel) -> Segments[ChatEntry]:
         segments = Segments(self.state.folder(f"chat/{channel.name}"), parse_chat_line)
         an_hour_ago = (datetime.now(UTC) - timedelta(hours=1) - _EPOCH) // timedelta(microseconds=1)
-        message = ChatMessage(an_hour_ago, Author("200000001", "viewer1", "Viewer1"), "13-9 gg", "message-1")
+        message = ChatMessage(an_hour_ago, VIEWER1, "13-9 gg", "message-1")
         segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(chat_line(message))
         return segments
 

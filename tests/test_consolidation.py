@@ -7,11 +7,11 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
 
-from chat_samples import chat_line
+from chat_samples import VIEWER1, chat_line
 from folders import folder_at
 from wyndis_ai.journal.consolidation import Capture, ClosingRule, Consolidator, Memory, NotRememberedYet
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.records.chat import Author, ChatEntry, ChatMessage, parse_chat_line
+from wyndis_ai.records.chat import ChatEntry, ChatMessage, parse_chat_line
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _ROOM_STATE = b'{"message_type": "room_state", "channel_id": "100000001"}\n'
@@ -24,7 +24,7 @@ def _minutes_ago(minutes: float) -> datetime:
 
 def _message_from(minutes_ago: float) -> ChatMessage:
     microseconds = (_minutes_ago(minutes_ago) - _EPOCH) // timedelta(microseconds=1)
-    return ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), "13-9 gg", "message-1")
+    return ChatMessage(microseconds, VIEWER1, "13-9 gg", "message-1")
 
 
 class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):

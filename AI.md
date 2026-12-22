@@ -64,14 +64,14 @@ code.
 
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from its own
 layer or lower ones. Lowest first: `utils`, text helpers for prompts and replies; `core`, the
-channel record; `client`, the outside world; `state`, the state folder with its paths, lock and file
-helpers, its backup and merges into it; `journal`, `notes`, `records` and `sources`, the file
-structures the bot remembers in, the lines written into its segments and the files its prompts are
-given, web pages included; the services `chat`, `speech` and `answer`; then `server`, whose `ask`
-route sits above its generic `http` module, then `config`, `assembly`, `supervisor` and `cli`, each
-above the one before. Packages in one layer never import each other. `lint-imports` checks this in
-`mise run test`, with the contract in `pyproject.toml`. Each layer owns the config class for its own
-table; `journal` owns the one that `[chat]` and `[speech]` share.
+channel and the Twitch user; `client`, the outside world; `state`, the state folder with its paths,
+lock and file helpers, its backup and merges into it; `journal`, `notes`, `records` and `sources`,
+the file structures the bot remembers in, the lines written into its segments and the files its
+prompts are given, web pages included; the services `chat`, `speech` and `answer`; then `server`,
+whose `ask` route sits above its generic `http` module, then `config`, `assembly`, `supervisor` and
+`cli`, each above the one before. Packages in one layer never import each other. `lint-imports`
+checks this in `mise run test`, with the contract in `pyproject.toml`. Each layer owns the config
+class for its own table; `journal` owns the one that `[chat]` and `[speech]` share.
 
 ### `utils`: text helpers for prompts and replies
 
@@ -84,7 +84,7 @@ table; `journal` owns the one that `[chat]` and `[speech]` share.
   allowed texts contains stays. Dates, times, scores, runs of scores and digits inside a name are
   left alone.
 
-### `core`: the channel record
+### `core`: the channel and the Twitch user
 
 - `channel`: `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
   (`https://www.twitch.tv/<login>`), `knowledge_files` (at least one source, for every prompt),
@@ -95,6 +95,10 @@ table; `journal` owns the one that `[chat]` and `[speech]` share.
   login from the URL and `sources` both lists in order. `resolved_against(folder)` is the channel
   with each path among its sources joined to the folder and each web address kept. Reading a source
   is not done here but by `sources.reader`.
+- `twitch_user`: `TwitchUser` is an account: `id`, which stays the same when it is renamed, `name`,
+  the login, and `display_name`, the name shown in chat. It is the author of a chat message and the
+  asker of a question, and `wyndis-api` sends the same three fields. A `Viewer` in the notes is not
+  one: it is read back from the name of a notes file, which holds no display name.
 
 ### `client`: external programs and services
 
@@ -335,16 +339,15 @@ through `render_notes`.
 ### `records`: the lines of chat and speech segments
 
 - `chat`: a line of a chat segment in ChatDownloader's wire shape, as msgspec structs. `ChatMessage`
-  has `timestamp` in microseconds, `message`, `message_id`, and the author's `id`, `name` and
-  `display_name`: the Twitch account ID, the login and the name shown in chat; every other field is
-  ignored. The other three are what a moderator took out of chat: a `MessageDeletion` one message,
-  whose text it repeats, a `ViewerBan` (a ban or a timeout) everything that viewer wrote before it,
-  and a `ChatClearing` every message before it. Each has `at`, the aware UTC time, and
-  `render(timezone)`: `HH:MM:SS name: message` for a message and `HH:MM:SS [removed by a moderator]
-  ...` for the others. `parse_chat_line(line)` returns one of these `ChatEntry` types, `None` for
-  any other `message_type`, and raises `msgspec.DecodeError` for every line it cannot read.
-  `without_removed(entries)` is the messages that no later entry removes; only the digest and the
-  notes use it. A channel's chat is a `Segments[ChatEntry]`, built with `parse_chat_line` as its
+  has `timestamp` in microseconds, `message`, `message_id`, and the `author`, a `TwitchUser`; every
+  other field is ignored. The other three are what a moderator took out of chat: a `MessageDeletion`
+  one message, whose text it repeats, a `ViewerBan` (a ban or a timeout) everything that viewer
+  wrote before it, and a `ChatClearing` every message before it. Each has `at`, the aware UTC time,
+  and `render(timezone)`: `HH:MM:SS name: message` for a message and `HH:MM:SS [removed by a
+  moderator] ...` for the others. `parse_chat_line(line)` returns one of these `ChatEntry` types,
+  `None` for any other `message_type`, and raises `msgspec.DecodeError` for every line it cannot
+  read. `without_removed(entries)` is the messages that no later entry removes; only the digest and
+  the notes use it. A channel's chat is a `Segments[ChatEntry]`, built with `parse_chat_line` as its
   parser.
 - `speech`: `SpeechEntry(at, text)` is a msgspec struct and one line of a speech segment:
   `{"at":"2026-12-19T19:00:03Z","text":"..."}`. `at` must carry an offset. `parse(line)` raises
@@ -422,18 +425,18 @@ through `render_notes`.
   `question_block` and `trusted_texts`. `reference_texts` maps a source to its text. A `BlockEnd` is
   how many chat entries and speech entries an earlier question saw. The trusted texts are the system
   blocks and the text of each reference: what a reply may take links and numbers from. `Question` is
-  the asker's name and Twitch ID, the text and when it was asked. `asker_in_notes` is the name that
-  heads the asker's community notes, or None; the question block states it, or `none`. It knows
-  nothing of files or of any model vendor. `render_timeline_block(chat_entries, speech_entries,
-  timezone)` is chat and speech together: a `<chat_and_speech date="...">` tag per local date,
-  holding each chat entry as it renders itself and one `HH:MM [speech] text` line for each minute of
-  speech, in order of time, a minute's speech before that minute's chat.
+  the asker, a `TwitchUser`, the text and when it was asked. `asker_in_notes` is the name that heads
+  the asker's community notes, or None; the question block states it, or `none`. It knows nothing of
+  files or of any model vendor. `render_timeline_block(chat_entries, speech_entries, timezone)` is
+  chat and speech together: a `<chat_and_speech date="...">` tag per local date, holding each chat
+  entry as it renders itself and one `HH:MM [speech] text` line for each minute of speech, in order
+  of time, a minute's speech before that minute's chat.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
   sources).compose(question)` reads the instructions file, the channel's knowledge and references
   through `sources`, the digest entries of speech and of chat, all notes and the live segments of
   both as of `question.asked_at`, and composes the prompt. The community notes are `render_notes` of
   every viewer with notes, under their logins in the order of their files, and the asker's own are
-  found among them by `question.asker_id`. It is the one place files meet composition, and it keeps
+  found among them by `question.asker.id`. It is the one place files meet composition, and it keeps
   the block ends between questions: each call ends a block at the numbers of chat entries and speech
   entries it saw, and the ends are forgotten when the first live segment of either source changes.
   `replay` uses a fresh composer, which has no ends.
@@ -444,11 +447,11 @@ through `render_notes`.
   without the lock, and counts a day's records. A record holds when the question was asked, the
   channel, the asker, the question, the `ClaudeResponse` if there was one, the chat message and any
   error.
-- `service`: `AnswerService.answer(channel_name, asker, asker_id, question_text, response_url)`
-  composes the prompt, asks Claude, sanitises the answer against the prompt's trusted texts, posts
-  it through Nightbot when anything is left and records the outcome. It never raises for a Claude or
-  Nightbot failure; it logs and records it. Once the day's records reach `max_answers_per_day` it
-  answers nothing more that day.
+- `service`: `AnswerService.answer(channel_name, asker, question_text, response_url)` composes the
+  prompt, asks Claude, sanitises the answer against the prompt's trusted texts, posts it through
+  Nightbot when anything is left and records the outcome. It never raises for a Claude or Nightbot
+  failure; it logs and records it. Once the day's records reach `max_answers_per_day` it answers
+  nothing more that day.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
   `max_digest_characters` (default 100000), which bounds the speech digests and the chat
   digests each on their own, and `max_answers_per_day` (default 200). `resolved_against(folder)`
@@ -631,8 +634,8 @@ through `render_notes`.
    It checks the key and the Nightbot headers, hands the question to this service at
    `<app>.internal` as `POST /ask`, waits up to 3 seconds for the 202 and always answers Nightbot
    with a single space. The JSON body holds `twitch_channel` (the login from `Nightbot-Channel`),
-   `asker` and `asker_id` (the display name and Twitch ID from `Nightbot-User`), `question` (at most
-   500 characters, the longest Twitch message) and `response_url` (the `Nightbot-Response-Url`).
+   `asker` (the `id`, `name` and `display_name` from `Nightbot-User`), `question` (at most 500
+   characters, the longest Twitch message) and `response_url` (the `Nightbot-Response-Url`).
 2. This service replies 202 with an empty body, then composes the prompt, calls the model,
    sanitises the answer and POSTs it to the response URL. It replies 400 with the reason when
    the body is not such a question, and 404 when no configured channel has that Twitch login.

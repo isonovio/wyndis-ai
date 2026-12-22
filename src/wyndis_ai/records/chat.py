@@ -3,6 +3,8 @@ from datetime import UTC, datetime, timedelta, tzinfo
 
 import msgspec
 
+from wyndis_ai.core.twitch_user import TwitchUser
+
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _REMOVED = "[removed by a moderator]"
 
@@ -22,14 +24,8 @@ class _ChatLine(msgspec.Struct, frozen=True):
         return f"{self.at.astimezone(timezone):%H:%M:%S}"
 
 
-class Author(msgspec.Struct, frozen=True):
-    id: str
-    name: str
-    display_name: str
-
-
 class ChatMessage(_ChatLine, frozen=True):
-    author: Author
+    author: TwitchUser
     message: str
     message_id: str
 

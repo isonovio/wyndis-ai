@@ -8,6 +8,7 @@ from wyndis_ai.answer.prompt import Question
 from wyndis_ai.answer.reply import sanitise_for_chat
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
+from wyndis_ai.core.twitch_user import TwitchUser
 
 _LOG = logging.getLogger(__name__)
 
@@ -20,14 +21,16 @@ class AnswerService:
     answer_log: AnswerLog
     max_answers_per_day: int
 
-    async def answer(self, channel_name: str, asker: str, asker_id: str, question_text: str, response_url: str) -> None:
-        question = Question(asker, asker_id, question_text, datetime.now(UTC))
+    async def answer(self, channel_name: str, asker: TwitchUser, question_text: str, response_url: str) -> None:
+        question = Question(asker, question_text, datetime.now(UTC))
         if self.answer_log.count_on(question.asked_at.date()) >= self.max_answers_per_day:
             _LOG.warning("%s: daily limit of %s answers reached", channel_name, self.max_answers_per_day)
             return
         response, chat_message, error = await self._answer_in_chat(channel_name, question, response_url)
         self.answer_log.append(
-            AnswerRecord(question.asked_at, channel_name, asker, question_text, response, chat_message, error)
+            AnswerRecord(
+                question.asked_at, channel_name, asker.display_name, question_text, response, chat_message, error
+            )
         )
 
     async def _answer_in_chat(

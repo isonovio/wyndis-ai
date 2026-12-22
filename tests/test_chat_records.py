@@ -5,8 +5,9 @@ from pathlib import Path
 
 import msgspec
 
+from chat_samples import VIEWER1
+from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.records.chat import (
-    Author,
     BannedAuthor,
     ChatClearing,
     ChatMessage,
@@ -18,11 +19,10 @@ from wyndis_ai.records.chat import (
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "chat.jsonl"
 _LATER = 1797671760000000
-_VIEWER1 = Author("200000001", "viewer1", "Viewer1")
-_VIEWER2 = Author("200000002", "viewer2", "Viewer2")
-_HI = ChatMessage(1797671750847000, _VIEWER1, "hi", "message-1")
+_VIEWER2 = TwitchUser("200000002", "viewer2", "Viewer2")
+_HI = ChatMessage(1797671750847000, VIEWER1, "hi", "message-1")
 _YO = ChatMessage(1797671751847000, _VIEWER2, "yo", "message-2")
-_GG = ChatMessage(1797671752847000, _VIEWER1, "gg", "message-3")
+_GG = ChatMessage(1797671752847000, VIEWER1, "gg", "message-3")
 
 
 class ChatMessageTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class ParseChatLineTests(unittest.TestCase):
         room_state, emotes, plain = map(parse_chat_line, _FIXTURE.read_bytes().splitlines())
         message_id = "00000000-0000-4000-8000-000000000001"
         self.assertIsNone(room_state)
-        self.assertEqual(emotes, ChatMessage(1797671750847000, _VIEWER1, "LUL LUL LUL LUL LUL LUL LUL", message_id))
+        self.assertEqual(emotes, ChatMessage(1797671750847000, VIEWER1, "LUL LUL LUL LUL LUL LUL LUL", message_id))
         assert isinstance(plain, ChatMessage)
         self.assertEqual(plain.message, "Keep it up 💪🏻💪🏻")
 

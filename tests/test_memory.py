@@ -14,18 +14,19 @@ from folders import folder_at
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.chat.prompt import StatementExtractor
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
+from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.journal.consolidation import NotRememberedYet
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.statements import Topic, Viewer
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.records.chat import Author, ChatEntry, ChatMessage, parse_chat_line
+from wyndis_ai.records.chat import ChatEntry, ChatMessage, parse_chat_line
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _LOGGER = "wyndis_ai.chat.memory"
-_JOHN = Author("48213377", "john123", "John123")
-_JOHN_RENAMED = Author("48213377", "john246", "John246")
-_ALICE = Author("51000002", "alice", "Alice")
+_JOHN = TwitchUser("48213377", "john123", "John123")
+_JOHN_RENAMED = TwitchUser("48213377", "john246", "John246")
+_ALICE = TwitchUser("51000002", "alice", "Alice")
 
 
 def _reply(text: str, stop_reason: str = "end_turn") -> ClaudeResponse:
@@ -37,7 +38,7 @@ def _statements(*written: tuple[str, str, str, str]) -> ClaudeResponse:
     return _reply(msgspec.json.encode({"statements": statements}).decode())
 
 
-def _message(minute: int, author: Author, text: str) -> ChatMessage:
+def _message(minute: int, author: TwitchUser, text: str) -> ChatMessage:
     return ChatMessage(
         (minute_after_start(minute) - _EPOCH) // timedelta(microseconds=1), author, text, f"{minute}:{text}"
     )

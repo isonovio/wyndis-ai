@@ -4,7 +4,9 @@ from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import httpx2
+import msgspec
 
+from chat_samples import VIEWER9
 from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.server.ask import ask_route
@@ -16,8 +18,7 @@ _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
 def _question(**changes: Any) -> dict[str, Any]:
     asked = {
         "twitch_channel": "bob_tv",
-        "asker": "Viewer9",
-        "asker_id": "200000009",
+        "asker": msgspec.to_builtins(VIEWER9),
         "question": "what map?",
         "response_url": _RESPONSE_URL,
     }
@@ -42,12 +43,12 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
     async def test_accepts_a_question_and_answers_it_for_the_channel_with_that_twitch_login(self) -> None:
         response = await self.request("POST", json=_question())
         self.assertEqual((response.status_code, response.content), (202, b""))
-        self.answer.assert_awaited_once_with("bob", "Viewer9", "200000009", "what map?", _RESPONSE_URL)
+        self.answer.assert_awaited_once_with("bob", VIEWER9, "what map?", _RESPONSE_URL)
 
     async def test_the_twitch_login_matches_whatever_the_case(self) -> None:
         response = await self.request("POST", json=_question(twitch_channel="ALICE_tv"))
         self.assertEqual(response.status_code, 202)
-        self.answer.assert_awaited_once_with("alice", "Viewer9", "200000009", "what map?", _RESPONSE_URL)
+        self.answer.assert_awaited_once_with("alice", VIEWER9, "what map?", _RESPONSE_URL)
 
     async def test_an_unknown_twitch_channel_is_not_found(self) -> None:
         response = await self.request("POST", json=_question(twitch_channel="carol_tv"))
@@ -61,6 +62,7 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
             {"json": missing_asker},
             {"json": _question(question="a" * 501)},
             {"json": _question(question=7)},
+            {"json": _question(asker="Viewer9")},
         ]
         for body in bodies:
             with self.subTest(body=body):

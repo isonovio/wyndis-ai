@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from itertools import groupby, pairwise
 
+from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry, join_by_minute
 from wyndis_ai.utils.escaping import escape_tags
@@ -57,8 +58,7 @@ class BlockEnd:
 
 @dataclass(frozen=True)
 class Question:
-    asker: str
-    asker_id: str
+    asker: TwitchUser
     text: str
     asked_at: datetime
 
@@ -187,7 +187,7 @@ class PromptComposer:
     def _render_question_block(self, question: Question, asker_in_notes: str | None) -> str:
         asked_at = question.asked_at.astimezone(self.timezone)
         notes_heading = f"viewer {asker_in_notes}" if asker_in_notes else "none"
-        asked = escape_tags(f"{question.asker}: {question.text}")
+        asked = escape_tags(f"{question.asker.display_name}: {question.text}")
         return (
             f"Current time: {asked_at:%Y-%m-%d %H:%M:%S %Z}\n"
             f"Community notes about the asker: {notes_heading}\n"

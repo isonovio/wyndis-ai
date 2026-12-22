@@ -3,12 +3,13 @@ import unittest
 from datetime import timedelta
 from pathlib import Path
 
-from chat_samples import chat_line, chat_message_at, deletion_at, deletion_line, minute_after_start
+from chat_samples import VIEWER1, VIEWER9, chat_line, chat_message_at, deletion_at, deletion_line, minute_after_start
 from folders import folder_at
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import Prompt, Question
 from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
@@ -40,7 +41,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         )
 
     def compose_at(self, minute: int) -> Prompt:
-        return self.composer.compose(Question("Viewer9", "200000009", "what map is this?", minute_after_start(minute)))
+        return self.composer.compose(Question(VIEWER9, "what map is this?", minute_after_start(minute)))
 
     def append_chat(self, segment: Segment[ChatEntry], minute: int, text: str) -> None:
         with segment.file.open("ab") as chat:
@@ -203,9 +204,13 @@ class ChannelPromptComposerTests(unittest.TestCase):
 
     def test_the_asker_is_matched_to_their_notes_by_id_and_never_by_name(self) -> None:
         self.write_notes()
-        for asker, asker_id, heading in (("観客", "200000001", "viewer viewer1"), ("viewer1", "200000009", "none")):
+        renamed, under_an_old_login = (
+            TwitchUser("200000001", "kankyaku", "観客"),
+            TwitchUser("200000009", "viewer1", "viewer1"),
+        )
+        for asker, heading in ((renamed, "viewer viewer1"), (under_an_old_login, "none")):
             with self.subTest(asker=asker):
-                question = Question(asker, asker_id, "where am I from?", minute_after_start(5))
+                question = Question(asker, "where am I from?", minute_after_start(5))
                 lines = self.composer.compose(question).question_block.split("\n")
                 self.assertEqual(lines[1], f"Community notes about the asker: {heading}")
 
@@ -213,7 +218,9 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.append_chat(self.segments.start_segment(minute_after_start(0)), 1, "hi")
         self.write_notes()
         asked_at = minute_after_start(5)
-        by_one = self.composer.compose(Question("Viewer1", "200000001", "where am I from?", asked_at))
-        by_another = self.composer.compose(Question("someone_else", "200000008", "what map is this?", asked_at))
+        by_one = self.composer.compose(Question(VIEWER1, "where am I from?", asked_at))
+        by_another = self.composer.compose(
+            Question(TwitchUser("200000008", "viewer8", "Viewer8"), "what map is this?", asked_at)
+        )
         self.assertEqual(by_another.context_blocks, by_one.context_blocks)
         self.assertEqual(len(by_one.context_blocks), 2)

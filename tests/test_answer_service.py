@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import msgspec
 
-from chat_samples import chat_line
+from chat_samples import VIEWER1, VIEWER9, chat_line
 from folders import folder_at
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
@@ -19,7 +19,7 @@ from wyndis_ai.client.nightbot import Nightbot, NightbotError
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
-from wyndis_ai.records.chat import Author, ChatMessage, parse_chat_line
+from wyndis_ai.records.chat import ChatMessage, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.reader import Sources
 from wyndis_ai.sources.web_mirror import WebMirror
@@ -66,10 +66,10 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
     def add_chat(self, text: str) -> None:
         microseconds = (datetime.now(UTC) - timedelta(seconds=1) - _EPOCH) // timedelta(microseconds=1)
         with self.chat.open("ab") as chat:
-            chat.write(chat_line(ChatMessage(microseconds, Author("200000001", "viewer1", "Viewer1"), text, text)))
+            chat.write(chat_line(ChatMessage(microseconds, VIEWER1, text, text)))
 
     async def ask(self) -> None:
-        await self.service.answer("alice", "Viewer9", "200000009", "what map is this?", _RESPONSE_URL)
+        await self.service.answer("alice", VIEWER9, "what map is this?", _RESPONSE_URL)
 
     def records(self) -> list[AnswerRecord]:
         files = sorted(self.log.root.glob("*.jsonl")) if self.log.root.exists() else []

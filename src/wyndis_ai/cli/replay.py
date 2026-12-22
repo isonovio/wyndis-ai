@@ -10,6 +10,7 @@ from wyndis_ai.assembly.answer import channel_prompt_composer
 from wyndis_ai.cli.failures import a_failure_ends_the_command
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.config import Config, load_config
+from wyndis_ai.core.twitch_user import TwitchUser
 
 
 def replay(
@@ -25,7 +26,8 @@ def replay(
     with a_failure_ends_the_command(OSError, ValueError, ClaudeError):
         config = load_config(config_path)
         channel = config.channel(channel_name)
-        asked = Question(asker, asker_id, question, _parse_moment(at, channel.zone_info))
+        user = TwitchUser(asker_id, asker.lower(), asker)
+        asked = Question(user, question, _parse_moment(at, channel.zone_info))
         prompt = channel_prompt_composer(config, channel).compose(asked)
         typer.echo(_format_prompt(prompt))
         if send:

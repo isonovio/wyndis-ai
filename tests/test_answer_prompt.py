@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from datetime import timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from chat_samples import chat_message_at, deletion_at, minute_after_start
+from chat_samples import VIEWER9, chat_message_at, deletion_at, minute_after_start
 from wyndis_ai.answer.prompt import BlockEnd, Prompt, PromptComposer, Question, render_timeline_block
 from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry
@@ -41,7 +41,7 @@ class PromptComposerTests(unittest.TestCase):
             chat_entries=list(chat_entries),
             speech_entries=list(speech_entries),
             block_ends=list(block_ends),
-            question=Question("Viewer9", "200000009", question, minute_after_start(30)),
+            question=Question(VIEWER9, question, minute_after_start(30)),
             asker_in_notes=asker_in_notes,
         )
 

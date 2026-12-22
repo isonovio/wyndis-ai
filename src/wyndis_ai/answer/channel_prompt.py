@@ -37,7 +37,7 @@ class ChannelPromptComposer:
             [*(segment.file for segment in live_chat[:1]), *(segment.file for segment in live_speech[:1])]
         )
         viewers = {viewer.name: viewer for viewer in self.notes.viewers()}
-        asker_in_notes = next((name for name, viewer in viewers.items() if viewer.id == question.asker_id), None)
+        asker_in_notes = next((name for name, viewer in viewers.items() if viewer.id == question.asker.id), None)
         prompt = self._read_fixed_parts().compose(
             reference_texts=self.sources.read(self.channel.reference_files),
             speech_digests=self.speech_segments.digest_entries(),

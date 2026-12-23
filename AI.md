@@ -137,6 +137,12 @@ They know nothing of segments, channels or prompts.
   field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and raises
   `NightbotError` for that, for an error status and for a failed connection. No error names the URL,
   since anyone who has it can post in the chat.
+- `twitch`: `Twitch(http, client_id, client_secret).live_stream(login)` returns the channel's
+  `Stream(title, category, started_at)`, or `None` while it is offline; `from_environment(http)`
+  reads `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. It gets an app access token with the
+  credentials when it first needs one and again when Twitch refuses the one it has. A refusal, an
+  unreadable reply and a failed connection are each a `TwitchError` on one line. The secret and the
+  token are left out of the client's text form.
 - `web`: `Web(http).fetch_text(url)` returns the text of a page. It asks only for `https://`
   addresses, follows no redirect, and takes any `text/` type but `text/html`, so a site's
   error or fallback page is not mistaken for the text. The page must be UTF-8, not blank
@@ -612,10 +618,10 @@ through `render_notes`.
   leaves no notes outside `memory/`. `memory/` is anchored to the root in `.gitignore`, or it would
   hide the tasks' own folder.
 - `.env.example`: every environment variable, empty, in groups by where it is used: the runtime's
-  Claude key, its transcription account and its backup bucket, whose four `fly storage create`
-  sets on Fly, then the deploy token that CI reads from GitHub's secrets. On Fly the runtime ones
-  are app secrets; locally a copy named `.env`, ignored by git and Docker, serves
-  `uv run --env-file .env`.
+  Claude key, its transcription account, its Twitch app and its backup bucket, whose four `fly
+  storage create` sets on Fly, then the deploy token that CI reads from GitHub's secrets. On Fly the
+  runtime ones are app secrets; locally a copy named `.env`, ignored by git and Docker, serves `uv
+  run --env-file .env`.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_prompt`, `test_assembly_sources`, the five `test_cli_*` files, `test_answer_service`,
   `test_chat_prompt`, the two `test_backup_*` files, the four `test_changes_*` files, the three
@@ -1139,6 +1145,16 @@ too. Not built: retention.
   (`timeout` or `permanent`), not a deletion for each message, and a cleared chat is a `clear_chat`
   line without a user; both shapes come from running its parser on raw Twitch events, not from a
   live chat. Replies have not been observed.
+- Twitch API (docs, December 2026): `GET https://api.twitch.tv/helix/streams?user_login=<login>`
+  lists a channel only while it is live, with `title`, `game_name` (empty when no category is set),
+  `started_at`, `viewer_count` and more; streams that Twitch restricts from discovery are left out.
+  It takes an app access token, which `POST https://id.twitch.tv/oauth2/token` gives for an app's ID
+  and secret and which lasts about 58 days, and allows an app 800 such requests a minute. A made-up
+  ID gives 400 `invalid client` and a made-up token 401 `Invalid OAuth token`. Registering an app
+  requires two-factor login on the Twitch account. Real run of `client.twitch`: two live channels
+  gave their title, category and start, three offline ones and a login that does not exist gave no
+  stream, each in about 0.1 s once there was a token. A made-up token was replaced within the same
+  call, and a wrong secret gave 403 `invalid client secret`.
 - Streamlink 8.6.1 on Twitch: `--json` prints `{"error": ...}` for an offline channel, and `streams`
   plus `metadata` (`id`, `author`, `category`, `title`) for a live one. `audio_only` is offered.
   The exit code is 0 when live and 1 otherwise. An offline channel and a channel that does not

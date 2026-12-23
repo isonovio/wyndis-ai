@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import NoReturn
@@ -10,6 +12,7 @@ _LOG = logging.getLogger(__name__)
 _SECONDS_BETWEEN_CHECKS = 60
 
 type _PlaceInCode = tuple[str, int]
+type _Kind = _PlaceInCode | str
 
 
 @dataclass(frozen=True)
@@ -29,8 +32,8 @@ class AlertService(logging.Handler):
         super().__init__(logging.WARNING)
         self._webhook = webhook
         self._time_between_repeats = time_between_repeats
-        self._waiting: dict[_PlaceInCode, _Alert] = {}
-        self._posted_at: dict[_PlaceInCode, datetime] = {}
+        self._waiting: dict[_Kind, _Alert] = {}
+        self._posted_at: dict[_Kind, datetime] = {}
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
@@ -38,25 +41,43 @@ class AlertService(logging.Handler):
         except Exception:
             self.handleError(record)
             return
-        place = (record.pathname, record.lineno)
-        count = self._waiting[place].count + 1 if place in self._waiting else 1
-        self._waiting[place] = _Alert(f"{record.levelname} {record.name} {first_line}", count)
+        self._add((record.pathname, record.lineno), f"{record.levelname} {record.name} {first_line}")
+
+    @asynccontextmanager
+    async def listening(self) -> AsyncGenerator[None]:
+        """Takes what any logger logs until the block ends, then posts what is due and the error that ended it, if
+        one did."""
+        logging.root.addHandler(self)
+        try:
+            yield
+        except Exception as error:
+            self._add("stopped", f"stopped by {error!r}")
+            raise
+        finally:
+            logging.root.removeHandler(self)
+            await self.post_due(datetime.now(UTC))
 
     async def keep_posting(self) -> NoReturn:
+        """Posts first that the service started."""
+        self._add("started", "started")
         while True:
             await self.post_due(datetime.now(UTC))
             await asyncio.sleep(_SECONDS_BETWEEN_CHECKS)
 
     async def post_due(self, now: datetime) -> None:
-        for place in [place for place in self._waiting if self._is_due(place, now)]:
-            alert = self._waiting.pop(place)
+        for kind in [kind for kind in self._waiting if self._is_due(kind, now)]:
+            alert = self._waiting.pop(kind)
             try:
                 await self._webhook.post(alert.render())
             except DiscordError as error:
-                self._waiting.setdefault(place, alert)
+                self._waiting.setdefault(kind, alert)
                 _LOG.warning("alerts not posted yet and will be retried: %s", error)
                 return
-            self._posted_at[place] = now
+            self._posted_at[kind] = now
 
-    def _is_due(self, place: _PlaceInCode, now: datetime) -> bool:
-        return place not in self._posted_at or now - self._posted_at[place] >= self._time_between_repeats
+    def _add(self, kind: _Kind, text: str) -> None:
+        count = self._waiting[kind].count + 1 if kind in self._waiting else 1
+        self._waiting[kind] = _Alert(text, count)
+
+    def _is_due(self, kind: _Kind, now: datetime) -> bool:
+        return kind not in self._posted_at or now - self._posted_at[kind] >= self._time_between_repeats

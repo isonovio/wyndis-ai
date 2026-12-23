@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import signal
 import tempfile
@@ -16,6 +17,7 @@ from obstore.store import MemoryStore
 
 from chat_samples import VIEWER1, VIEWER9, chat_line
 from listening import is_listening, unused_port, wait_until_listening
+from wyndis_ai.alerts.config import AlertsConfig
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.client.claude import ClaudeConfig, ClaudeResponse
@@ -265,6 +267,40 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.started, [])
         self.assertFalse(await is_listening(self.config.server.port))
         self.assertFalse(self.data.exists())
+
+    def alert_on_discord(self) -> AsyncMock:
+        post = AsyncMock()
+        self.config = replace(self.config, alerts=AlertsConfig())
+
+        def webhook_without_an_address(_: httpx2.AsyncClient) -> SimpleNamespace:
+            return SimpleNamespace(post=post)
+
+        self.replace("wyndis_ai.client.discord.DiscordWebhook.from_environment", webhook_without_an_address)
+        return post
+
+    async def test_with_alerts_it_posts_that_it_started_and_at_the_end_what_was_logged_since(self) -> None:
+        post = self.alert_on_discord()
+        service = await self.start()
+        async with asyncio.timeout(10):
+            while not post.await_count:
+                await asyncio.sleep(0.01)
+        logging.getLogger("a_library").warning("connection lost")
+        os.kill(os.getpid(), signal.SIGTERM)
+        async with asyncio.timeout(10):
+            await service
+        self.assertEqual(
+            [call.args[0] for call in post.await_args_list], ["started", "WARNING a_library connection lost"]
+        )
+
+    async def test_with_alerts_a_refusal_to_start_is_posted(self) -> None:
+        self.back_up_every(minutes=60)
+        unreachable = AsyncMock(side_effect=ObjectStorageError("connection refused"))
+        self.replace("wyndis_ai.client.object_storage.ObjectStorage.list_keys", unreachable)
+        post = self.alert_on_discord()
+        with self.assertRaises(ObjectStorageError):
+            await run_service(self.config)
+        (alert,) = [call.args[0] for call in post.await_args_list]
+        self.assertRegex(alert, r"^stopped by ObjectStorageError\(.*connection refused")
 
     async def test_with_a_backup_it_uploads_on_a_timer_while_running(self) -> None:
         self.back_up_every(minutes=0.0001)

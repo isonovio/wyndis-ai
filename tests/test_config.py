@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from wyndis_ai.alerts.config import AlertsConfig
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.config import Config, load_config
@@ -72,6 +73,7 @@ class LoadConfigTests(unittest.TestCase):
         self.assertEqual(config.channels[0].reference_files, [])
         self.assertEqual(config.web_mirror, WebMirrorConfig(60))
         self.assertIsNone(config.backup)
+        self.assertIsNone(config.alerts)
 
     def test_reads_every_layer_table(self) -> None:
         tables = """
@@ -112,6 +114,11 @@ minutes_between_refreshes = 1440
         self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
         self.assertEqual(config.web_mirror, WebMirrorConfig(1440))
 
+    def test_an_alerts_table_turns_the_alerts_on(self) -> None:
+        self.assertEqual(self.load(_ONE_CHANNEL + "[alerts]\n").alerts, AlertsConfig(60))
+        config = self.load(_ONE_CHANNEL + "[alerts]\nminutes_between_repeats = 0.5\n")
+        self.assertEqual(config.alerts, AlertsConfig(0.5))
+
     def test_a_backup_table_turns_the_backup_on(self) -> None:
         self.assertEqual(self.load(_ONE_CHANNEL + "[backup]\n").backup, BackupConfig(5))
         config = self.load(_ONE_CHANNEL + "[backup]\nminutes_between_uploads = 0.5\n")
@@ -146,7 +153,8 @@ minutes_between_refreshes = 1440
                 self.load(_ONE_CHANNEL.replace(table, f"{table}\n{setting}"))
         backup, web_mirror = "[backup]\nminutes_between_uploads = 0\n", "[web_mirror]\nminutes_between_refreshes = 0\n"
         server_and_claude = ("[server]\nport = 0\n", "[server]\nport = 70000\n", '[claude]\neffort = "extreme"\n')
-        for table in (*server_and_claude, backup, web_mirror):
+        alerts = "[alerts]\nminutes_between_repeats = 0\n"
+        for table in (*server_and_claude, backup, web_mirror, alerts):
             with self.subTest(table=table), self.assertRaises(ValueError):
                 self.load(table + _ONE_CHANNEL)
 

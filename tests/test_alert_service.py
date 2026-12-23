@@ -65,8 +65,21 @@ class AlertServiceTests(unittest.IsolatedAsyncioTestCase):
             self.log.warning("%s: exited with %d", "alice", "no number")
         self.assertEqual(await self.posted_at(_NOW), [])
 
-    async def test_keep_posting_checks_at_once_and_then_again_and_again(self) -> None:
-        self.warn("alice")
+    async def test_while_listening_it_takes_what_any_logger_logs_and_at_the_end_posts_what_is_due(self) -> None:
+        async with self.service.listening():
+            logging.getLogger("a_library").warning("connection lost")
+            self.post.assert_not_awaited()
+        self.post.assert_awaited_once_with("WARNING a_library connection lost")
+        self.assertNotIn(self.service, logging.root.handlers)
+
+    async def test_the_error_that_ends_the_listening_is_posted_and_raised(self) -> None:
+        with self.assertRaisesRegex(ValueError, "no bucket"):
+            async with self.service.listening():
+                raise ValueError("no bucket")
+        self.post.assert_awaited_once_with("stopped by ValueError('no bucket')")
+        self.assertNotIn(self.service, logging.root.handlers)
+
+    async def test_keep_posting_says_first_that_the_service_started_and_checks_again_and_again(self) -> None:
         with patch(f"{_LOGGER}._SECONDS_BETWEEN_CHECKS", 0.001):
             posting = asyncio.create_task(self.service.keep_posting())
             async with asyncio.timeout(10):
@@ -77,3 +90,5 @@ class AlertServiceTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0.001)
         posting.cancel()
         await asyncio.gather(posting, return_exceptions=True)
+        expected = ["started", "ERROR wyndis_ai.chat.capture nothing restored"]
+        self.assertEqual([call.args[0] for call in self.post.await_args_list], expected)

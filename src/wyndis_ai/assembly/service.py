@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 
+from wyndis_ai.assembly.alerts import alert_service
 from wyndis_ai.assembly.answer import keep_serving_answers, nightbot
 from wyndis_ai.assembly.channel import channel_service
 from wyndis_ai.assembly.job import Job
@@ -27,9 +28,14 @@ class Service:
 @asynccontextmanager
 async def assemble(config: Config) -> AsyncGenerator[Service]:
     """Builds the service, with the clients its jobs share open until the block ends; missing credentials raise
-    before anything is built."""
-    claude = Claude.from_environment(config.claude)
-    async with transcriber() as speech_transcriber, nightbot() as nightbot_client, twitch() as twitch_client:
+    before anything is built. The alerts come first, so that they report what goes wrong with the rest."""
+    async with (
+        alert_service(config) as alerts,
+        transcriber() as speech_transcriber,
+        nightbot() as nightbot_client,
+        twitch() as twitch_client,
+    ):
+        claude = Claude.from_environment(config.claude)
         channels = [
             channel_service(config, channel, claude, speech_transcriber, nightbot_client, twitch_client)
             for channel in config.channels
@@ -38,4 +44,6 @@ async def assemble(config: Config) -> AsyncGenerator[Service]:
         jobs.append(partial(keep_serving_answers, config, [channel.answer_service for channel in channels]))
         if web_pages(config.channels):
             jobs.append(partial(keep_mirroring_web_pages, config))
+        if alerts:
+            jobs.append(alerts.keep_posting)
         yield Service(jobs, backup_service(config))

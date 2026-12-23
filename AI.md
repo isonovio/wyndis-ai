@@ -48,11 +48,10 @@ code.
   [--asker-id <Twitch ID>] "<question>"` prints the prompt that question would produce. `--at` is
   ISO 8601, read in the channel's timezone when it has no offset, and defaults to now. `python -m
   wyndis_ai` also works.
-- `uv run wyndis-ai run --config config.toml` runs the service until SIGINT or SIGTERM. It
-  needs the same Claude API credentials as `--send`, the two variables listed under
-  `cloudflare_whisper` below and, since `config.toml` has a `[backup]` table, the four
-  listed under `object_storage`; without them it stops with a message that names the
-  missing ones.
+- `uv run wyndis-ai run --config config.toml` runs the service until SIGINT or SIGTERM. It needs the
+  same Claude API credentials as `--send`, the variables listed under `cloudflare_whisper` and
+  `twitch` below and, since `config.toml` has a `[backup]` and an `[alerts]` table, those under
+  `object_storage` and `discord`; without them it stops with a message that names the missing ones.
 - `--send` also sends the prompt to the model and prints the answer and token usage. It needs
   Claude API credentials: an `ant auth login` profile or `ANTHROPIC_API_KEY`.
 - `uv run wyndis-ai transcribe <audio file>` prints what the transcription provider hears in
@@ -495,8 +494,11 @@ through `render_notes`.
   of its message, so no traceback leaves the log. What one place in the code logs is posted at most
   once in `time_between_repeats`, as its latest line and how often it came; the place, and not the
   text, tells kinds apart, so two channels with the same failure are one kind and the line names the
-  last. `keep_posting()` posts what is due at once and then every minute. A failed post is a warning
-  too, and what it held is posted at a later check. Nothing uses the service yet.
+  last. `listening()` is an async context manager that takes what any logger logs until its block
+  ends; then it posts what is due and, when an error ended the block, `stopped by` with that error.
+  `keep_posting()` posts `started` and what is due at once, and then what is due every minute. A
+  failed post is a warning too, and what it held is posted at a later check.
+- `config`: `AlertsConfig` is the optional `[alerts]` table: `minutes_between_repeats` (default 60).
 
 ### `server`, `config`, `assembly`, `supervisor` and `cli`
 
@@ -510,14 +512,13 @@ through `render_notes`.
   the response has been sent. The body is the route's own record, apart from the answer's
   `Question`: it is the wire shape of this one endpoint.
 - `config`: `Config` is the whole file, decoded by `msgspec.toml.decode(..., type=Config)`:
-  `data_dir` (default `.`), the required `[chat]`, `[speech]`, `[notes]` and `[answer]` tables,
-  the optional
-  `[server]`, `[claude]`, `[web_mirror]` and `[backup]` tables, and `[[channels]]`, whose names
-  and URLs must be unique ignoring case.
-  `load_config(file)` joins `data_dir` to the folder of the config file and has each table and
-  channel resolve its own paths against it, so it names none of their fields.
-  `Config.channel(name)` finds a channel or raises `ValueError`. The config says where the data
-  folder is, not how it is laid out or how the service is built from it.
+  `data_dir` (default `.`), the required `[chat]`, `[speech]`, `[notes]` and `[answer]` tables, the
+  optional `[server]`, `[claude]`, `[web_mirror]`, `[backup]` and `[alerts]` tables, and
+  `[[channels]]`, whose names and URLs must be unique ignoring case. `load_config(file)` joins
+  `data_dir` to the folder of the config file and has each table and channel resolve its own paths
+  against it, so it names none of their fields. `Config.channel(name)` finds a channel or raises
+  `ValueError`. The config says where the data folder is, not how it is laid out or how the service
+  is built from it.
 - `assembly`: builds the service from the config, for `run` and for the one-shot commands, one
   module for each package it builds things of, then one for a whole channel and one for the whole
   service. Each keeps its own timeouts and intervals.
@@ -555,12 +556,17 @@ through `render_notes`.
     claude, speech_transcriber, nightbot, twitch)` builds it, with the cache keeper wanting the last
     prompt cached while the stream watch says the channel is live.
   - `job`: `Job` is a function that returns a coroutine which runs until cancelled.
+  - `alerts`: `alert_service(config)`, an async context manager: with an `[alerts]` table the
+    `AlertService` on Discord's webhook from the environment, listening until the block ends, else
+    None.
   - `service`: `assemble(config)` is an async context manager that yields a `Service`: its `jobs`
     and its `backup`. It builds the `ChannelService` of each channel; the jobs are theirs, then the
     one that takes questions, given their answer services, and, when there are web pages, the
-    mirroring job. The channels share one `Claude`, one `transcriber()`, one `nightbot()` and one
-    `twitch()`, which `assemble` keeps open while the service runs; without the variables of Claude,
-    the transcriber or Twitch it raises before anything is built.
+    mirroring job and, with an `[alerts]` table, the one that posts the alerts. The channels share
+    one `Claude`, one `transcriber()`, one `nightbot()` and one `twitch()`, which `assemble` keeps
+    open while the service runs; without the variables of one of them it raises before anything is
+    built. The alerts are opened first and closed last, so they report a refusal to start, a crash
+    and what the last upload logs.
 - `supervisor`: `run_service(config)` assembles the service and runs its jobs until a stop signal.
   With a backup, missing files are restored before any job starts, `keep_uploading` runs as one more
   job, and one more upload follows after every job has stopped; a restore that raises ends
@@ -597,8 +603,8 @@ through `render_notes`.
   `data/`, which is ignored by git. The channels `qiyarah` and `nayomy` list the archive site's
   `summary.txt` among their `reference_files`. `wyndmeer` is the test channel, for trying a change
   in a real chat; it leaves the summary out, which makes a question there cost a fraction.
-  `wyndis-api` lists the same three channels. Its `[backup]` table is empty, which turns the backup
-  on with the default interval.
+  `wyndis-api` lists the same three channels. Its `[backup]` and `[alerts]` tables are empty, which
+  turns both on with the default intervals.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
   notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
   channels; list shared files first to keep the common part of the prompt at the front. The
@@ -1178,7 +1184,11 @@ too. Not built: retention.
   live chat. Replies have not been observed.
 - Discord webhook (real run of `AlertService`, December 2026): three warnings from one place arrived
   as one post marked `(3 times)`, sent in 0.8 s with the connection. An address with a wrong token
-  is refused with 401.
+  is refused with 401. The real `run` command with an `[alerts]` table posted `started`, and stopped
+  cleanly on SIGTERM; with a `[backup]` table and no bucket variables it posted `stopped by
+  ValueError(...)` with their names and exited with 1. On a Mac with an `ant` profile it also posts
+  the `anthropic` library's warning that `ANTHROPIC_API_KEY` takes precedence, which the machine on
+  Fly does not log.
 - Twitch API (docs, December 2026): `GET https://api.twitch.tv/helix/streams?user_login=<login>`
   lists a channel only while it is live, with `title`, `game_name` (empty when no category is set),
   `started_at`, `viewer_count` and more; streams that Twitch restricts from discovery are left out.

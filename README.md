@@ -2,7 +2,8 @@
 
 ## Config
 
-`config.toml` has one table per layer (`[chat]`, `[notes]`, `[answer]`, `[server]`, `[claude]`, and `[backup]` to turn the backup on) and the list of channels. Each channel lists its `knowledge_files` under `prompts/`, next to the shared `prompts/instructions.md`; a file can be listed by more than one channel.
+- `config.toml`: `[chat]`, `[notes]`, `[answer]`, `[server]`, `[claude]`, `[backup]`, `[alerts]`
+- `prompts`: `instructions.md`, `knowledge_files/`
 
 ## Usage
 

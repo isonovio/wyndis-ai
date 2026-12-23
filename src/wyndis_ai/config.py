@@ -4,6 +4,7 @@ from typing import Annotated
 
 import msgspec
 
+from wyndis_ai.alerts.config import AlertsConfig
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.core.channel import Channel
@@ -26,6 +27,7 @@ class Config:
     claude: ClaudeConfig = ClaudeConfig()
     web_mirror: WebMirrorConfig = WebMirrorConfig()
     backup: BackupConfig | None = None
+    alerts: AlertsConfig | None = None
 
     def __post_init__(self) -> None:
         names = [channel.name.casefold() for channel in self.channels]

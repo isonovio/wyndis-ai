@@ -28,7 +28,7 @@ def replay(
         channel = config.channel(channel_name)
         user = TwitchUser(asker_id, asker.lower(), asker)
         asked = Question(user, question, _parse_moment(at, channel.zone_info))
-        prompt = channel_prompt_composer(config, channel).compose(asked)
+        prompt = channel_prompt_composer(config, channel).compose(asked, stream_state="unknown")
         typer.echo(_format_prompt(prompt))
         if send:
             typer.echo(_format_claude_response(_send_to_claude(config, prompt)))

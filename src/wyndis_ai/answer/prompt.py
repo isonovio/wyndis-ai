@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from itertools import groupby, pairwise
 
+from wyndis_ai.client.stream_watch import StreamState
+from wyndis_ai.client.twitch import Stream
 from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry, join_by_minute
@@ -88,6 +90,7 @@ class PromptComposer:
         speech_entries: list[SpeechEntry],
         block_ends: list[BlockEnd],
         question: Question,
+        stream_state: StreamState,
         asker_in_notes: str | None,
     ) -> Prompt:
         """
@@ -139,6 +142,7 @@ class PromptComposer:
             …
         question_block:
             Current time: {YYYY-MM-DD HH:MM:SS TZ}
+            Stream: {offline, unknown, or live since YYYY-MM-DD HH:MM, category {category}, title "{title}"}
             Community notes about the asker: {viewer name, or none}
             <question>
             {asker}: {question}
@@ -159,7 +163,7 @@ class PromptComposer:
                 *notes_blocks,
                 *timeline_blocks,
             ],
-            question_block=self._render_question_block(question, asker_in_notes),
+            question_block=self._render_question_block(question, stream_state, asker_in_notes),
             trusted_texts=[*system_blocks, *reference_texts.values()],
         )
 
@@ -184,12 +188,21 @@ class PromptComposer:
         blocks = (render_timeline_block(chat, speech, self.timezone) for chat, speech in both_by_block)
         return [block for block in blocks if block]
 
-    def _render_question_block(self, question: Question, asker_in_notes: str | None) -> str:
+    def _render_stream_state(self, stream_state: StreamState) -> str:
+        match stream_state:
+            case Stream(title, category, started_at):
+                live_since = f"live since {started_at.astimezone(self.timezone):%Y-%m-%d %H:%M}"
+                return escape_tags(f'{live_since}, category {category or "none"}, title "{title}"')
+            case "offline" | "unknown":
+                return stream_state
+
+    def _render_question_block(self, question: Question, stream_state: StreamState, asker_in_notes: str | None) -> str:
         asked_at = question.asked_at.astimezone(self.timezone)
         notes_heading = f"viewer {asker_in_notes}" if asker_in_notes else "none"
         asked = escape_tags(f"{question.asker.display_name}: {question.text}")
         return (
             f"Current time: {asked_at:%Y-%m-%d %H:%M:%S %Z}\n"
+            f"Stream: {self._render_stream_state(stream_state)}\n"
             f"Community notes about the asker: {notes_heading}\n"
             f"<question>\n{asked}\n</question>"
         )

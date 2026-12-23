@@ -64,5 +64,5 @@ def channel_service(
         chat_consolidator=chat_consolidator(config, channel, chat, stream_watch, claude),
         speech_consolidator=speech_consolidator(config, channel, speech, stream_watch, claude),
         cache_keeper=cache_keeper,
-        answer_service=answer_service(config, channel, claude, cache_keeper, nightbot),
+        answer_service=answer_service(config, channel, stream_watch, claude, cache_keeper, nightbot),
     )

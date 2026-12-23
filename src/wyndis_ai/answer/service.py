@@ -9,6 +9,7 @@ from wyndis_ai.answer.reply import sanitise_for_chat
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
+from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.core.twitch_user import TwitchUser
 
@@ -32,6 +33,7 @@ class AnswerService:
     """Answers the questions of one channel; the daily limit counts the answers of every channel in the log."""
 
     channel: Channel
+    stream_watch: StreamWatch
     prompt_composer: ChannelPromptComposer
     claude: Claude
     cache_keeper: CacheKeeper
@@ -60,7 +62,7 @@ class AnswerService:
     async def _answer_in_chat(
         self, question: Question, response_url: str
     ) -> tuple[ClaudeResponse | None, str, str | None]:
-        prompt = self.prompt_composer.compose(question)
+        prompt = self.prompt_composer.compose(question, self.stream_watch.state)
         response, chat_message = None, ""
         try:
             response = await self.claude.send_message(

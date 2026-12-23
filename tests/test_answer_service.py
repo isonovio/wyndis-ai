@@ -18,6 +18,8 @@ from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
+from wyndis_ai.client.stream_watch import StreamWatch
+from wyndis_ai.client.twitch import Stream, Twitch
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
@@ -59,8 +61,10 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.log = AnswerLog(folder_at(folder / "answers"))
         claude = cast(Claude, SimpleNamespace(send_message=self.send_message))
         self.cache_keeper = Mock(spec=CacheKeeper)
+        self.stream_watch = StreamWatch("alice_tv", cast(Twitch, SimpleNamespace()))
         self.service = AnswerService(
             channel=channel,
+            stream_watch=self.stream_watch,
             prompt_composer=prompt_composer,
             claude=claude,
             cache_keeper=self.cache_keeper,
@@ -91,6 +95,14 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Viewer1: gl today", sent["cached_user_blocks"][0])
         self.assertIn("Viewer9: what map is this?", sent["uncached_user_block"])
         self.post_chat_message.assert_awaited_once_with(_RESPONSE_URL, "me says: they are on Mirage, see")
+
+    async def test_the_prompt_says_what_the_stream_watch_knows_when_the_question_is_asked(self) -> None:
+        await self.ask()
+        self.stream_watch.state = Stream("road to level 10", "Counter-Strike", datetime.now(UTC))
+        await self.ask()
+        before, after = [call.kwargs["uncached_user_block"] for call in self.send_message.await_args_list]
+        self.assertIn("Stream: unknown\n", before)
+        self.assertIn('category Counter-Strike, title "road to level 10"\n', after)
 
     async def test_links_from_the_system_blocks_may_be_posted(self) -> None:
         self.send_message.return_value = _response("She is at twitch.tv/bob right now.")

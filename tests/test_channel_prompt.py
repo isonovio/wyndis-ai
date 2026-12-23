@@ -41,7 +41,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         )
 
     def compose_at(self, minute: int) -> Prompt:
-        return self.composer.compose(Question(VIEWER9, "what map is this?", minute_after_start(minute)))
+        return self.composer.compose(Question(VIEWER9, "what map is this?", minute_after_start(minute)), "offline")
 
     def append_chat(self, segment: Segment[ChatEntry], minute: int, text: str) -> None:
         with segment.file.open("ab") as chat:
@@ -211,16 +211,16 @@ class ChannelPromptComposerTests(unittest.TestCase):
         for asker, heading in ((renamed, "viewer viewer1"), (under_an_old_login, "none")):
             with self.subTest(asker=asker):
                 question = Question(asker, "where am I from?", minute_after_start(5))
-                lines = self.composer.compose(question).question_block.split("\n")
-                self.assertEqual(lines[1], f"Community notes about the asker: {heading}")
+                lines = self.composer.compose(question, "offline").question_block.split("\n")
+                self.assertEqual(lines[2], f"Community notes about the asker: {heading}")
 
     def test_the_context_is_the_same_whoever_asks(self) -> None:
         self.append_chat(self.segments.start_segment(minute_after_start(0)), 1, "hi")
         self.write_notes()
         asked_at = minute_after_start(5)
-        by_one = self.composer.compose(Question(VIEWER1, "where am I from?", asked_at))
+        by_one = self.composer.compose(Question(VIEWER1, "where am I from?", asked_at), "offline")
         by_another = self.composer.compose(
-            Question(TwitchUser("200000008", "viewer8", "Viewer8"), "what map is this?", asked_at)
+            Question(TwitchUser("200000008", "viewer8", "Viewer8"), "what map is this?", asked_at), "offline"
         )
         self.assertEqual(by_another.context_blocks, by_one.context_blocks)
         self.assertEqual(len(by_one.context_blocks), 2)

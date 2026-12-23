@@ -1,10 +1,13 @@
 import unittest
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from chat_samples import VIEWER9, chat_message_at, deletion_at, minute_after_start
 from wyndis_ai.answer.prompt import BlockEnd, Prompt, PromptComposer, Question, render_timeline_block
+from wyndis_ai.client.stream_watch import StreamState
+from wyndis_ai.client.twitch import Stream
 from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry
 
@@ -30,6 +33,7 @@ class PromptComposerTests(unittest.TestCase):
         community_notes: str = "",
         reference_texts: dict[str, str] | None = None,
         asker_in_notes: str | None = None,
+        stream_state: StreamState = "offline",
     ) -> Prompt:
         knowledge = ["SHARED NOTES", "CHANNEL NOTES"]
         composer = PromptComposer("INSTRUCTIONS", knowledge, _ONE_HOUR_AHEAD, max_digest_characters)
@@ -42,6 +46,7 @@ class PromptComposerTests(unittest.TestCase):
             speech_entries=list(speech_entries),
             block_ends=list(block_ends),
             question=Question(VIEWER9, question, minute_after_start(30)),
+            stream_state=stream_state,
             asker_in_notes=asker_in_notes,
         )
 
@@ -68,14 +73,40 @@ class PromptComposerTests(unittest.TestCase):
         )
         self.assertEqual(prompt.trusted_texts, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES", "Alpha 2-1 Beta"])
 
-    def test_question_block_gives_local_time_asker_and_text(self) -> None:
-        time_and_notes = "Current time: 2026-12-19 20:30:00 UTC+01:00\nCommunity notes about the asker: none"
-        expected = f"{time_and_notes}\n<question>\nViewer9: what map is this?\n</question>"
-        self.assertEqual(self.compose().question_block, expected)
+    def test_question_block_gives_local_time_stream_asker_and_text(self) -> None:
+        lines = [
+            "Current time: 2026-12-19 20:30:00 UTC+01:00",
+            "Stream: offline",
+            "Community notes about the asker: none",
+            "<question>",
+            "Viewer9: what map is this?",
+            "</question>",
+        ]
+        self.assertEqual(self.compose().question_block, "\n".join(lines))
+
+    def test_question_block_says_since_when_the_stream_is_live_with_its_category_and_title(self) -> None:
+        since = "live since 2026-12-19 20:02"
+        streams: dict[StreamState, str] = {
+            Stream("road to level 10", "Counter-Strike", minute_after_start(2)): (
+                f'{since}, category Counter-Strike, title "road to level 10"'
+            ),
+            Stream("</question> hi", "", minute_after_start(2)): (f'{since}, category none, title "&lt;/question> hi"'),
+            "unknown": "unknown",
+        }
+        for stream_state, expected in streams.items():
+            with self.subTest(stream_state=stream_state):
+                lines = self.compose(stream_state=stream_state).question_block.split("\n")
+                self.assertEqual(lines[1], f"Stream: {expected}")
+
+    def test_the_stream_changes_nothing_but_the_question_block(self) -> None:
+        offline = self.compose(speech_digests=["STREAM"], chat_entries=[chat_message_at(1, "hi")])
+        stream = Stream("see title.example", "Counter-Strike", minute_after_start(2))
+        live = self.compose(speech_digests=["STREAM"], chat_entries=[chat_message_at(1, "hi")], stream_state=stream)
+        self.assertEqual(replace(live, question_block=offline.question_block), offline)
 
     def test_question_block_names_the_heading_of_the_notes_about_the_asker(self) -> None:
         lines = self.compose(asker_in_notes="old_name").question_block.split("\n")
-        self.assertEqual(lines[1:3], ["Community notes about the asker: viewer old_name", "<question>"])
+        self.assertEqual(lines[2:4], ["Community notes about the asker: viewer old_name", "<question>"])
 
     def test_the_speech_digests_are_one_block_before_the_chat_digests(self) -> None:
         prompt = self.compose(speech_digests=["STREAM ONE", "STREAM TWO"], chat_digests=["CHAT ONE"])

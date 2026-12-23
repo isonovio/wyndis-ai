@@ -4,6 +4,7 @@ from pathlib import Path
 
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import BlockEnd, Prompt, PromptComposer, Question
+from wyndis_ai.client.stream_watch import StreamState
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 from wyndis_ai.notes.prompt import render_notes
@@ -28,7 +29,7 @@ class ChannelPromptComposer:
     _first_live_files: list[Path] = field(default_factory=list[Path], init=False, repr=False)
     _block_ends: list[BlockEnd] = field(default_factory=list[BlockEnd], init=False, repr=False)
 
-    def compose(self, question: Question) -> Prompt:
+    def compose(self, question: Question, stream_state: StreamState) -> Prompt:
         live_chat = self.chat_segments.live_segments(question.asked_at)
         live_speech = self.speech_segments.live_segments(question.asked_at)
         chat_entries = _entries_of(live_chat, question.asked_at)
@@ -47,6 +48,7 @@ class ChannelPromptComposer:
             speech_entries=speech_entries,
             block_ends=self._block_ends,
             question=question,
+            stream_state=stream_state,
             asker_in_notes=asker_in_notes,
         )
         self._end_block_at(BlockEnd(len(chat_entries), len(speech_entries)))

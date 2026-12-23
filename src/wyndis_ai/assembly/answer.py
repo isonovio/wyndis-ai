@@ -10,6 +10,7 @@ from wyndis_ai.assembly.state import answer_log, chat_segments, notes, speech_se
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot
+from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.config import Config
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.server.ask import ask_route
@@ -37,10 +38,16 @@ def channel_prompt_composer(config: Config, channel: Channel) -> ChannelPromptCo
 
 
 def answer_service(
-    config: Config, channel: Channel, claude: Claude, cache_keeper: CacheKeeper, nightbot: Nightbot
+    config: Config,
+    channel: Channel,
+    stream_watch: StreamWatch,
+    claude: Claude,
+    cache_keeper: CacheKeeper,
+    nightbot: Nightbot,
 ) -> AnswerService:
     return AnswerService(
         channel=channel,
+        stream_watch=stream_watch,
         prompt_composer=channel_prompt_composer(config, channel),
         claude=claude,
         cache_keeper=cache_keeper,

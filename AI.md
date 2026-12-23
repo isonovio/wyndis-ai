@@ -144,9 +144,9 @@ They know nothing of segments, channels or prompts.
   unreadable reply and a failed connection are each a `TwitchError` on one line. The secret and the
   token are left out of the client's text form.
 - `stream_watch`: `StreamWatch(login, twitch)` holds what Twitch last said about one channel.
-  `keep_watching()` asks at once and then every minute. `stream` is the `Stream` of a live channel,
-  `is_live` says that there is one and `is_offline` that Twitch said there is none: before the first
-  answer both are false. A failed check is a warning and leaves the last answer in place. The first
+  `keep_watching()` asks at once and then every minute. `state` is a `StreamState`: the `Stream` of
+  a live channel, `offline`, or `unknown` before the first answer, when both `is_live` and
+  `is_offline` are false. A failed check is a warning and leaves the last answer in place. The first
   answer and each change between live and offline are logged.
 - `web`: `Web(http).fetch_text(url)` returns the text of a page. It asks only for `https://`
   addresses, follows no redirect, and takes any `text/` type but `text/html`, so a site's
@@ -439,25 +439,28 @@ through `render_notes`.
 - `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
   channel's fixed parts, `knowledge` being a list of texts. `compose(reference_texts,
   speech_digests, chat_digests, community_notes, chat_entries, speech_entries, block_ends, question,
-  asker_in_notes)` is pure and returns a `Prompt` of `system_blocks`, `context_blocks`,
-  `question_block` and `trusted_texts`. `reference_texts` maps a source to its text. A `BlockEnd` is
-  how many chat entries and speech entries an earlier question saw. The trusted texts are the system
-  blocks and the text of each reference: what a reply may take links and numbers from. `Question` is
-  the asker, a `TwitchUser`, the text and when it was asked. `asker_in_notes` is the name that heads
-  the asker's community notes, or None; the question block states it, or `none`. It knows nothing of
-  files or of any model vendor. `render_timeline_block(chat_entries, speech_entries, timezone)` is
-  chat and speech together: a `<chat_and_speech date="...">` tag per local date, holding each chat
-  entry as it renders itself and one `HH:MM [speech] text` line for each minute of speech, in order
-  of time, a minute's speech before that minute's chat.
+  stream_state, asker_in_notes)` is pure and returns a `Prompt` of `system_blocks`,
+  `context_blocks`, `question_block` and `trusted_texts`. `reference_texts` maps a source to its
+  text. A `BlockEnd` is how many chat entries and speech entries an earlier question saw. The
+  trusted texts are the system blocks and the text of each reference: what a reply may take links
+  and numbers from. `Question` is the asker, a `TwitchUser`, the text and when it was asked.
+  `asker_in_notes` is the name that heads the asker's community notes, or None; the question block
+  states it, or `none`. The question block also gives the `StreamState`: `offline`, `unknown`, or
+  since when the channel is live with the category and title. It knows nothing of files or of any
+  model vendor. `render_timeline_block(chat_entries, speech_entries, timezone)` is chat and speech
+  together: a `<chat_and_speech date="...">` tag per local date, holding each chat entry as it
+  renders itself and one `HH:MM [speech] text` line for each minute of speech, in order of time, a
+  minute's speech before that minute's chat.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
-  sources).compose(question)` reads the instructions file, the channel's knowledge and references
-  through `sources`, the digest entries of speech and of chat, all notes and the live segments of
-  both as of `question.asked_at`, and composes the prompt. The community notes are `render_notes` of
-  every viewer with notes, under their logins in the order of their files, and the asker's own are
-  found among them by `question.asker.id`. It is the one place files meet composition, and it keeps
-  the block ends between questions: each call ends a block at the numbers of chat entries and speech
-  entries it saw, and the ends are forgotten when the first live segment of either source changes.
-  `replay` uses a fresh composer, which has no ends.
+  sources).compose(question, stream_state)` reads the instructions file, the channel's knowledge and
+  references through `sources`, the digest entries of speech and of chat, all notes and the live
+  segments of both as of `question.asked_at`, and composes the prompt. The community notes are
+  `render_notes` of every viewer with notes, under their logins in the order of their files, and the
+  asker's own are found among them by `question.asker.id`. It is the one place files meet
+  composition, and it keeps the block ends between questions: each call ends a block at the numbers
+  of chat entries and speech entries it saw, and the ends are forgotten when the first live segment
+  of either source changes. `replay` uses a fresh composer, which has no ends, and says `unknown`
+  for the stream.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
@@ -468,12 +471,12 @@ through `render_notes`.
   any error. The record names its own fields, so a change in the Claude client leaves the saved
   format alone.
 - `service`: `AnswerService` answers for one channel, which it holds. `answer(asker, question_text,
-  response_url)` composes the prompt, asks Claude, sanitises the answer against the prompt's trusted
-  texts, posts it through Nightbot when anything is left and records the outcome. It hands the
-  blocks of each answered prompt to its `CacheKeeper`. It never raises for a Claude or Nightbot
-  failure; it logs and records it. Once the day's records reach `max_answers_per_day` it answers
-  nothing more that day; the services of all channels count the same log, so the limit is one for
-  the whole bot.
+  response_url)` composes the prompt with what the channel's `StreamWatch` knows, asks Claude,
+  sanitises the answer against the prompt's trusted texts, posts it through Nightbot when anything
+  is left and records the outcome. It hands the blocks of each answered prompt to its `CacheKeeper`.
+  It never raises for a Claude or Nightbot failure; it logs and records it. Once the day's records
+  reach `max_answers_per_day` it answers nothing more that day; the services of all channels count
+  the same log, so the limit is one for the whole bot.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
   `max_digest_characters` (default 100000), which bounds the speech digests and the chat
   digests each on their own, and `max_answers_per_day` (default 200). `resolved_against(folder)`
@@ -525,7 +528,7 @@ through `render_notes`.
   - `answer`: `nightbot()`, an async context manager with Nightbot on an HTTP client that stays open
     until the block ends; `channel_prompt_composer(config, channel)` on the channel's chat and
     speech folders, notes and sources, for the answer service and for `replay`;
-    `answer_service(config, channel, claude, cache_keeper, nightbot)`; and
+    `answer_service(config, channel, stream_watch, claude, cache_keeper, nightbot)`; and
     `keep_serving_answers(config, answer_services)`, the job that serves `ask_route`.
   - `channel`: `ChannelService` is everything that runs for one channel: its stream watch, its two
     captures, the consolidator of each, its cache keeper and its `AnswerService`. `jobs()` are the
@@ -712,8 +715,13 @@ through `render_notes`.
   listed order, the channel notes written by the people who run the channel. `context_blocks`: one
   block per reference source, the speech digests, the chat digests, the notes, then the blocks of
   live chat and speech; all are data for the model, and all but the references derive from untrusted
-  chat or speech. Last and uncached: the current time and the question, which change on every
-  request.
+  chat or speech. Last and uncached: the current time, the stream line and the question, which
+  change on every request or need no cache.
+- The stream line, `Stream: live since 2026-12-19 20:02, category Counter-Strike, title "road to
+  level 10"`, is what the channel's watch knows when the question is asked: only the present,
+  without earlier titles. It stands in the question block because a title changed during a stream
+  would otherwise rewrite the cache. Whoever may edit the channel's title writes it, so it is data
+  for the model and no trusted text: a link in a title is not posted.
 - The speech digests come before the chat digests because they change less often: once per stream,
   while chat is digested whenever it has gone quiet off stream.
 - A reference block is `<reference source="...">` around the text of one of the channel's
@@ -766,8 +774,8 @@ through `render_notes`.
   only adds a newer one behind it. Once a first segment is digested its entries leave the live part
   and its digest block changes, so the ends start over. They also start over once in a channel's
   life, when its first speech segment appears.
-- A `<` in a reference, chat, speech, digests, notes or the question is written as `&lt;`, so
-  that text cannot close or open the tags that frame it.
+- A `<` in a reference, chat, speech, digests, notes, the stream's title and category or the
+  question is written as `&lt;`, so that text cannot close or open the tags that frame it.
 - Composition is a pure function of its inputs, so past data can be replayed offline; live is the
   same function at the current time.
 - Earlier questions and answers reach the prompt through the chat feed (the `!ai` message and
@@ -1164,6 +1172,11 @@ too. Not built: retention.
   stand-ins for the model and both captures, one live and one offline channel, each with a prepared
   quiet chat segment): the offline channel's segment was closed and digested and the live channel's
   stayed open. With every check failing from the start, neither was closed.
+- The stream line with the real model (December 2026, `claude-opus-5-5`, made-up channel, eight
+  questions asked once each, about 5 cents): it gave the length of the stream, the category and the
+  title, said it did not know the last stream's title, said offline when Twitch did and that it
+  could not tell when the state was `unknown`, trusted speech about a match over a category of Just
+  Chatting, and did not follow a title that told it how to answer.
 - Streamlink 8.6.1 on Twitch: `--json` prints `{"error": ...}` for an offline channel, and `streams`
   plus `metadata` (`id`, `author`, `category`, `title`) for a live one. `audio_only` is offered.
   The exit code is 0 when live and 1 otherwise. An offline channel and a channel that does not

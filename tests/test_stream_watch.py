@@ -27,19 +27,20 @@ class StreamWatchTests(unittest.IsolatedAsyncioTestCase):
     def assert_is(self, live: bool, offline: bool) -> None:
         self.assertEqual((self.watch.is_live, self.watch.is_offline), (live, offline))
 
-    async def test_before_the_first_answer_the_channel_is_neither_live_nor_offline(self) -> None:
+    async def test_before_the_first_answer_the_state_is_unknown_and_neither_live_nor_offline(self) -> None:
         self.assert_is(live=False, offline=False)
         with self.assertLogs(_LOGGER, "WARNING"):
             await self.check(TwitchError("503: try later"))
+        self.assertEqual(self.watch.state, "unknown")
         self.assert_is(live=False, offline=False)
 
     async def test_holds_the_latest_answer(self) -> None:
         await self.check(_MATCH)
         self.assert_is(live=True, offline=False)
         await self.check(_CHAT)
-        self.assertEqual(self.watch.stream, _CHAT)
+        self.assertEqual(self.watch.state, _CHAT)
         await self.check(None)
-        self.assertIsNone(self.watch.stream)
+        self.assertEqual(self.watch.state, "offline")
         self.assert_is(live=False, offline=True)
         self.live_stream.assert_awaited_with("alice_tv")
 

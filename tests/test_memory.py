@@ -117,8 +117,10 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         segment = self.closed_segment(0, _message(1, _ALICE, "john123 lives in Oslo"))
         about_john = _statements(("viewer", "John123", "2026-12-19 19:01", "lives in Oslo"))
         self.send_message.side_effect = [_reply("NOTHING"), about_john]
-        with self.assertLogs("wyndis_ai.chat.prompt", "WARNING"):
+        with self.assertLogs(_LOGGER, "WARNING") as logs:
             await self.memory.remember(segment)
+        reason = "a statement is about an unknown viewer"
+        self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{segment.file}: not filed: {reason}"])
         self.assertFalse(self.notes.root.exists())
 
     async def test_a_removed_message_reaches_neither_the_digest_nor_the_notes(self) -> None:
@@ -159,7 +161,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         segment = self.closed_segment(0, _message(1, _JOHN, "hi"))
         with self.assertLogs(_LOGGER, "WARNING") as logs:
             entry = await self.memory.remember(segment)
-        self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{segment.file.name}: a reply ended with max_tokens"])
+        self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{segment.file}: a reply ended with max_tokens"])
         self.assertEqual(entry, "2026-12-19 19:01 to 19:01\nPARTIAL\n")
 
     async def test_statements_that_were_cut_off_are_dropped_and_the_entry_is_still_returned(self) -> None:
@@ -174,8 +176,10 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_an_author_whose_id_is_not_in_twitch_form_gets_no_notes_and_stops_nothing(self) -> None:
         odd = msgspec.structs.replace(_JOHN, id="not-an-id")
         self.send_message.side_effect = [_reply("SUMMARY"), _statements(("viewer", "John123", "2026-12-19 19:01", "x"))]
-        with self.assertLogs() as logs:
-            entry = await self.memory.remember(self.closed_segment(0, _message(1, odd, "hi")))
-        self.assertEqual(len(logs.output), 2)
+        segment = self.closed_segment(0, _message(1, odd, "hi"), _message(2, odd, "gg"))
+        with self.assertLogs(_LOGGER, "WARNING") as logs:
+            entry = await self.memory.remember(segment)
+        (warning,) = logs.output
+        self.assertIn(f"{segment.file}: not filed: a statement is about an unknown viewer", warning)
         self.assertFalse(self.notes.root.exists())
-        self.assertEqual(entry, "2026-12-19 19:01 to 19:01\nSUMMARY\n")
+        self.assertEqual(entry, "2026-12-19 19:01 to 19:02\nSUMMARY\n")

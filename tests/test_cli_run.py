@@ -1,3 +1,4 @@
+import logging
 import os
 import tempfile
 import unittest
@@ -21,11 +22,23 @@ class RunTests(unittest.TestCase):
 
     def run_with(self, environment: dict[str, str]) -> Result:
         with (
-            patch("wyndis_ai.cli.run.logging.basicConfig"),
+            patch("wyndis_ai.cli.run._configure_logging"),
             patch("wyndis_ai.client.claude.Claude.from_environment"),
             patch.dict(os.environ, environment, clear=True),
         ):
             return CliRunner().invoke(app, ["run", "--config", str(self.config)])
+
+    def test_libraries_log_from_warning_up_and_the_service_from_info(self) -> None:
+        for logger in (logging.root, logging.getLogger("wyndis_ai")):
+            self.addCleanup(logger.setLevel, logger.level)
+        with (
+            patch.object(logging.root, "handlers", []),
+            patch("wyndis_ai.client.claude.Claude.from_environment"),
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            CliRunner().invoke(app, ["run", "--config", str(self.config)])
+        levels = [logging.getLogger(name).getEffectiveLevel() for name in ("httpx2", "hypercorn", "wyndis_ai.chat")]
+        self.assertEqual(levels, [logging.WARNING, logging.WARNING, logging.INFO])
 
     def test_without_the_transcription_provider_s_environment_variables_it_fails_with_a_message(self) -> None:
         result = self.run_with({})

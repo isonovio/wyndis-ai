@@ -12,7 +12,6 @@ from wyndis_ai.notes.statements import Statement, Topic, Viewer
 from wyndis_ai.notes.store import Notes
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
-_LOGGER = "wyndis_ai.chat.prompt"
 _START = datetime(2026, 12, 19, 20, 1, 30, tzinfo=_ONE_HOUR_AHEAD)
 _END = datetime(2026, 12, 19, 21, 6, 10, tzinfo=_ONE_HOUR_AHEAD)
 _JOHN = Viewer("48213377", "john246")
@@ -38,7 +37,7 @@ class StatementExtractorTests(unittest.TestCase):
             "INSTRUCTIONS", lambda: ["Business: contact@agency.example"], _ONE_HOUR_AHEAD
         )
 
-    def parse(self, model_reply: str) -> list[Statement]:
+    def parse(self, model_reply: str) -> tuple[list[Statement], list[str]]:
         return self.extractor.parse_statements(model_reply, _SPEAKERS, _START, _END)
 
     def test_system_blocks_are_the_instructions_then_each_knowledge_text(self) -> None:
@@ -103,68 +102,67 @@ class StatementExtractorTests(unittest.TestCase):
             Statement(_JOHN, _at(20, 5), "comes from Germany"),
             Statement(Topic("running-jokes"), _at(21, 6), 'chat calls it "the tradition"'),
         ]
-        self.assertEqual(self.parse(reply), expected)
+        self.assertEqual(self.parse(reply), (expected, []))
 
     def test_an_empty_list_gives_no_statements(self) -> None:
-        self.assertEqual(self.parse(_reply()), [])
+        self.assertEqual(self.parse(_reply()), ([], []))
 
-    def test_a_reply_that_does_not_follow_the_schema_is_dropped_whole_with_a_warning(self) -> None:
+    def test_a_reply_that_does_not_follow_the_schema_is_dropped_whole(self) -> None:
         cut_off = _reply(_written("viewer", "John246", "lives at 42 Imaginary Lane"))[:-9]
         of_another_kind = _reply(_written("streamer", "Demo", "x"))
         badly_timed = _reply(_written("viewer", "John246", "x", time="yesterday"))
         for reply in ("", "NOTHING", cut_off, of_another_kind, badly_timed, '{"statements": [{"kind": "topic"}]}'):
-            with self.subTest(reply=reply), self.assertLogs(_LOGGER, "WARNING") as logs:
-                self.assertEqual(self.parse(reply), [])
-            self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:dropped a reply that does not follow the reply schema"])
+            with self.subTest(reply=reply):
+                self.assertEqual(self.parse(reply), ([], ["the reply does not follow the reply schema"]))
 
-    def test_a_statement_that_fails_a_check_is_dropped_with_a_warning_and_the_rest_kept(self) -> None:
+    def test_a_statement_that_fails_a_check_is_dropped_with_a_reason_and_the_rest_kept(self) -> None:
         reply = _reply(_written("viewer", "bob", "old"), _written("viewer", "John246", "plays AWP"))
-        with self.assertLogs(_LOGGER, "WARNING") as logs:
-            self.assertEqual(self.parse(reply), [Statement(_JOHN, _at(20, 5), "plays AWP")])
-        self.assertEqual(len(logs.output), 1)
+        statements, reasons = self.parse(reply)
+        self.assertEqual(statements, [Statement(_JOHN, _at(20, 5), "plays AWP")])
+        self.assertEqual(reasons, ["a statement is about an unknown viewer"])
 
     def test_a_topic_that_could_not_name_a_file_is_dropped(self) -> None:
         for topic in ("../jokes", "Running_Jokes", "bob lives at 42 Imaginary Lane"):
-            with self.subTest(topic=topic), self.assertLogs(_LOGGER, "WARNING") as logs:
-                self.assertEqual(self.parse(_reply(_written("topic", topic, "x"))), [])
-            self.assertIn("cannot be a file name", logs.output[0])
+            with self.subTest(topic=topic):
+                reason = "a statement names a topic in a form that cannot be a file name"
+                self.assertEqual(self.parse(_reply(_written("topic", topic, "x"))), ([], [reason]))
 
     def test_a_statement_about_a_viewer_who_did_not_write_is_dropped(self) -> None:
-        with self.assertLogs(_LOGGER, "WARNING") as logs:
-            self.assertEqual(self.parse(_reply(_written("viewer", "bob", "lives in Oslo"))), [])
-        self.assertIn("a viewer who did not write in this stretch", logs.output[0])
+        reason = "a statement is about an unknown viewer"
+        self.assertEqual(self.parse(_reply(_written("viewer", "bob", "lives in Oslo"))), ([], [reason]))
 
-    def test_a_warning_never_quotes_what_the_model_wrote(self) -> None:
+    def test_a_reason_never_quotes_what_the_model_wrote(self) -> None:
         reply = _reply(
             _written("viewer", "bob", "lives at 42 Imaginary Lane"),
             _written("topic", "bob lives at 42 Imaginary Lane", "x"),
             _written("viewer", "John246", "lives at 42 Imaginary Lane", time="2026-12-18 20:05"),
         )
-        with self.assertLogs(_LOGGER, "WARNING") as logs:
-            self.assertEqual(self.parse(reply), [])
-        self.assertEqual(len(logs.output), 3)
-        self.assertNotIn("Imaginary", "".join(logs.output))
-        self.assertNotIn("bob", "".join(logs.output))
+        statements, reasons = self.parse(reply)
+        self.assertEqual((statements, len(reasons)), ([], 3))
+        self.assertNotIn("Imaginary", "".join(reasons))
+        self.assertNotIn("bob", "".join(reasons))
 
     def test_a_statement_timed_outside_the_stretch_is_dropped(self) -> None:
         for time in ("2026-12-19 20:00", "2026-12-19 21:07", "2026-12-18 20:30", "2026-13-40 20:30"):
-            with self.subTest(time=time), self.assertLogs(_LOGGER, "WARNING"):
-                self.assertEqual(self.parse(_reply(_written("viewer", "John246", "plays AWP", time=time))), [])
-        self.assertEqual(
-            len(self.parse(_reply(_written("viewer", "John246", "plays AWP", time="2026-12-19 20:01")))), 1
-        )
+            with self.subTest(time=time):
+                statements, reasons = self.parse(_reply(_written("viewer", "John246", "plays AWP", time=time)))
+                self.assertEqual((statements, len(reasons)), ([], 1))
+        statements, reasons = self.parse(_reply(_written("viewer", "John246", "plays AWP", time="2026-12-19 20:01")))
+        self.assertEqual((len(statements), reasons), (1, []))
 
     def test_a_statement_that_is_empty_too_long_or_more_than_one_line_is_dropped(self) -> None:
         for statement in ("  ", "x" * 301, "plays AWP\nand rifles"):
-            with self.subTest(statement=statement[:20]), self.assertLogs(_LOGGER, "WARNING"):
-                self.assertEqual(self.parse(_reply(_written("viewer", "John246", statement))), [])
+            with self.subTest(statement=statement[:20]):
+                statements, reasons = self.parse(_reply(_written("viewer", "John246", statement)))
+                self.assertEqual((statements, len(reasons)), ([], 1))
 
     def test_email_addresses_and_long_numbers_are_removed_unless_the_notes_contain_them(self) -> None:
         reply = _reply(
             _written("viewer", "John246", "can be reached at john@mail.example or +31 6 5550 0142"),
             _written("topic", "business", "business enquiries go to contact@agency.example"),
         )
-        texts = [statement.text for statement in self.parse(reply)]
+        statements, _ = self.parse(reply)
+        texts = [statement.text for statement in statements]
         expected = ["can be reached at [removed] or [removed]", "business enquiries go to contact@agency.example"]
         self.assertEqual(texts, expected)
 

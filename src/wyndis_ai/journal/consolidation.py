@@ -60,6 +60,7 @@ class Consolidator[Entry: Timestamped]:
             try:
                 digest_entry = await self.memory.remember(segment)
             except NotRememberedYet as error:
-                _LOG.warning("%s: not digested yet and will be retried: %s", segment.file.name, error)
+                _LOG.warning("%s: not digested yet and will be retried: %s", segment.file, error)
                 return
             self.segments.record_digest_of(segment, digest_entry)
+            _LOG.info("%s: digested", segment.file)

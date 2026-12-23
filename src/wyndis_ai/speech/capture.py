@@ -41,10 +41,15 @@ class SpeechCapture:
     async def _capture_until_the_stream_ends(self, audio: AudioStream) -> None:
         try:
             while chunk := await audio.read_chunk(self.seconds_per_chunk):
-                self.is_live = True
+                self._set_live(True)
                 self._append(await self._entries_of(chunk))
         finally:
-            self.is_live = False
+            self._set_live(False)
+
+    def _set_live(self, is_live: bool) -> None:
+        if is_live != self.is_live:
+            self.is_live = is_live
+            _LOG.info("%s: speech capture %s", self.channel_url, "started" if is_live else "stopped")
 
     async def _entries_of(self, chunk: AudioChunk) -> list[SpeechEntry]:
         try:

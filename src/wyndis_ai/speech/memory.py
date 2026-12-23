@@ -33,5 +33,5 @@ class SpeechMemory:
         except ClaudeError as error:
             raise NotRememberedYet(str(error)) from error
         if response.stop_reason != "end_turn":
-            _LOG.warning("%s: a reply ended with %s", segment_file.name, response.stop_reason)
+            _LOG.warning("%s: a reply ended with %s", segment_file, response.stop_reason)
         return composer.compose_digest(entries, response.text)

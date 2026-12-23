@@ -74,5 +74,5 @@ class SpeechMemoryTests(unittest.IsolatedAsyncioTestCase):
         segment = self.closed_segment(_said(1, "Welcome in."))
         with self.assertLogs(_LOGGER, "WARNING") as logs:
             entry = await self.memory.remember(segment)
-        self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{segment.file.name}: a reply ended with max_tokens"])
+        self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{segment.file}: a reply ended with max_tokens"])
         self.assertEqual(entry, "2026-12-19 19:01 to 19:01\nPARTIAL\n")

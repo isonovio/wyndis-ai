@@ -46,7 +46,11 @@ class ChatMemory:
         extractor = self.statement_extractor
         request = extractor.compose_request(self.notes, speakers, chat_messages)
         reply = await self._ask(segment_file, extractor.system_blocks, request, extractor.reply_schema)
-        return extractor.parse_statements(reply, speakers, chat_messages[0].at, chat_messages[-1].at)
+        start, end = chat_messages[0].at, chat_messages[-1].at
+        statements, reasons_for_dropping = extractor.parse_statements(reply, speakers, start, end)
+        for reason in reasons_for_dropping:
+            _LOG.warning("%s: not filed: %s", segment_file, reason)
+        return statements
 
     async def _ask(
         self, segment_file: Path, system_blocks: list[str], request: str, reply_schema: dict[str, object] | None = None
@@ -61,5 +65,5 @@ class ChatMemory:
         except ClaudeError as error:
             raise NotRememberedYet(str(error)) from error
         if response.stop_reason != "end_turn":
-            _LOG.warning("%s: a reply ended with %s", segment_file.name, response.stop_reason)
+            _LOG.warning("%s: a reply ended with %s", segment_file, response.stop_reason)
         return response.text

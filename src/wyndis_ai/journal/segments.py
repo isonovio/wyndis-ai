@@ -47,7 +47,7 @@ class Segment[Entry: Timestamped]:
         try:
             return self.parse_entry(line)
         except msgspec.DecodeError as error:
-            _LOG.warning("%s: skipping unreadable line: %s", self.file.name, error)
+            _LOG.warning("%s: skipping unreadable line: %s", self.file, error)
             return None
 
 

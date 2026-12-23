@@ -35,7 +35,7 @@ def _unless_badly_named[S: Subject](file: Path, subject_in: Callable[[Path], S])
     try:
         return subject_in(file)
     except ValueError as error:
-        _LOG.warning("%s: skipping a badly named notes file: %s", file.name, error)
+        _LOG.warning("%s: skipping a badly named notes file: %s", file, error)
         return None
 
 

@@ -11,13 +11,16 @@ class NightbotError(Exception):
 
 @dataclass(frozen=True)
 class Nightbot:
+    """A response URL lets anyone who has it post in the chat, so no error names it."""
+
     http: httpx2.AsyncClient
 
     async def post_chat_message(self, response_url: str, message: str) -> None:
         if not response_url.startswith(_RESPONSE_URL_PREFIX):
-            raise NightbotError(f"not a Nightbot response URL: {response_url}")
+            raise NightbotError("not a Nightbot response URL")
         try:
             response = await self.http.post(response_url, data={"message": message})
-            response.raise_for_status()
         except httpx2.HTTPError as error:
-            raise NightbotError(str(error)) from error
+            raise NightbotError(repr(error)) from error
+        if not response.is_success:
+            raise NightbotError(f"refused with status {response.status_code}")

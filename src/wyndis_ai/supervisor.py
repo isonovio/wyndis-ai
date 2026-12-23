@@ -1,9 +1,12 @@
 import asyncio
+import logging
 import signal
 
 from wyndis_ai.assembly.job import Job
 from wyndis_ai.assembly.service import assemble
 from wyndis_ai.config import Config
+
+_LOG = logging.getLogger(__name__)
 
 
 async def run_service(config: Config) -> None:
@@ -25,6 +28,7 @@ async def _run_until_a_stop_signal(jobs: list[Job]) -> None:
         asyncio.get_running_loop().add_signal_handler(stop_signal, stop_requested.set)
     async with asyncio.TaskGroup() as tasks:
         running = [tasks.create_task(job()) for job in jobs]
+        _LOG.info("started %s jobs", len(jobs))
         await stop_requested.wait()
         for task in running:
             task.cancel()

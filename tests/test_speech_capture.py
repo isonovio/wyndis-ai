@@ -159,11 +159,14 @@ class SpeechCaptureTests(unittest.IsolatedAsyncioTestCase):
         await self.start_capturing()
         await _until(lambda: self.opened == [_URL])
         self.assertFalse(self.capture.is_live)
-        await self.capture_chunks(1)
-        self.assertTrue(self.capture.is_live)
-        self.streams[0].chunks.put_nowait(None)
-        await _until(lambda: self.streams[0].was_left)
+        with self.assertLogs("wyndis_ai.speech.capture", "INFO") as logs:
+            await self.capture_chunks(2)
+            self.assertTrue(self.capture.is_live)
+            self.streams[0].chunks.put_nowait(None)
+            await _until(lambda: self.streams[0].was_left)
         self.assertFalse(self.capture.is_live)
+        lines = [f"INFO:wyndis_ai.speech.capture:{_URL}: speech capture {change}" for change in ("started", "stopped")]
+        self.assertEqual(logs.output, lines)
 
     async def test_after_a_stream_ends_it_waits_for_the_next_one(self) -> None:
         self.said[b"audio 0"] = [Utterance(0, "gg")]

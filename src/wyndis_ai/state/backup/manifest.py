@@ -34,7 +34,7 @@ class Manifest:
         try:
             return cls(location, msgspec.json.decode(location.read_bytes(), type=dict[str, FileStamp]))
         except msgspec.DecodeError as error:
-            _LOG.warning("%s is unreadable, so every file will be uploaded again: %s", location.name, error)
+            _LOG.warning("%s is unreadable, so every file will be uploaded again: %s", location, error)
             return cls(location, {})
 
     def has_been_saved(self) -> bool:

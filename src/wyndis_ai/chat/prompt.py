@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
@@ -16,7 +15,6 @@ from wyndis_ai.utils.redaction import remove_emails_and_long_numbers
 
 type _Kind = Literal["topic", "viewer"]
 
-_LOG = logging.getLogger(__name__)
 _DIGEST_REQUEST = "Write the digest of the chat above."
 _STATEMENTS_REQUEST = "Write the new statements for the notes."
 _TIME_FORMAT = "%Y-%m-%d %H:%M"
@@ -73,7 +71,7 @@ def _topic_named(name: str) -> Topic:
 def _speaker_named(name: str, speakers: dict[str, Viewer]) -> Viewer:
     speakers_by_folded_name = {chat_name.casefold(): viewer for chat_name, viewer in speakers.items()}
     if name.casefold() not in speakers_by_folded_name:
-        raise ValueError("a statement is about a viewer who did not write in this stretch")
+        raise ValueError("a statement is about an unknown viewer")
     return speakers_by_folded_name[name.casefold()]
 
 
@@ -123,19 +121,20 @@ class StatementExtractor:
 
     def parse_statements(
         self, model_reply: str, speakers: dict[str, Viewer], start: datetime, end: datetime
-    ) -> list[Statement]:
+    ) -> tuple[list[Statement], list[str]]:
+        """The statements that pass every check, and why each of the others was dropped, never quoting the model."""
         try:
             reply = msgspec.json.decode(model_reply, type=_Reply)
         except msgspec.DecodeError:
-            _LOG.warning("dropped a reply that does not follow the reply schema")
-            return []
+            return [], ["the reply does not follow the reply schema"]
         statements: list[Statement] = []
+        reasons_for_dropping: list[str] = []
         for written in reply.statements:
             try:
                 statements.append(self._checked(written, speakers, start, end))
             except ValueError as reason:
-                _LOG.warning("dropped a statement: %s", reason)
-        return statements
+                reasons_for_dropping.append(str(reason))
+        return statements, reasons_for_dropping
 
     def _checked(
         self, written: _WrittenStatement, speakers: dict[str, Viewer], start: datetime, end: datetime

@@ -133,9 +133,10 @@ They know nothing of segments, channels or prompts.
   them, and `keep_refreshing()` looks once a minute: in the last ten minutes of their hour it reads
   wanted blocks again with `refresh_cache`, and it forgets them once the hour is over. A failure is
   tried again at each check in between. It sends the very blocks it was given, so it only reads.
-- `nightbot`: `Nightbot(http).post_chat_message(response_url, message)` POSTs the message as a
-  form field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and raises
-  `NightbotError` for that, for an error status and for a failed connection.
+- `nightbot`: `Nightbot(http).post_chat_message(response_url, message)` POSTs the message as a form
+  field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and raises
+  `NightbotError` for that, for an error status and for a failed connection. No error names the URL,
+  since anyone who has it can post in the chat.
 - `web`: `Web(http).fetch_text(url)` returns the text of a page. It asks only for `https://`
   addresses, follows no redirect, and takes any `text/` type but `text/html`, so a site's
   error or fallback page is not mistaken for the text. The page must be UTF-8, not blank
@@ -322,19 +323,18 @@ through `render_notes`.
   and the reply after it, or an empty text when the reply is empty or `NOTHING`. That text is one
   digest entry. Email addresses and long numbers are removed from the reply unless the instructions
   or notes contain them, and so are blank lines, which would split the entry in two.
-- `consolidation`: `Consolidator` is the loop that closes and digests one source of one
-  channel. It holds the segments, `seconds_between_checks` and three things the source brings,
-  each named by a protocol here: a `ClosingRule`, a `Capture` and a `Memory`.
-  `keep_consolidating()` sleeps and calls `consolidate_once()`. That asks the rule
-  `allows_closing(entries, now)` with the entries of the newest segment, has the capture
-  `switch_to_new_segment()` when the answer is yes, and then has the memory
-  `remember(segment)` each closed segment awaiting a digest, oldest first, and files the digest
-  entry it returns and marks the segment as digested with `Segments.record_digest_of`. Only the
-  journal touches the digest file and `digested-until.txt`. A newest segment without entries stays
-  open and the rule is not asked. A memory that cannot remember a segment now raises
-  `NotRememberedYet`, the journal's own error: the loop logs it and ends the pass with nothing
-  filed, so a later segment is never digested before an earlier one. The journal knows nothing of
-  Claude.
+- `consolidation`: `Consolidator` is the loop that closes and digests one source of one channel. It
+  holds the segments, `seconds_between_checks` and three things the source brings, each named by a
+  protocol here: a `ClosingRule`, a `Capture` and a `Memory`. `keep_consolidating()` sleeps and
+  calls `consolidate_once()`. That asks the rule `allows_closing(entries, now)` with the entries of
+  the newest segment, has the capture `switch_to_new_segment()` when the answer is yes, and then has
+  the memory `remember(segment)` each closed segment awaiting a digest, oldest first, and files the
+  digest entry it returns and marks the segment as digested with `Segments.record_digest_of`, which
+  it logs. Only the journal touches the digest file and `digested-until.txt`. A newest segment
+  without entries stays open and the rule is not asked. A memory that cannot remember a segment now
+  raises `NotRememberedYet`, the journal's own error: the loop logs it and ends the pass with
+  nothing filed, so a later segment is never digested before an earlier one. The journal knows
+  nothing of Claude.
 - `closing`: `QuietOfflineClosingRule(quiet_period, channel_is_live)` is the closing rule of both
   sources: a segment may be closed when its last entry is at least the quiet period old and the
   channel is not live. `channel_is_live` is a function the assembly hands in.
@@ -371,26 +371,26 @@ through `render_notes`.
   `switch_to_new_segment()` starts a segment named after the current time and cancels the running
   download, returning once chat-downloader has exited; downloading then resumes into the new
   segment at once.
-- `viewers`: `viewers_by_chat_name(chat_messages)` maps each author's name as shown in chat to
-  the `Viewer` behind it, in order of first appearance. An author whose ID or login is not in
-  Twitch's form is left out with a warning.
+- `viewers`: `viewers_by_chat_name(chat_messages)` maps each author's name as shown in chat to the
+  `Viewer` behind it, in order of first appearance. An author whose ID or login is not in Twitch's
+  form is left out, so a statement about them is not filed.
 - `prompt`: the chat's prompts. `render_chat_block(chat_messages, timezone)` is chat on its own: a
   `<chat_messages date="...">` tag per local date, so chat that runs past midnight gets two.
   `digest_request(chat_messages, timezone)` is that block followed by a one-line request for the
   digest entry. `StatementExtractor(instructions, read_knowledge, timezone)` is the statement
-  prompt, pure but for reading notes and the knowledge, which it reads for every request.
-  `speakers` maps each chat name in a stretch to its `Viewer`. `compose_request(notes, speakers,
+  prompt, pure but for reading notes and the knowledge, which it reads for every request. `speakers`
+  maps each chat name in a stretch to its `Viewer`. `compose_request(notes, speakers,
   chat_messages)` puts `render_notes` of every topic and of the speakers, headed by the chat names
   they use now, inside `<notes>`, then the chat block and a one-line request. The reply is JSON: an
-  object holding `statements`, each with `kind` (`topic` or `viewer`), `name`, `time`
-  (`YYYY-MM-DD HH:MM`) and `statement`. One msgspec type describes it: `reply_schema` is the JSON
-  schema generated from that type, with an object at its root, and `parse_statements(model_reply,
-  speakers, start, end)` decodes the reply with it. A reply that does not follow the schema is
-  dropped whole. Each written statement is then checked and dropped on its own when the topic name
-  is not valid, the viewer is not among the speakers (a name is matched whatever its case), the
-  time is outside the stretch, or the text is empty, over 300 characters or more than one line.
-  Warnings never quote what the model wrote. Email addresses and long numbers are removed from the
-  text.
+  object holding `statements`, each with `kind` (`topic` or `viewer`), `name`, `time` (`YYYY-MM-DD
+  HH:MM`) and `statement`. One msgspec type describes it: `reply_schema` is the JSON schema
+  generated from that type, with an object at its root, and `parse_statements(model_reply, speakers,
+  start, end)` decodes the reply with it. A reply that does not follow the schema is dropped whole.
+  Each written statement is then checked and dropped on its own when the topic name is not valid,
+  the viewer is not among the speakers (a name is matched whatever its case), the time is outside
+  the stretch, or the text is empty, over 300 characters or more than one line. It returns the
+  statements and the reasons for what it dropped, which never quote what the model wrote. Email
+  addresses and long numbers are removed from the text.
 - `memory`: `ChatMemory` holds one channel's notes, Claude client, digest composer and statement
   extractor. `remember(segment)` works on the messages left in the segment, so a removed one reaches
   neither the digest nor the notes. It records new names of the viewers who wrote, asks the model
@@ -398,7 +398,8 @@ through `render_notes`.
   extractor's reply schema. Only when both replies are in does it file the statements; it returns
   the digest entry for the consolidator to file. A segment without chat returns an empty entry
   without asking the model. A Claude failure is raised as `NotRememberedYet`, with nothing filed. A
-  reply that did not end normally is used as it is, with a warning that names the segment's file.
+  reply that did not end normally is used as it is. That and each statement not filed are warnings
+  that name the segment's file.
 
 ### `speech`: what was said on stream, stored and digested
 
@@ -410,9 +411,10 @@ through `render_notes`.
   segment is started when there is something to append. A chunk without speech adds nothing, and one
   whose transcription fails is lost with a warning. A chunk is transcribed before the next is read,
   so audio that arrives meanwhile waits and opens the next chunk. `is_live` is true from the first
-  chunk of a stream until the stream ends or the capture is cancelled. After a stream ends the
-  capture waits `seconds_before_restart` and opens the audio stream again. `switch_to_new_segment()`
-  starts a segment named after the current time, and what is transcribed next is appended there.
+  chunk of a stream until the stream ends or the capture is cancelled, and both changes are logged.
+  After a stream ends the capture waits `seconds_before_restart` and opens the audio stream again.
+  `switch_to_new_segment()` starts a segment named after the current time, and what is transcribed
+  next is appended there.
 - `prompt`: the speech's prompt. `render_speech_block(entries, timezone)` is speech on its own: a
   `<speech date="...">` tag per local date, holding one `HH:MM text` line for each minute in which
   something was said. `digest_request(entries, timezone)` is that block followed by a one-line
@@ -528,12 +530,13 @@ through `render_notes`.
     `assemble` keeps open while the service runs; without the transcriber's or Claude's variables it
     raises before anything is built.
 - `supervisor`: `run_service(config)` assembles the service and runs its jobs until a stop signal.
-  With a backup, missing files are restored before any job starts, `keep_uploading` runs as one
-  more job, and one more upload follows after every job has stopped; a restore that raises ends
-  `run_service` before any job has started. All jobs are treated alike: one task each in one task
-  group, all cancelled on SIGINT or SIGTERM, and each cleans up after itself, the captures by
-  interrupting their child process and the server by finishing what is in progress. Any job that
-  fails takes the whole process down, so the platform can restart it.
+  With a backup, missing files are restored before any job starts, `keep_uploading` runs as one more
+  job, and one more upload follows after every job has stopped; a restore that raises ends
+  `run_service` before any job has started. All jobs are treated alike: their number is logged when
+  they start, and they are one task each in one task group, all cancelled on SIGINT or SIGTERM, and
+  each cleans up after itself, the captures by interrupting their child process and the server by
+  finishing what is in progress. Any job that fails takes the whole process down, so the platform
+  can restart it.
 - `cli`: the `wyndis-ai` command, a Typer app with typed options, one module for each command.
   - `app`: the `app`, which `pyproject.toml` names as the script and `python -m wyndis_ai` runs. It
     registers the command functions of the modules below, in the order `--help` lists them.
@@ -545,7 +548,8 @@ through `render_notes`.
     passes the prompt's system blocks, its context blocks as the cached user blocks and its question
     block to `Claude`. It reads the data folder and the web mirror as the service left them and
     fetches nothing.
-  - `run`: configures logging and calls the supervisor's `run_service`.
+  - `run`: configures logging, from INFO for `wyndis_ai` and from WARNING for every library, and
+    calls the supervisor's `run_service`.
   - `transcribe`: prints the utterances of `assembly.speech`'s `transcriber()` for the file, or a
     note on standard error when there are none.
   - `changes`: `changes <before> <after> <changes folder>` writes the folder of changes from one
@@ -1539,6 +1543,17 @@ too. Not built: retention.
 - Where code tells the variants of a type apart, such as a topic from a viewer, it uses `match`
   with one case per variant. Pyright reports a `match` that misses a variant.
 - Inputs are typed at boundaries with msgspec.
+- A failure is logged once, by the code that handles it; code that passes it on stays silent. It is
+  a WARNING when something is lost or will be tried again, and an ERROR when someone has to act.
+- INFO is for rare changes: the jobs started, speech capture started or stopped, which is the
+  channel going live or offline, a segment digested, a web page mirrored anew, a file restored or
+  deleted. A routine success is silent; answers are in the answer log.
+- Every line about a channel, a file or a web page names it, a file by its path, whose folders name
+  the channel. Where a partial result is normal and only the caller knows the file, as in
+  `parse_statements`, the function returns what it dropped and why, for the caller to log.
+- No line holds chat, speech, a model's words or an address that works as a key, such as Nightbot's
+  response URL. `httpx2` logs the address of every request at INFO, so libraries log from WARNING
+  up, and no client puts such an address in an error.
 - Default to no comments. A function that composes a prompt, or the request that carries one, has
   a docstring showing the final shape, with `{placeholders}`, `…` for more of the same and `---`
   between blocks, and no prose.

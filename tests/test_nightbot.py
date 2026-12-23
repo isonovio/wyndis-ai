@@ -40,6 +40,20 @@ class NightbotTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(NightbotError, "429"):
             await self.post(_RESPONSE_URL, lambda request: httpx2.Response(429, json={"status": 429}))
 
+    async def test_no_error_names_the_response_url(self) -> None:
+        def time_out(request: httpx2.Request) -> httpx2.Response:
+            raise httpx2.ReadTimeout("", request=request)
+
+        refusals: list[tuple[str, Callable[[httpx2.Request], httpx2.Response], str]] = [
+            (_RESPONSE_URL, lambda request: httpx2.Response(404), "refused with status 404"),
+            (_RESPONSE_URL, time_out, "ReadTimeout('')"),
+            ("https://evil.example/TOKEN", lambda request: httpx2.Response(200), "not a Nightbot response URL"),
+        ]
+        for response_url, respond, reason in refusals:
+            with self.subTest(reason=reason), self.assertRaises(NightbotError) as raised:
+                await self.post(response_url, respond)
+            self.assertEqual(str(raised.exception), reason)
+
     async def test_a_failed_connection_is_raised(self) -> None:
         def fail(request: httpx2.Request) -> httpx2.Response:
             raise httpx2.ConnectError("connection refused", request=request)

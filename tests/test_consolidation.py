@@ -103,7 +103,9 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
     async def test_files_the_entry_the_memory_returns_and_marks_the_segment_as_digested(self) -> None:
         closed = self.segment(120, 110)
         self.segment(20, 1)
-        await self.consolidator().consolidate_once()
+        with self.assertLogs(_LOGGER, "INFO") as logs:
+            await self.consolidator().consolidate_once()
+        self.assertEqual(logs.output, [f"INFO:{_LOGGER}:{closed.file}: digested"])
         self.assertEqual(self.segments.digest_entries(), [f"entry of {closed.file.stem}"])
         self.assertEqual(self.segments.closed_segments_awaiting_digest(datetime.now(UTC)), [])
 

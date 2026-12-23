@@ -2,8 +2,8 @@
 
 ## Config
 
-- `config.toml`: `[chat]`, `[notes]`, `[answer]`, `[server]`, `[claude]`, `[backup]`, `[alerts]`
-- `prompts`: `instructions.md`, `knowledge_files/`
+- `config.toml`
+- `prompts/`
 
 ## Usage
 

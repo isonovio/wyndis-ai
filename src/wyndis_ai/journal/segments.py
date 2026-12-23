@@ -80,11 +80,16 @@ class Segments[Entry: Timestamped]:
         return existing[-1] if existing else self.start_segment(moment)
 
     def closed_segments_awaiting_digest(self, moment: datetime) -> list[Segment[Entry]]:
-        digested_until = read_text(self._digested_until_file).strip()
+        digested_until = self._digested_until()
         return [segment for segment in self.before(moment)[:-1] if segment.file.stem > digested_until]
 
     def live_segments(self, moment: datetime) -> list[Segment[Entry]]:
         return [*self.closed_segments_awaiting_digest(moment), *self.before(moment)[-1:]]
+
+    def finished_files(self, moment: datetime) -> list[Path]:
+        """The segments closed by `moment` that have been digested since."""
+        digested_until = self._digested_until()
+        return [segment.file for segment in self.before(moment)[:-1] if segment.file.stem <= digested_until]
 
     def digest_entries(self) -> list[str]:
         return _entries_in(read_text(self.digest_file))
@@ -96,6 +101,10 @@ class Segments[Entry: Timestamped]:
             if digest_entry.strip():
                 write_in_one_rename(self.digest_file, _with_entry(read_text(self.digest_file), digest_entry).encode())
             write_in_one_rename(self._digested_until_file, segment.file.stem.encode())
+
+    def _digested_until(self) -> str:
+        """The stem of the last digested segment, empty before the first."""
+        return read_text(self._digested_until_file).strip()
 
     @property
     def _segments_folder(self) -> Path:

@@ -1,3 +1,4 @@
+from datetime import timedelta
 from pathlib import Path
 
 from wyndis_ai.answer.log import AnswerLog
@@ -12,6 +13,7 @@ from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.backup.manifest import Manifest
 from wyndis_ai.state.backup.service import BackupService
 from wyndis_ai.state.folder import State
+from wyndis_ai.state.retention.service import RetentionService
 
 
 def state(config: Config) -> State:
@@ -50,3 +52,12 @@ def backup_service(config: Config) -> BackupService | None:
         manifest=Manifest.load(Path(config.data_dir) / "backup-manifest.json"),
         seconds_between_uploads=config.backup.minutes_between_uploads * 60,
     )
+
+
+def retention_service(config: Config) -> RetentionService | None:
+    """With a `[retention]` table, what deletes old chat and speech of every channel and old answers."""
+    if config.retention is None:
+        return None
+    chat = [chat_segments(config, channel) for channel in config.channels]
+    speech = [speech_segments(config, channel) for channel in config.channels]
+    return RetentionService(state(config), [*chat, *speech, answer_log(config)], timedelta(days=config.retention.days))

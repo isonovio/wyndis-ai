@@ -11,6 +11,7 @@ from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server.http import ServerConfig
 from wyndis_ai.sources.config import WebMirrorConfig
 from wyndis_ai.state.backup.config import BackupConfig
+from wyndis_ai.state.retention.config import RetentionConfig
 
 _LAYERS = """
 [chat]
@@ -73,6 +74,7 @@ class LoadConfigTests(unittest.TestCase):
         self.assertEqual(config.channels[0].reference_files, [])
         self.assertEqual(config.web_mirror, WebMirrorConfig(60))
         self.assertIsNone(config.backup)
+        self.assertIsNone(config.retention)
         self.assertIsNone(config.alerts)
 
     def test_reads_every_layer_table(self) -> None:
@@ -124,6 +126,10 @@ minutes_between_refreshes = 1440
         config = self.load(_ONE_CHANNEL + "[backup]\nminutes_between_uploads = 0.5\n")
         self.assertEqual(config.backup, BackupConfig(0.5))
 
+    def test_a_retention_table_turns_the_retention_on(self) -> None:
+        self.assertEqual(self.load(_ONE_CHANNEL + "[retention]\n").retention, RetentionConfig(30))
+        self.assertEqual(self.load(_ONE_CHANNEL + "[retention]\ndays = 7\n").retention, RetentionConfig(7))
+
     def test_channel_finds_by_name(self) -> None:
         config = self.load(_ONE_CHANNEL)
         self.assertIs(config.channel("alice"), config.channels[0])
@@ -153,8 +159,8 @@ minutes_between_refreshes = 1440
                 self.load(_ONE_CHANNEL.replace(table, f"{table}\n{setting}"))
         backup, web_mirror = "[backup]\nminutes_between_uploads = 0\n", "[web_mirror]\nminutes_between_refreshes = 0\n"
         server_and_claude = ("[server]\nport = 0\n", "[server]\nport = 70000\n", '[claude]\neffort = "extreme"\n')
-        alerts = "[alerts]\nminutes_between_repeats = 0\n"
-        for table in (*server_and_claude, backup, web_mirror, alerts):
+        alerts, retention = "[alerts]\nminutes_between_repeats = 0\n", "[retention]\ndays = 0\n"
+        for table in (*server_and_claude, backup, web_mirror, alerts, retention):
             with self.subTest(table=table), self.assertRaises(ValueError):
                 self.load(table + _ONE_CHANNEL)
 

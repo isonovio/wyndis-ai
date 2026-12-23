@@ -9,7 +9,7 @@ from wyndis_ai.assembly.channel import channel_service
 from wyndis_ai.assembly.job import Job
 from wyndis_ai.assembly.sources import keep_mirroring_web_pages, web_pages
 from wyndis_ai.assembly.speech import transcriber
-from wyndis_ai.assembly.state import backup_service
+from wyndis_ai.assembly.state import backup_service, retention_service
 from wyndis_ai.assembly.stream import twitch
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.config import Config
@@ -44,6 +44,8 @@ async def assemble(config: Config) -> AsyncGenerator[Service]:
         jobs.append(partial(keep_serving_answers, config, [channel.answer_service for channel in channels]))
         if web_pages(config.channels):
             jobs.append(partial(keep_mirroring_web_pages, config))
+        if retention := retention_service(config):
+            jobs.append(retention.keep_deleting)
         if alerts:
             jobs.append(alerts.keep_posting)
         yield Service(jobs, backup_service(config))

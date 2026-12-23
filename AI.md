@@ -64,13 +64,13 @@ code.
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from its own
 layer or lower ones. Lowest first: `utils`, text helpers for prompts and replies; `core`, the
 channel and the Twitch user; `client`, the outside world; `state`, the state folder with its paths,
-lock and file helpers, its backup and merges into it; `journal`, `notes`, `records` and `sources`,
-the file structures the bot remembers in, the lines written into its segments and the files its
-prompts are given, web pages included; the services `chat`, `speech` and `answer`; then `server`,
-whose `ask` route sits above its generic `http` module, then `config`, `assembly`, `supervisor` and
-`cli`, each above the one before. Packages in one layer never import each other. `lint-imports`
-checks this in `mise run test`, with the contract in `pyproject.toml`. Each layer owns the config
-class for its own table; `journal` owns the one that `[chat]` and `[speech]` share.
+lock and file helpers, its backup, its retention and merges into it; `journal`, `notes`, `records`
+and `sources`, the file structures the bot remembers in, the lines written into its segments and the
+files its prompts are given, web pages included; the services `chat`, `speech` and `answer`; then
+`server`, whose `ask` route sits above its generic `http` module, then `config`, `assembly`,
+`supervisor` and `cli`, each above the one before. Packages in one layer never import each other.
+`lint-imports` checks this in `mise run test`, with the contract in `pyproject.toml`. Each layer
+owns the config class for its own table; `journal` owns the one that `[chat]` and `[speech]` share.
 
 ### `utils`: text helpers for prompts and replies
 
@@ -87,13 +87,13 @@ class for its own table; `journal` owns the one that `[chat]` and `[speech]` sha
 
 - `channel`: `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
   (`https://www.twitch.tv/<login>`), `knowledge_files` (at least one source, for every prompt),
-  `reference_files` (sources for the answer prompt only, none by default) and `timezone` (IANA name,
-  default `UTC`). A source is a path, or the `https://` address of a web page without spaces, quotes
-  or angle brackets; a source with any other `://` is refused, and `is_web_address(source)` is
-  whether it starts with `https://`. `zone_info` is the `ZoneInfo`, `twitch_login` the lower-case
-  login from the URL and `sources` both lists in order. `resolved_against(folder)` is the channel
-  with each path among its sources joined to the folder and each web address kept. Reading a source
-  is not done here but by `sources.reader`.
+  `reference_files` (sources for the answer prompt only) and `timezone` (IANA name). A source is a
+  path, or the `https://` address of a web page without spaces, quotes or angle brackets; a source
+  with any other `://` is refused, and `is_web_address(source)` is whether it starts with
+  `https://`. `zone_info` is the `ZoneInfo`, `twitch_login` the lower-case login from the URL and
+  `sources` both lists in order. `resolved_against(folder)` is the channel with each path among its
+  sources joined to the folder and each web address kept. Reading a source is not done here but by
+  `sources.reader`.
 - `twitch_user`: `TwitchUser` is an account: `id`, which stays the same when it is renamed, `name`,
   the login, and `display_name`, the name shown in chat. It is the author of a chat message and the
   asker of a question, and `wyndis-api` sends the same three fields. A `Viewer` in the notes is not
@@ -116,16 +116,16 @@ They know nothing of segments, channels or prompts.
   `AudioChunk(started_at, mpeg_ts)`: the whole 188-byte packets that arrive within the time, stamped
   with the moment the first of them was read. A packet cut off at the end opens the next chunk. It
   returns `None` once the stream has ended. Leaving the context stops Streamlink.
-- `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` holds `model` (default
-  `claude-opus-5-5`) and `effort` (default `low`). `Claude.from_environment(config)` builds the
-  client from the machine's credentials; `send_message(system_blocks, cached_user_blocks,
-  uncached_user_block)` returns a `ClaudeResponse`: the text, the model that served it, the stop
-  reason and the token counts (uncached input, cache read, cache write, output). The last system
-  block and the last cached user block each end a cached prefix that is kept for one hour. Given a
-  `reply_schema`, it asks the API to hold the reply to that JSON schema, and the text is then a JSON
-  document. `refresh_cache(system_blocks, cached_user_blocks)` sends the same blocks with
-  `max_tokens` 0, which restarts their hour, `CACHE_LIFETIME`, without a reply. Every SDK failure,
-  missing credentials included, is raised as `ClaudeError`.
+- `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` is the `[claude]` table:
+  `model` and `effort`. `Claude.from_environment(config)` builds the client from the machine's
+  credentials; `send_message(system_blocks, cached_user_blocks, uncached_user_block)` returns a
+  `ClaudeResponse`: the text, the model that served it, the stop reason and the token counts
+  (uncached input, cache read, cache write, output). The last system block and the last cached user
+  block each end a cached prefix that is kept for one hour. Given a `reply_schema`, it asks the API
+  to hold the reply to that JSON schema, and the text is then a JSON document.
+  `refresh_cache(system_blocks, cached_user_blocks)` sends the same blocks with `max_tokens` 0,
+  which restarts their hour, `CACHE_LIFETIME`, without a reply. Every SDK failure, missing
+  credentials included, is raised as `ClaudeError`.
 - `claude_cache`: `CacheKeeper(name, claude, is_wanted)` keeps the last blocks it was given in
   Claude's cache for as long as `is_wanted()` says so; it knows nothing of channels or prompts, and
   the name is only for its warnings. `keep(system_blocks, cached_user_blocks, read_at)` replaces
@@ -189,7 +189,7 @@ They know nothing of segments, channels or prompts.
   raised on one line, with the status first where there is one. The token is left out of
   the client's text form.
 
-### `state`: the state folder, its backup and merges into it
+### `state`: the state folder, its backup, its retention and merges into it
 
 - `folder`: `State(root)` is a folder that holds a program's state. It only resolves paths: how each
   file is read and written is up to the code that owns it. It holds two kinds of files. A state
@@ -257,8 +257,16 @@ They know nothing of segments, channels or prompts.
     never been saved. With a saved manifest, a bucket that cannot be listed is logged as an error
     and nothing is restored. `keep_uploading()` sleeps and uploads. A failed upload or deletion is
     logged and left for a later pass.
-  - `config`: `BackupConfig` is the optional `[backup]` table: `minutes_between_uploads` (default
-    5). The table being there is what turns the backup on.
+  - `config`: `BackupConfig` is the `[backup]` table: `minutes_between_uploads`. The table being
+    there is what turns the backup on.
+- `retention`: the deletion of old files, one job for every kind of file.
+  - `service`: `RetentionService(state, owners, time_to_keep)` knows nothing of what the files hold.
+    An owner of files takes part by having `finished_files(moment)`, the `FileOwner` protocol: its
+    files that were complete by the moment and that nothing reads any more. `delete_old_files(now)`
+    asks each owner for those of `time_to_keep` ago and deletes them with `State.delete` under the
+    state's lock, logging each. `keep_deleting()` does so at once and then once a day.
+  - `config`: `RetentionConfig` is the `[retention]` table: `days`. The table being there is what
+    turns the deletion on.
 
 ### `sources`: the files a prompt is given
 
@@ -281,8 +289,7 @@ assembly makes the mirror's refreshes a job of their own.
   copy as it was, so the last good text stays. `fetch_missing()` does the same for the addresses
   without a copy only. `keep_refreshing()` refreshes, sleeps and repeats, so the first refresh comes
   at once.
-- `config`: `WebMirrorConfig` is the optional `[web_mirror]` table: `minutes_between_refreshes`
-  (default 60).
+- `config`: `WebMirrorConfig` is the `[web_mirror]` table: `minutes_between_refreshes`.
 
 ### `notes`: dated statements per subject
 
@@ -309,8 +316,8 @@ through `render_notes`.
   under `topic <name>`, by name, then the notes of the given viewers under `viewer <name>`, with
   the name and in the order the mapping gives; a subject without notes is left out. Nothing in it
   depends on the question, so it stays the same until notes are written.
-- `config`: `NotesConfig` is the `[notes]` table: `instructions_file` (required).
-  `resolved_against(folder)` joins the file to the folder.
+- `config`: `NotesConfig` is the `[notes]` table: `instructions_file`. `resolved_against(folder)`
+  joins the file to the folder.
 
 ### `journal`: segments of timestamped entries and their digest
 
@@ -326,6 +333,7 @@ through `render_notes`.
   is none. The closed segments are all listed ones except the newest:
   `closed_segments_awaiting_digest(moment)` lists those after the last digested one, and
   `live_segments(moment)` is those followed by the newest listed segment.
+  `finished_files(moment)` is the files of the other closed ones, those already digested.
   `digest_entries()` returns the entries of the digest file, read with `read_text`, split at
   blank lines, oldest first. `record_digest_of(segment, digest_entry)` appends the entry, when
   there is one, and marks the segment and every older one as digested; it rewrites both files in
@@ -355,8 +363,8 @@ through `render_notes`.
   sources: a segment may be closed when its last entry is at least the quiet period old and the
   channel is known to be offline. `channel_is_offline` is a function the assembly hands in.
 - `config`: `JournalConfig` is the shape of the `[chat]` and the `[speech]` table:
-  `digest_instructions_file` (required), `minutes_between_checks` (default 60) and `quiet_minutes`
-  (default 5). `resolved_against(folder)` joins the file to the folder.
+  `digest_instructions_file`, `minutes_between_checks` and `quiet_minutes`.
+  `resolved_against(folder)` joins the file to the folder.
 
 ### `records`: the lines of chat and speech segments
 
@@ -474,7 +482,7 @@ through `render_notes`.
   channel, the asker as a `TwitchUser`, the question, a `ModelResponse` if there was one (the
   model's unfiltered text, the model, the stop reason and the token counts), the chat message and
   any error. The record names its own fields, so a change in the Claude client leaves the saved
-  format alone.
+  format alone. `finished_files(moment)` is the files of the UTC days that had ended by the moment.
 - `service`: `AnswerService` answers for one channel, which it holds. `answer(asker, question_text,
   response_url)` composes the prompt with what the channel's `StreamWatch` knows, asks Claude,
   sanitises the answer against the prompt's trusted texts, posts it through Nightbot when anything
@@ -482,10 +490,9 @@ through `render_notes`.
   It never raises for a Claude or Nightbot failure; it logs and records it. Once the day's records
   reach `max_answers_per_day` it answers nothing more that day; the services of all channels count
   the same log, so the limit is one for the whole bot.
-- `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
-  `max_digest_characters` (default 100000), which bounds the speech digests and the chat
-  digests each on their own, and `max_answers_per_day` (default 200). `resolved_against(folder)`
-  joins the file to the folder.
+- `config`: `AnswerConfig` is the `[answer]` table: `instructions_file`, `max_digest_characters`,
+  which bounds the speech digests and the chat digests each on their own, and `max_answers_per_day`.
+  `resolved_against(folder)` joins the file to the folder.
 
 ### `alerts`: warnings and errors, posted to Discord
 
@@ -498,27 +505,27 @@ through `render_notes`.
   ends; then it posts what is due and, when an error ended the block, `stopped by` with that error.
   `keep_posting()` posts `started` and what is due at once, and then what is due every minute. A
   failed post is a warning too, and what it held is posted at a later check.
-- `config`: `AlertsConfig` is the optional `[alerts]` table: `minutes_between_repeats` (default 60).
+- `config`: `AlertsConfig` is the `[alerts]` table: `minutes_between_repeats`. The table being there
+  is what turns the alerts on.
 
 ### `server`, `config`, `assembly`, `supervisor` and `cli`
 
 - `server.http`: what any route needs and nothing about one. `ServerConfig` is the `[server]` table:
-  `port` (default 8080). `create_app(routes)` returns a Starlette app with those routes, and
-  `keep_serving(app, port)` serves it with Hypercorn on `[::]:<port>` until it is cancelled, then
-  lets requests and their background work in progress finish, for up to Hypercorn's 3 seconds.
+  `port`. `create_app(routes)` returns a Starlette app with those routes, and `keep_serving(app,
+  port)` serves it with Hypercorn on `[::]:<port>` until it is cancelled, then lets requests and
+  their background work in progress finish, for up to Hypercorn's 3 seconds.
 - `server.ask`: `ask_route(answer_services)` is `POST /ask`, over the `AnswerService` of each
   channel. It decodes the body, which names the channel by its Twitch login, finds that channel's
   service ignoring case, and replies 202 at once; the answer is produced in a background task after
   the response has been sent. The body is the route's own record, apart from the answer's
   `Question`: it is the wire shape of this one endpoint.
 - `config`: `Config` is the whole file, decoded by `msgspec.toml.decode(..., type=Config)`:
-  `data_dir` (default `.`), the required `[chat]`, `[speech]`, `[notes]` and `[answer]` tables, the
-  optional `[server]`, `[claude]`, `[web_mirror]`, `[backup]` and `[alerts]` tables, and
-  `[[channels]]`, whose names and URLs must be unique ignoring case. `load_config(file)` joins
-  `data_dir` to the folder of the config file and has each table and channel resolve its own paths
-  against it, so it names none of their fields. `Config.channel(name)` finds a channel or raises
-  `ValueError`. The config says where the data folder is, not how it is laid out or how the service
-  is built from it.
+  `data_dir`, one table for each part that has settings, and `[[channels]]`, whose names and URLs
+  must be unique ignoring case. A setting's default is in the class of its table and nowhere else.
+  `load_config(file)` joins `data_dir` to the folder of the config file and has each table and
+  channel resolve its own paths against it, so it names none of their fields. `Config.channel(name)`
+  finds a channel or raises `ValueError`. The config says where the data folder is, not how it is
+  laid out or how the service is built from it.
 - `assembly`: builds the service from the config, for `run` and for the one-shot commands, one
   module for each package it builds things of, then one for a whole channel and one for the whole
   service. Each keeps its own timeouts and intervals.
@@ -528,6 +535,9 @@ through `render_notes`.
     `answer_log` in `answers` and `web_mirror` in `web-mirror`. `backup_service(config)` is, with a
     `[backup]` table, the state's `BackupService` on storage from the environment, its manifest at
     `<data_dir>/backup-manifest.json`, beside the state; without one it is `None`.
+    `retention_service(config)` is, with a `[retention]` table, the `RetentionService` over every
+    channel's chat and speech segments and the answer log; without one it is `None`. A new kind of
+    file joins by its `finished_files` and its place in that list.
   - `sources`: `sources(config)` on the web mirror, `knowledge_reader(config, channel)`, which reads
     a channel's knowledge as it is at each call, `web_pages(channels)`, every web address among the
     channels' sources, each once, `web_mirror_service(config, channels)`, an async context manager
@@ -562,11 +572,11 @@ through `render_notes`.
   - `service`: `assemble(config)` is an async context manager that yields a `Service`: its `jobs`
     and its `backup`. It builds the `ChannelService` of each channel; the jobs are theirs, then the
     one that takes questions, given their answer services, and, when there are web pages, the
-    mirroring job and, with an `[alerts]` table, the one that posts the alerts. The channels share
-    one `Claude`, one `transcriber()`, one `nightbot()` and one `twitch()`, which `assemble` keeps
-    open while the service runs; without the variables of one of them it raises before anything is
-    built. The alerts are opened first and closed last, so they report a refusal to start, a crash
-    and what the last upload logs.
+    mirroring job, with a `[retention]` table the one that deletes old files and, with an `[alerts]`
+    table, the one that posts the alerts. The channels share one `Claude`, one `transcriber()`, one
+    `nightbot()` and one `twitch()`, which `assemble` keeps open while the service runs; without the
+    variables of one of them it raises before anything is built. The alerts are opened first and
+    closed last, so they report a refusal to start, a crash and what the last upload logs.
 - `supervisor`: `run_service(config)` assembles the service and runs its jobs until a stop signal.
   With a backup, missing files are restored before any job starts, `keep_uploading` runs as one more
   job, and one more upload follows after every job has stopped; a restore that raises ends
@@ -599,12 +609,14 @@ through `render_notes`.
 
 ### Files outside the package
 
-- `config.toml`: the production configuration, in git because it holds no secrets. Its `data_dir` is
-  `data/`, which is ignored by git. The channels `qiyarah` and `nayomy` list the archive site's
-  `summary.txt` among their `reference_files`. `wyndmeer` is the test channel, for trying a change
-  in a real chat; it leaves the summary out, which makes a question there cost a fraction.
-  `wyndis-api` lists the same three channels. Its `[backup]` and `[alerts]` tables are empty, which
-  turns both on with the default intervals.
+- `config.toml`: the production configuration, in git because it holds no secrets. It is the list of
+  every table there is, by category: first the service's administration, then what the bot is made
+  of, then the channels. An empty table takes the defaults of its class. Without its table the
+  backup, the retention or the alerts would be off; the other empty ones change nothing. Its
+  `data_dir` is `data/`, which is ignored by git. The channels `qiyarah` and `nayomy` list the
+  archive site's `summary.txt` among their `reference_files`. `wyndmeer` is the test channel, for
+  trying a change in a real chat; it leaves the summary out, which makes a question there cost a
+  fraction. `wyndis-api` lists the same three channels.
 - `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
   notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
   channels; list shared files first to keep the common part of the prompt at the front. The
@@ -707,13 +719,11 @@ through `render_notes`.
 - `digest.md` holds one entry per digested segment that had something worth keeping, oldest
   first, separated by blank lines. An entry is the local period it covers on its first line
   and the model's lines after it.
-- Segments are digested in order, and `digested-until.txt` holds the name of the last one
-  done. A digested segment stays where it is. Moving it was considered and dropped: the backup
-  never deletes, so the old copy would stay in the bucket and a restore would bring the
-  segment back as one still awaiting its digest.
+- Segments are digested in order, and `digested-until.txt` holds the name of the last one done. A
+  digested segment stays where it is until retention deletes it.
 - A view at a past moment treats the segment open at that moment as live even if it has been
-  digested since. The digest is read as it exists on disk now, so a replay of a past moment
-  can also show entries written after it.
+  digested since. The digest is read as it exists on disk now, so a replay of a past moment can also
+  show entries written after it. A moment longer ago than the retention finds no chat or speech.
 - One chat-downloader child process per channel runs continuously, live or offline, appending JSONL
   to the channel's open segment. It is restarted when it exits.
 - On every check, per channel, the open segment is closed when three things hold: it has chat
@@ -732,7 +742,7 @@ through `render_notes`.
   the step, and the model is then shown the statements already filed.
 - Both requests are one-offs, so their chat is sent uncached; only the instructions and the
   channel notes sit behind a cache breakpoint.
-- The Memory section below holds the rest of the agreed design: notes, retention and review.
+- The Memory section below holds the rest of the design: notes, retention and review.
 
 ### Prompt
 
@@ -835,9 +845,8 @@ through `render_notes`.
 
 ### Model
 
-- Claude through the official SDK: `claude-opus-5-5` at low effort by default, both set in the
-  `[claude]` table. `client/claude` is the only vendor-specific module, so the vendor can be
-  swapped there.
+- Claude through the official SDK: the model and its effort are settings of the `[claude]` table.
+  `client/claude` is the only vendor-specific module, so the vendor can be swapped there.
 - One request per question, with no tools: `system_blocks` become the system prompt,
   `context_blocks` and then `question_block` become one user message. Two cache breakpoints: the
   last system block and the last context block. The question is never cached.
@@ -882,9 +891,10 @@ through `render_notes`.
   hours into one.
 - Twice the archive adds about 50 cents a stream at 20 questions and twice the notes 12
   cents, so both go in whole.
-- Beside the questions: the digest and notes requests read a closed stream's chat and speech
-  once, about 25 cents a stream. The transcription is about $4.50 a month for both
-  channels on Cloudflare, at 150 audio hours, beside the fee of its paid plan.
+- Beside the questions: the digest and notes requests read a closed stream's chat and speech once,
+  about 40 cents a stream (measured on six streams of 3.4 hours and 800 messages on average). The
+  transcription is about $4.50 a month for both channels on Cloudflare, at 150 audio hours, beside
+  the fee of its paid plan.
 
 ### Backup
 
@@ -937,12 +947,7 @@ through `render_notes`.
   after every pass that uploaded something; Fly stops the machine 60 seconds after SIGTERM, the
   `kill_timeout` in `fly.toml`, which bounds the upload at shutdown.
 
-### Memory (agreed, partly built)
-
-Built so far: the one digest file per channel, the privacy rule in the answer and digest
-instructions, the filter on answers, digest entries and statements, notes written when a segment
-closes, notes in the answer prompt and the merge of a review. The review's `mise` tasks are written
-too. Not built: retention.
+### Memory
 
 - Three layers per channel. Live chat is the open segment, read word for word. The digest is one
   file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
@@ -995,15 +1000,13 @@ too. Not built: retention.
   filter on answers and digest entries.
 - A personal detail about someone that came from another person is not passed on, in answers as
   in notes.
-- Open: the answer log keeps each question and the model's unfiltered text, and nothing deletes
-  it yet.
-- Retention is deferred to the backlog: the files are small today. The idea stays as follows.
-  A digested segment is deleted 30 days after its digest, which leaves time to redo
-  a digest after a prompt fix. Digest entries older than 30 days leave `digest.md` for an
-  archive file the bot never reads, and are deleted from there after another 30 days. Every
-  deletion happens on disk and in the bucket, and is always an explicit act of the code that
-  owns the file. The backup never infers one from a missing file, so a folder removed by
-  accident cannot empty the bucket.
+- Retention: a chat or speech segment is deleted 30 days after it was closed, once it has been
+  digested, which leaves time to redo a digest after a prompt fix. A day of the answer log, which
+  holds each question and the model's unfiltered text, is deleted 30 days after it ended. Digests
+  and notes are kept: they are short, already filtered, and what the bot remembers by. A segment
+  that could not be digested is kept however old it is, and so is the newest one. Every deletion
+  happens on disk and in the bucket, and only for files that their owner names. The backup never
+  infers one from a missing file, so a folder removed by accident cannot empty the bucket.
 - There is no command to forget a viewer: their notes file is removed by hand, in a review. Their
   raw chat ages out with the segments.
 - Review is optional and goes over `fly ssh`, so the disk stays the one source of truth. A pull
@@ -1037,10 +1040,9 @@ too. Not built: retention.
   that a file was removed. Dropping the volume, so that every start restores from the bucket, was
   dropped too: a hard crash would lose up to an upload interval, and Fly does not document whether
   files outside a volume survive a stop and start.
-- Not yet confirmed by the user, and so the assistant's defaults: both 30-day figures, and that
-  the bot may use what it knows about a viewer to be friendly and relevant but does not recite
-  it when another viewer asks. The second is in the answer instructions, under Private
-  details.
+- Not yet confirmed by the user, and so the assistant's default: the bot may use what it knows about
+  a viewer to be friendly and relevant but does not recite it when another viewer asks. This is in
+  the answer instructions, under Private details.
 - Considered and dropped: rewriting the notes on a timer, because a rewritten base drifts and
   lets planted claims settle; trimming notes by age; keeping notes in git, where personal
   details would stay in history and nobody could be forgotten; and consolidating on the
@@ -1248,6 +1250,19 @@ too. Not built: retention.
   23,600 input tokens; one of 3 h 5 min was 185 lines, 93,500 characters and 36,600 tokens. A
   request took 7 to 14 s, wrote 600 to 1,300 output tokens and cost 12 and 17 cents. Every reply
   ended normally. The entries were 280 to 340 words in 9 to 10 lines.
+- Models compared on digests and notes (December 2026, three November days of both channels, 20.6
+  stream hours and 4,900 chat messages, 18 requests a model through `ChatMemory` and `SpeechMemory`
+  with the real instructions). Cost per stream, wrong claims in the twelve digests, things missing
+  from them, and statements filed: `claude-opus-5-5` low 39 cents, 11, 21, 83; `claude-opus-5-6` low
+  41 cents, 3, 11, 94; `claude-sonnet-5-6` low 21 cents, 7, 35, 77; `claude-haiku-5-5` low 1 cent,
+  44, 58, 39, and at medium 1 cent, 42, 61, 52. At high effort Haiku ran into the limit of 4,096
+  output tokens in 8 of 18 replies. `claude-opus-5-6` checked every claim against its source without
+  knowing the writer. It favoured its own kind: all three statements it called wrong in Sonnet's
+  notes were right when looked up by hand, and it passed one wrong statement of each Opus model
+  about the same viewer. `claude-sonnet-5-6` as a second checker, with the channel notes and without
+  Haiku, found in the six chat digests 5, 2 and 1 wrong claims and 11, 5 and 13 things missing, and
+  2, 1 and 1 wrong statements, for Opus 5.5, Opus 5.6 and Sonnet 5.6. The speech digests have only
+  the first check. Not compared: answers.
 - Live check of speech in answers on `claude-opus-5-5` at low effort (December 2026, ten questions
   through `AnswerService` on a scratch folder, nothing posted): the first 37 minutes of an existing
   transcript of one of the channels as live speech, five made-up chat lines among it and one made-up
@@ -1591,10 +1606,12 @@ too. Not built: retention.
 - Real refresh of a scratch mirror from the archive site: the summary, 68,000 characters in
   400 lines, was saved as one file; an address the site does not have gave a 404 warning
   and no file; a second refresh found the same text and wrote nothing.
-- Prices per million tokens (docs, December 2026). `claude-opus-5-5`: input $4, 5-minute cache
-  write $5, 1-hour write $8, cache read $0.20, output $20. `claude-sonnet-5-5`: half of each.
-  `claude-haiku-5-5`: $0.10, $0.125, $0.20, $0.01 and $0.50, and five times those for a
-  request whose prompt is over 100,000 tokens, cached tokens included.
+- Prices per million tokens (docs, December 2026). `claude-opus-5-5`: input $4, 5-minute cache write
+  $5, 1-hour write $8, cache read $0.20, output $20. `claude-sonnet-5-5`: half of each.
+  `claude-haiku-5-5`: $0.10, $0.125, $0.20, $0.01 and $0.50, and five times those for a request
+  whose prompt is over 100,000 tokens, cached tokens included. `claude-opus-5-6` and
+  `claude-sonnet-5-6` cost what the 5.5 models do; `claude-opus-5-6` works only on an account whose
+  requests Anthropic keeps for 30 days.
 - Sizes measured with the API's token counter in December 2026; the three models above count
   alike. The instructions plus one channel's notes are 1,659 tokens. The 2026 transcripts,
   578 streams and 1,711 hours, hold 6,000 words, 29,000 characters and 1,000 Whisper segments

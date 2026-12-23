@@ -13,6 +13,7 @@ from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server.http import ServerConfig
 from wyndis_ai.sources.config import WebMirrorConfig
 from wyndis_ai.state.backup.config import BackupConfig
+from wyndis_ai.state.retention.config import RetentionConfig
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class Config:
     claude: ClaudeConfig = ClaudeConfig()
     web_mirror: WebMirrorConfig = WebMirrorConfig()
     backup: BackupConfig | None = None
+    retention: RetentionConfig | None = None
     alerts: AlertsConfig | None = None
 
     def __post_init__(self) -> None:

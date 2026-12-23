@@ -9,5 +9,4 @@ Steps in order; each is one reviewable change with its own check.
 ## Backlog
 
 - [ ] Digest backfill from the existing VOD transcripts, written locally and added with `memory:push`; needs their location and how far back to go
-- [ ] Retention: delete chat and speech segments some time after they are digested, on disk and in the bucket; decide that time, and what the answer log keeps and for how long
 - [ ] A heartbeat to Healthchecks.io, for when the service is down altogether; decide after a week of alerts

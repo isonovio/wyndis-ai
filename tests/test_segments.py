@@ -96,6 +96,20 @@ class SegmentsTests(unittest.TestCase):
         self.segments.record_digest_of(second, "second")
         self.assertEqual(self.segments.closed_segments_awaiting_digest(minute_after_start(240)), [waiting])
 
+    def test_finished_files_are_the_digested_segments_closed_by_the_moment(self) -> None:
+        first, second, waiting = self.write(0), self.write(60), self.write(120)
+        self.write(180)
+        self.assertEqual(self.segments.finished_files(minute_after_start(240)), [])
+        self.segments.record_digest_of(second, "second")
+        self.assertEqual(self.segments.finished_files(minute_after_start(240)), [first.file, second.file])
+        self.assertEqual(self.segments.finished_files(minute_after_start(119)), [first.file])
+        self.segments.record_digest_of(waiting, "third")
+        self.assertEqual(self.segments.finished_files(minute_after_start(59)), [])
+
+    def test_the_newest_segment_is_never_finished_even_if_it_has_been_digested(self) -> None:
+        self.write(0, digest="summary")
+        self.assertEqual(self.segments.finished_files(minute_after_start(60)), [])
+
     def test_digest_entries_are_what_was_recorded_oldest_first_without_the_empty_ones(self) -> None:
         self.write(0, digest="2026-12-19 20:00 to 20:30\nfirst\n")
         self.write(60, digest="\n")

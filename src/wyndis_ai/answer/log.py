@@ -45,5 +45,10 @@ class AnswerLog:
         file = self._file_for(utc_day)
         return len(file.read_bytes().splitlines()) if file.exists() else 0
 
+    def finished_files(self, moment: datetime) -> list[Path]:
+        """The UTC days that had ended by `moment`."""
+        unfinished = self._file_for(moment.astimezone(UTC).date())
+        return sorted(file for file in self.root.glob("*.jsonl") if file < unfinished)
+
     def _file_for(self, utc_day: date) -> Path:
         return self.folder.file(f"{utc_day}.jsonl")

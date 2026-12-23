@@ -63,3 +63,12 @@ class AnswerLogTests(unittest.TestCase):
         self.log.append(_record(datetime(2026, 12, 20, 9, 0, tzinfo=UTC)))
         self.assertEqual(self.log.count_on(date(2026, 12, 19)), 2)
         self.assertEqual(self.log.count_on(date(2026, 12, 20)), 1)
+
+    def test_finished_files_are_the_utc_days_that_had_ended_by_the_moment(self) -> None:
+        self.assertEqual(self.log.finished_files(datetime(2026, 12, 21, tzinfo=UTC)), [])
+        for day in (20, 18, 19):
+            self.log.append(_record(datetime(2026, 12, day, 21, 10, tzinfo=UTC)))
+        ended = [self.log.root / "2026-12-18.jsonl", self.log.root / "2026-12-19.jsonl"]
+        self.assertEqual(self.log.finished_files(datetime(2026, 12, 20, 23, 59, tzinfo=UTC)), ended)
+        one_hour_ahead = timezone(timedelta(hours=1))
+        self.assertEqual(self.log.finished_files(datetime(2026, 12, 20, 0, 30, tzinfo=one_hour_ahead)), ended[:1])

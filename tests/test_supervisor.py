@@ -36,6 +36,7 @@ from wyndis_ai.server.http import ServerConfig
 from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.backup.config import BackupConfig
 from wyndis_ai.state.folder import State
+from wyndis_ai.state.retention.config import RetentionConfig
 from wyndis_ai.supervisor import run_service
 
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
@@ -237,6 +238,32 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mirrored, [self.state.root / "web-mirror"])
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
+
+    async def test_with_retention_it_deletes_old_chat_speech_and_answers_from_the_disk_and_the_backup(self) -> None:
+        self.back_up_every(minutes=60)
+        self.config = replace(self.config, retention=RetentionConfig(days=30))
+        today = datetime.now(UTC)
+        long_ago, lately = today - timedelta(days=60), today - timedelta(days=31)
+        folders = [f"{source}/{name}" for source in ("chat", "speech") for name in ("alice", "bob")]
+        for folder in folders:
+            segments = Segments(self.state.folder(folder), SpeechEntry.parse)
+            old = segments.start_segment(long_ago)
+            segments.start_segment(lately)
+            segments.record_digest_of(old, "They won.")
+        self.write(f"answers/{long_ago.date()}.jsonl")
+        self.write(f"answers/{today.date()}.jsonl")
+        for path in self.state.paths():
+            await self.storage.upload_file(self.state.file_of(path), path)
+        service = await self.start()
+        os.kill(os.getpid(), signal.SIGTERM)
+        async with asyncio.timeout(10):
+            await service
+        kept = [f"answers/{today.date()}.jsonl"]
+        for folder in folders:
+            kept += [f"{folder}/digest.md", f"{folder}/digested-until.txt"]
+            kept.append(f"{folder}/segments/{lately:%Y%m%dT%H%M%SZ}.jsonl")
+        self.assertEqual(self.state.paths(), sorted(kept))
+        self.assertEqual(await self.stored_keys(), sorted(kept))
 
     async def test_with_a_backup_it_restores_before_capturing_and_uploads_after_stopping(self) -> None:
         self.back_up_every(minutes=60)

@@ -9,11 +9,13 @@ from chat_samples import chat_line, chat_message_at, minute_after_start
 from config_samples import CONFIG
 from wyndis_ai.cli.app import app
 from wyndis_ai.client.claude import ClaudeResponse
+from wyndis_ai.client.web import WebError
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.records.chat import parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
-from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.folder import State
+
+_ARCHIVE = "https://archive.example/summary.txt"
 
 
 class ReplayTests(unittest.TestCase):
@@ -67,14 +69,25 @@ class ReplayTests(unittest.TestCase):
         notes_block = f"=== context 1/2\n<community_notes>\n{statements}\n</community_notes>\n"
         self.assertIn(f"{notes_block}=== context 2/2\n<chat_and_speech", output)
 
-    def test_prints_the_mirrored_copy_of_a_reference_page_as_the_first_context_block(self) -> None:
-        url = "https://archive.example/summary.txt"
-        self.config.write_text(CONFIG + f'reference_files = ["{url}"]\n', "utf-8")
-        self.assertIn("=== context 1/1\n<chat_and_speech", self.replay("--at", "2026-12-19T20:10").output)
-        WebMirror(self.state.folder("web-mirror")).save(url, "2026-12-19 Alpha 2-1 Beta\n")
-        output = self.replay("--at", "2026-12-19T20:10").output
-        reference = f'=== context 1/2\n<reference source="{url}">\n2026-12-19 Alpha 2-1 Beta\n</reference>\n'
-        self.assertIn(f"{reference}=== context 2/2\n<chat_and_speech", output)
+    def replay_with_a_reference_page(self, fetch_text: AsyncMock) -> Result:
+        self.config.write_text(CONFIG + f'reference_files = ["{_ARCHIVE}"]\n', "utf-8")
+        with patch("wyndis_ai.client.web.Web.fetch_text", fetch_text):
+            return self.replay("--at", "2026-12-19T20:10")
+
+    def test_fetches_a_reference_page_without_a_copy_once_and_prints_it_as_the_first_context_block(self) -> None:
+        fetch_text = AsyncMock(return_value="2026-12-19 Alpha 2-1 Beta\n")
+        reference = f'=== context 1/2\n<reference source="{_ARCHIVE}">\n2026-12-19 Alpha 2-1 Beta\n</reference>\n'
+        for _ in range(2):
+            output = self.replay_with_a_reference_page(fetch_text).output
+            self.assertIn(f"{reference}=== context 2/2\n<chat_and_speech", output)
+        fetch_text.assert_awaited_once_with(_ARCHIVE)
+
+    def test_a_reference_page_that_cannot_be_fetched_is_left_out_with_a_warning(self) -> None:
+        with self.assertLogs("wyndis_ai", "WARNING") as logs:
+            result = self.replay_with_a_reference_page(AsyncMock(side_effect=WebError(f"{_ARCHIVE}: 503")))
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("=== context 1/1\n<chat_and_speech", result.output)
+        self.assertEqual([record.getMessage() for record in logs.records], [f"not fetched: {_ARCHIVE}: 503"])
 
     def test_a_moment_with_an_offset_is_taken_as_given(self) -> None:
         result = self.replay("--at", "2026-12-19T19:10:00+00:00")

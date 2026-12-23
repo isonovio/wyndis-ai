@@ -274,8 +274,9 @@ assembly makes the mirror's refreshes a job of their own.
 - `web_mirror_service`: `WebMirrorService` holds a `Web` client, the mirror, the addresses and
   `seconds_between_refreshes`. `refresh()` fetches each address in turn and saves a text that
   differs from the copy, logging that it did. A failed fetch is logged as a warning and leaves the
-  copy as it was, so the last good text stays. `keep_refreshing()` refreshes, sleeps and repeats,
-  so the first refresh comes at once.
+  copy as it was, so the last good text stays. `fetch_missing()` does the same for the addresses
+  without a copy only. `keep_refreshing()` refreshes, sleeps and repeats, so the first refresh comes
+  at once.
 - `config`: `WebMirrorConfig` is the optional `[web_mirror]` table: `minutes_between_refreshes`
   (default 60).
 
@@ -512,9 +513,11 @@ through `render_notes`.
     `[backup]` table, the state's `BackupService` on storage from the environment, its manifest at
     `<data_dir>/backup-manifest.json`, beside the state; without one it is `None`.
   - `sources`: `sources(config)` on the web mirror, `knowledge_reader(config, channel)`, which reads
-    a channel's knowledge as it is at each call, `web_pages(config)`, every web address among the
-    channels' sources, each once, and `keep_mirroring_web_pages(config)`, the job that keeps the
-    mirror refreshed on an HTTP client of its own.
+    a channel's knowledge as it is at each call, `web_pages(channels)`, every web address among the
+    channels' sources, each once, `web_mirror_service(config, channels)`, an async context manager
+    with the `WebMirrorService` of those channels' pages on an HTTP client that stays open until the
+    block ends, for `replay` too, and `keep_mirroring_web_pages(config)`, the job that keeps every
+    channel's pages refreshed.
   - `speech`: `transcriber()`, an async context manager that builds the transcriber from the
     environment on an HTTP client that waits up to 60 s and stays open until the block ends, the one
     place where the provider is chosen; `speech_capture` with 30-second chunks and an audio stream
@@ -560,8 +563,9 @@ through `render_notes`.
     config file that does not decode are both `ValueError`s.
   - `replay`: prints the prompt of `assembly.answer`'s `channel_prompt_composer`, and with `--send`
     passes the prompt's system blocks, its context blocks as the cached user blocks and its question
-    block to `Claude`. It reads the data folder and the web mirror as the service left them and
-    fetches nothing.
+    block to `Claude`. It reads the data folder as the service left it, and first fetches the
+    channel's web pages that have no copy in the mirror; an existing copy is what the bot last saw,
+    so it stays. A page that cannot be fetched is a warning, and the prompt goes without it.
   - `run`: configures logging, from INFO for `wyndis_ai` and from WARNING for every library, and
     calls the supervisor's `run_service`.
   - `transcribe`: prints the utterances of `assembly.speech`'s `transcriber()` for the file, or a
@@ -1043,8 +1047,7 @@ too. Not built: retention.
   from the config instead of having them registered at run time, so nothing has to be set up in
   order.
 - The mirror lives in `web-mirror` in the state, which the backup keeps: a new machine starts with
-  the last copies, and `replay` on a machine where the service never ran reads them once restored. A
-  page never fetched is left out of every prompt.
+  the last copies. A page never fetched is left out of every prompt.
 - A refresh that brings a new text changes the prompt, so the next question writes the cache
   again. The summary's first line holds its build date, so that happens once per deploy of
   the site, not once per refresh.

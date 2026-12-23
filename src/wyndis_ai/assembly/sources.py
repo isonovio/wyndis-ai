@@ -1,4 +1,5 @@
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from functools import partial
 
 import httpx2
@@ -22,22 +23,25 @@ def knowledge_reader(config: Config, channel: Channel) -> Callable[[], list[str]
     return partial(sources(config).texts, channel.knowledge_files)
 
 
-def web_pages(config: Config) -> list[str]:
-    """Every web page that a channel lists as a source, each address once: what the mirror keeps."""
-    addresses = (source for channel in config.channels for source in channel.sources if is_web_address(source))
+def web_pages(channels: list[Channel]) -> list[str]:
+    """Every web page that one of the channels lists as a source, each address once."""
+    addresses = (source for channel in channels for source in channel.sources if is_web_address(source))
     return list(dict.fromkeys(addresses))
 
 
-async def keep_mirroring_web_pages(config: Config) -> None:
-    """Keeps refreshing the mirror, on an HTTP client of its own, until cancelled."""
+@asynccontextmanager
+async def web_mirror_service(config: Config, channels: list[Channel]) -> AsyncGenerator[WebMirrorService]:
+    """The channels' pages, on an HTTP client that is open until the block ends."""
     async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_A_WEB_PAGE) as http:
-        await _web_mirror_service(config, Web(http)).keep_refreshing()
+        yield WebMirrorService(
+            web=Web(http),
+            mirror=web_mirror(config),
+            urls=web_pages(channels),
+            seconds_between_refreshes=config.web_mirror.minutes_between_refreshes * 60,
+        )
 
 
-def _web_mirror_service(config: Config, web: Web) -> WebMirrorService:
-    return WebMirrorService(
-        web=web,
-        mirror=web_mirror(config),
-        urls=web_pages(config),
-        seconds_between_refreshes=config.web_mirror.minutes_between_refreshes * 60,
-    )
+async def keep_mirroring_web_pages(config: Config) -> None:
+    """Keeps refreshing the pages of every channel until cancelled."""
+    async with web_mirror_service(config, config.channels) as service:
+        await service.keep_refreshing()

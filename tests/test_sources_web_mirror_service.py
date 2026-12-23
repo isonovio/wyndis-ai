@@ -49,7 +49,7 @@ class WebMirrorServiceTests(unittest.IsolatedAsyncioTestCase):
             await self.service().refresh()
         self.assertEqual((self.mirror.read(_SUMMARY), self.mirror.read(_RULES)), ("summary", "new rules"))
         (warning,) = logs.output
-        self.assertIn(f"not refreshed: {_SUMMARY}: ", warning)
+        self.assertIn(f"not fetched: {_SUMMARY}: ", warning)
 
     async def test_a_page_that_has_not_changed_is_not_written_again(self) -> None:
         await self.service().refresh()
@@ -58,6 +58,11 @@ class WebMirrorServiceTests(unittest.IsolatedAsyncioTestCase):
         with self.assertNoLogs(_LOGGER, "INFO"):
             await self.service().refresh()
         self.assertEqual({file.stat().st_mtime for file in self.root.iterdir()}, {1})
+
+    async def test_fetch_missing_fetches_only_the_pages_without_a_copy(self) -> None:
+        self.mirror.save(_SUMMARY, "older summary")
+        await self.service().fetch_missing()
+        self.assertEqual((self.mirror.read(_SUMMARY), self.mirror.read(_RULES)), ("older summary", "rules"))
 
     async def test_keep_refreshing_starts_with_a_refresh(self) -> None:
         task = asyncio.create_task(self.service(seconds_between_refreshes=3600).keep_refreshing())

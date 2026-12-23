@@ -36,6 +36,6 @@ async def assemble(config: Config) -> AsyncGenerator[Service]:
         ]
         jobs = [job for channel in channels for job in channel.jobs()]
         jobs.append(partial(keep_serving_answers, config, [channel.answer_service for channel in channels]))
-        if web_pages(config):
+        if web_pages(config.channels):
             jobs.append(partial(keep_mirroring_web_pages, config))
         yield Service(jobs, backup_service(config))

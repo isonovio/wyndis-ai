@@ -7,9 +7,11 @@ import typer
 
 from wyndis_ai.answer.prompt import Prompt, Question
 from wyndis_ai.assembly.answer import channel_prompt_composer
+from wyndis_ai.assembly.sources import web_mirror_service
 from wyndis_ai.cli.failures import a_failure_ends_the_command
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.config import Config, load_config
+from wyndis_ai.core.channel import Channel
 from wyndis_ai.core.twitch_user import TwitchUser
 
 
@@ -28,6 +30,7 @@ def replay(
         channel = config.channel(channel_name)
         user = TwitchUser(asker_id, asker.lower(), asker)
         asked = Question(user, question, _parse_moment(at, channel.zone_info))
+        asyncio.run(_fetch_missing_web_pages(config, channel))
         prompt = channel_prompt_composer(config, channel).compose(asked, stream_state="unknown")
         typer.echo(_format_prompt(prompt))
         if send:
@@ -39,6 +42,11 @@ def _parse_moment(text: str | None, timezone_without_offset: tzinfo) -> datetime
         return datetime.now(UTC)
     moment = datetime.fromisoformat(text)
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone_without_offset)
+
+
+async def _fetch_missing_web_pages(config: Config, channel: Channel) -> None:
+    async with web_mirror_service(config, [channel]) as service:
+        await service.fetch_missing()
 
 
 def _format_blocks(title: str, blocks: list[str]) -> list[str]:

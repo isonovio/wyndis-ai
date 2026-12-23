@@ -20,6 +20,11 @@ class WebMirrorService:
         for url in self.urls:
             await self._refresh(url)
 
+    async def fetch_missing(self) -> None:
+        for url in self.urls:
+            if not self.mirror.read(url):
+                await self._refresh(url)
+
     async def keep_refreshing(self) -> NoReturn:
         while True:
             await self.refresh()
@@ -29,7 +34,7 @@ class WebMirrorService:
         try:
             text = await self.web.fetch_text(url)
         except WebError as error:
-            _LOG.warning("not refreshed: %s", error)
+            _LOG.warning("not fetched: %s", error)
             return
         if text.strip() != self.mirror.read(url):
             self.mirror.save(url, text)

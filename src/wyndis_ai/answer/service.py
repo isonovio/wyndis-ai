@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
-from wyndis_ai.answer.log import AnswerLog, AnswerRecord
+from wyndis_ai.answer.log import AnswerLog, AnswerRecord, ModelResponse
 from wyndis_ai.answer.prompt import Question
 from wyndis_ai.answer.reply import sanitise_for_chat
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
@@ -11,6 +11,18 @@ from wyndis_ai.client.nightbot import Nightbot, NightbotError
 from wyndis_ai.core.twitch_user import TwitchUser
 
 _LOG = logging.getLogger(__name__)
+
+
+def _to_log(response: ClaudeResponse) -> ModelResponse:
+    return ModelResponse(
+        text=response.text,
+        model=response.model,
+        stop_reason=response.stop_reason,
+        uncached_input_tokens=response.uncached_input_tokens,
+        cache_read_tokens=response.cache_read_tokens,
+        cache_write_tokens=response.cache_write_tokens,
+        output_tokens=response.output_tokens,
+    )
 
 
 @dataclass(frozen=True)
@@ -29,7 +41,13 @@ class AnswerService:
         response, chat_message, error = await self._answer_in_chat(channel_name, question, response_url)
         self.answer_log.append(
             AnswerRecord(
-                question.asked_at, channel_name, asker.display_name, question_text, response, chat_message, error
+                asked_at=question.asked_at,
+                channel=channel_name,
+                asker=asker,
+                question=question_text,
+                response=_to_log(response) if response else None,
+                chat_message=chat_message,
+                error=error,
             )
         )
 

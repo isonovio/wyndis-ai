@@ -4,16 +4,26 @@ from pathlib import Path
 
 import msgspec
 
-from wyndis_ai.client.claude import ClaudeResponse
+from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.state.folder import Folder
+
+
+class ModelResponse(msgspec.Struct, frozen=True):
+    text: str
+    model: str
+    stop_reason: str | None
+    uncached_input_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    output_tokens: int
 
 
 class AnswerRecord(msgspec.Struct, frozen=True):
     asked_at: datetime
     channel: str
-    asker: str
+    asker: TwitchUser
     question: str
-    response: ClaudeResponse | None
+    response: ModelResponse | None
     chat_message: str
     error: str | None
 

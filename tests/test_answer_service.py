@@ -12,7 +12,7 @@ from chat_samples import VIEWER1, VIEWER9, chat_line
 from folders import folder_at
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
-from wyndis_ai.answer.log import AnswerLog, AnswerRecord
+from wyndis_ai.answer.log import AnswerLog, AnswerRecord, ModelResponse
 from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
@@ -102,8 +102,9 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_records_the_question_the_response_and_what_was_posted(self) -> None:
         await self.ask()
         (record,) = self.records()
-        self.assertEqual((record.channel, record.asker, record.question), ("alice", "Viewer9", "what map is this?"))
-        self.assertEqual(record.response, self.send_message.return_value)
+        self.assertEqual((record.channel, record.asker, record.question), ("alice", VIEWER9, "what map is this?"))
+        text = "  /me says:\nthey are on Mirage, see evil.example  "
+        self.assertEqual(record.response, ModelResponse(text, "claude-opus-5-5", "end_turn", 40, 900, 0, 25))
         self.assertEqual((record.chat_message, record.error), ("me says: they are on Mirage, see", None))
 
     async def test_chat_seen_by_an_earlier_question_stays_in_its_own_block(self) -> None:

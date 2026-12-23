@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -5,14 +6,14 @@ from pathlib import Path
 
 import msgspec
 
+from chat_samples import VIEWER9
 from folders import folder_at
-from wyndis_ai.answer.log import AnswerLog, AnswerRecord
-from wyndis_ai.client.claude import ClaudeResponse
+from wyndis_ai.answer.log import AnswerLog, AnswerRecord, ModelResponse
 
 
 def _record(asked_at: datetime, error: str | None = None) -> AnswerRecord:
-    response = ClaudeResponse("They are on Mirage.", "claude-opus-5-5", "end_turn", 40, 900, 0, 25)
-    return AnswerRecord(asked_at, "alice", "Viewer9", "what map?", response, "They are on Mirage.", error)
+    response = ModelResponse("They are on Mirage.", "claude-opus-5-5", "end_turn", 40, 900, 0, 25)
+    return AnswerRecord(asked_at, "alice", VIEWER9, "what map?", response, "They are on Mirage.", error)
 
 
 class AnswerLogTests(unittest.TestCase):
@@ -33,6 +34,27 @@ class AnswerLogTests(unittest.TestCase):
         self.log.append(second)
         lines = (self.log.root / "2026-12-19.jsonl").read_bytes().splitlines()
         self.assertEqual([msgspec.json.decode(line, type=AnswerRecord) for line in lines], [first, second])
+
+    def test_a_line_spells_out_the_asker_the_question_the_response_and_what_was_posted(self) -> None:
+        self.log.append(_record(datetime(2026, 12, 19, 21, 10, tzinfo=UTC)))
+        expected = {
+            "asked_at": "2026-12-19T21:10:00Z",
+            "channel": "alice",
+            "asker": {"id": "200000009", "name": "viewer9", "display_name": "Viewer9"},
+            "question": "what map?",
+            "response": {
+                "text": "They are on Mirage.",
+                "model": "claude-opus-5-5",
+                "stop_reason": "end_turn",
+                "uncached_input_tokens": 40,
+                "cache_read_tokens": 900,
+                "cache_write_tokens": 0,
+                "output_tokens": 25,
+            },
+            "chat_message": "They are on Mirage.",
+            "error": None,
+        }
+        self.assertEqual(json.loads((self.log.root / "2026-12-19.jsonl").read_bytes()), expected)
 
     def test_counts_answers_by_utc_day_whatever_the_timezone_of_the_record(self) -> None:
         one_hour_ahead = timezone(timedelta(hours=1))

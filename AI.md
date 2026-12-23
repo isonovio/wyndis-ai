@@ -445,8 +445,10 @@ through `render_notes`.
   numbers survive only when one of the trusted texts contains them.
 - `log`: `AnswerLog(folder)` appends one `AnswerRecord` per line to `<UTC day>.jsonl` in its folder,
   without the lock, and counts a day's records. A record holds when the question was asked, the
-  channel, the asker, the question, the `ClaudeResponse` if there was one, the chat message and any
-  error.
+  channel, the asker as a `TwitchUser`, the question, a `ModelResponse` if there was one (the
+  model's unfiltered text, the model, the stop reason and the token counts), the chat message and
+  any error. The record names its own fields, so a change in the Claude client leaves the saved
+  format alone.
 - `service`: `AnswerService.answer(channel_name, asker, question_text, response_url)` composes the
   prompt, asks Claude, sanitises the answer against the prompt's trusted texts, posts it through
   Nightbot when anything is left and records the outcome. It never raises for a Claude or Nightbot

@@ -4,7 +4,6 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Release
 
-- [ ] Answer log records with fields of their own in place of the Claude client's response
 - [ ] Turn `!ai` on in both channels, with a cooldown of 15 seconds or more
 
 ## Backlog

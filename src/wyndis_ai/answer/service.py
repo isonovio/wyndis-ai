@@ -7,7 +7,9 @@ from wyndis_ai.answer.log import AnswerLog, AnswerRecord, ModelResponse
 from wyndis_ai.answer.prompt import Question
 from wyndis_ai.answer.reply import sanitise_for_chat
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
+from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
+from wyndis_ai.core.channel import Channel
 from wyndis_ai.core.twitch_user import TwitchUser
 
 _LOG = logging.getLogger(__name__)
@@ -27,22 +29,26 @@ def _to_log(response: ClaudeResponse) -> ModelResponse:
 
 @dataclass(frozen=True)
 class AnswerService:
-    prompt_composers: dict[str, ChannelPromptComposer]
+    """Answers the questions of one channel; the daily limit counts the answers of every channel in the log."""
+
+    channel: Channel
+    prompt_composer: ChannelPromptComposer
     claude: Claude
+    cache_keeper: CacheKeeper
     nightbot: Nightbot
     answer_log: AnswerLog
     max_answers_per_day: int
 
-    async def answer(self, channel_name: str, asker: TwitchUser, question_text: str, response_url: str) -> None:
+    async def answer(self, asker: TwitchUser, question_text: str, response_url: str) -> None:
         question = Question(asker, question_text, datetime.now(UTC))
         if self.answer_log.count_on(question.asked_at.date()) >= self.max_answers_per_day:
-            _LOG.warning("%s: daily limit of %s answers reached", channel_name, self.max_answers_per_day)
+            _LOG.warning("%s: daily limit of %s answers reached", self.channel.name, self.max_answers_per_day)
             return
-        response, chat_message, error = await self._answer_in_chat(channel_name, question, response_url)
+        response, chat_message, error = await self._answer_in_chat(question, response_url)
         self.answer_log.append(
             AnswerRecord(
                 asked_at=question.asked_at,
-                channel=channel_name,
+                channel=self.channel.name,
                 asker=asker,
                 question=question_text,
                 response=_to_log(response) if response else None,
@@ -52,9 +58,9 @@ class AnswerService:
         )
 
     async def _answer_in_chat(
-        self, channel_name: str, question: Question, response_url: str
+        self, question: Question, response_url: str
     ) -> tuple[ClaudeResponse | None, str, str | None]:
-        prompt = self.prompt_composers[channel_name].compose(question)
+        prompt = self.prompt_composer.compose(question)
         response, chat_message = None, ""
         try:
             response = await self.claude.send_message(
@@ -62,10 +68,11 @@ class AnswerService:
                 cached_user_blocks=prompt.context_blocks,
                 uncached_user_block=prompt.question_block,
             )
+            self.cache_keeper.keep(prompt.system_blocks, prompt.context_blocks, question.asked_at)
             chat_message = sanitise_for_chat(response.text, prompt.trusted_texts)
             if chat_message:
                 await self.nightbot.post_chat_message(response_url, chat_message)
         except (ClaudeError, NightbotError) as failure:
-            _LOG.warning("%s: no answer posted: %s", channel_name, failure)
+            _LOG.warning("%s: no answer posted: %s", self.channel.name, failure)
             return response, chat_message, str(failure)
         return response, chat_message, None

@@ -119,14 +119,20 @@ They know nothing of segments, channels or prompts.
   returns `None` once the stream has ended. Leaving the context stops Streamlink.
 - `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` holds `model` (default
   `claude-opus-5-5`) and `effort` (default `low`). `Claude.from_environment(config)` builds the
-  client from the machine's credentials;
-  `send_message(system_blocks, cached_user_blocks, uncached_user_block)` returns a
-  `ClaudeResponse`: the text, the model that served it, the stop reason and the token counts
-  (uncached input, cache read, cache write, output). The last system block and the last
-  cached user block each end a cached prefix that is kept for one hour. Given a
-  `reply_schema`, it asks the API to hold the reply to that JSON schema, and the text is then
-  a JSON document. Every SDK failure, missing credentials included, is raised as
-  `ClaudeError`.
+  client from the machine's credentials; `send_message(system_blocks, cached_user_blocks,
+  uncached_user_block)` returns a `ClaudeResponse`: the text, the model that served it, the stop
+  reason and the token counts (uncached input, cache read, cache write, output). The last system
+  block and the last cached user block each end a cached prefix that is kept for one hour. Given a
+  `reply_schema`, it asks the API to hold the reply to that JSON schema, and the text is then a JSON
+  document. `refresh_cache(system_blocks, cached_user_blocks)` sends the same blocks with
+  `max_tokens` 0, which restarts their hour, `CACHE_LIFETIME`, without a reply. Every SDK failure,
+  missing credentials included, is raised as `ClaudeError`.
+- `claude_cache`: `CacheKeeper(name, claude, is_wanted)` keeps the last blocks it was given in
+  Claude's cache for as long as `is_wanted()` says so; it knows nothing of channels or prompts, and
+  the name is only for its warnings. `keep(system_blocks, cached_user_blocks, read_at)` replaces
+  them, and `keep_refreshing()` looks once a minute: in the last ten minutes of their hour it reads
+  wanted blocks again with `refresh_cache`, and it forgets them once the hour is over. A failure is
+  tried again at each check in between. It sends the very blocks it was given, so it only reads.
 - `nightbot`: `Nightbot(http).post_chat_message(response_url, message)` POSTs the message as a
   form field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and raises
   `NightbotError` for that, for an error status and for a failed connection.
@@ -449,11 +455,13 @@ through `render_notes`.
   model's unfiltered text, the model, the stop reason and the token counts), the chat message and
   any error. The record names its own fields, so a change in the Claude client leaves the saved
   format alone.
-- `service`: `AnswerService.answer(channel_name, asker, question_text, response_url)` composes the
-  prompt, asks Claude, sanitises the answer against the prompt's trusted texts, posts it through
-  Nightbot when anything is left and records the outcome. It never raises for a Claude or Nightbot
+- `service`: `AnswerService` answers for one channel, which it holds. `answer(asker, question_text,
+  response_url)` composes the prompt, asks Claude, sanitises the answer against the prompt's trusted
+  texts, posts it through Nightbot when anything is left and records the outcome. It hands the
+  blocks of each answered prompt to its `CacheKeeper`. It never raises for a Claude or Nightbot
   failure; it logs and records it. Once the day's records reach `max_answers_per_day` it answers
-  nothing more that day.
+  nothing more that day; the services of all channels count the same log, so the limit is one for
+  the whole bot.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file` (required),
   `max_digest_characters` (default 100000), which bounds the speech digests and the chat
   digests each on their own, and `max_answers_per_day` (default 200). `resolved_against(folder)`
@@ -465,10 +473,11 @@ through `render_notes`.
   `port` (default 8080). `create_app(routes)` returns a Starlette app with those routes, and
   `keep_serving(app, port)` serves it with Hypercorn on `[::]:<port>` until it is cancelled, then
   lets requests and their background work in progress finish, for up to Hypercorn's 3 seconds.
-- `server.ask`: `ask_route(channels, answer_service)` is `POST /ask`. It decodes the body, which
-  names the channel by its Twitch login, finds the channel ignoring case, and replies 202 at once;
-  the answer is produced in a background task after the response has been sent. The body is the
-  route's own record, apart from the answer's `Question`: it is the wire shape of this one endpoint.
+- `server.ask`: `ask_route(answer_services)` is `POST /ask`, over the `AnswerService` of each
+  channel. It decodes the body, which names the channel by its Twitch login, finds that channel's
+  service ignoring case, and replies 202 at once; the answer is produced in a background task after
+  the response has been sent. The body is the route's own record, apart from the answer's
+  `Question`: it is the wire shape of this one endpoint.
 - `config`: `Config` is the whole file, decoded by `msgspec.toml.decode(..., type=Config)`:
   `data_dir` (default `.`), the required `[chat]`, `[speech]`, `[notes]` and `[answer]` tables,
   the optional
@@ -479,7 +488,8 @@ through `render_notes`.
   `Config.channel(name)` finds a channel or raises `ValueError`. The config says where the data
   folder is, not how it is laid out or how the service is built from it.
 - `assembly`: builds the service from the config, for `run` and for the one-shot commands, one
-  module for each package it builds things of. Each keeps its own timeouts and intervals.
+  module for each package it builds things of, then one for a whole channel and one for the whole
+  service. Each keeps its own timeouts and intervals.
   - `state`: the data folder's layout, in one place so two folders never meet. `state(config)` is
     `<data_dir>/state`, and every owner of files gets its folder in it: `chat_segments` in
     `chat/<channel>`, `speech_segments` in `speech/<channel>`, `notes` in `notes/<channel>`,
@@ -499,17 +509,24 @@ through `render_notes`.
   - `chat`: `chat_capture`, restarted 15 s after a download that exits, and `chat_consolidator`,
     whose closing rule asks the channel's speech capture, and whose memory has the notes and the
     statement extractor.
-  - `answer`: `channel_prompt_composer(config, channel)` on the channel's chat and speech folders,
-    notes and sources, for the answer service and for `replay`, and `answer_questions(config,
-    claude)`, the job that serves `ask_route` with an `AnswerService` posting through Nightbot on an
-    HTTP client of its own.
+  - `answer`: `nightbot()`, an async context manager with Nightbot on an HTTP client that stays open
+    until the block ends; `channel_prompt_composer(config, channel)` on the channel's chat and
+    speech folders, notes and sources, for the answer service and for `replay`;
+    `answer_service(config, channel, claude, cache_keeper, nightbot)`; and
+    `keep_taking_questions(config, answer_services)`, the job that serves `ask_route`.
+  - `channel`: `ChannelService` is everything that runs for one channel: its two captures, the
+    consolidator of each, its cache keeper and its `AnswerService`. `jobs()` are the captures'
+    `keep_downloading` and `keep_capturing`, both `keep_consolidating` and the cache keeper's
+    `keep_refreshing`. `channel_service(config, channel, claude, speech_transcriber, nightbot)`
+    builds it, with the cache keeper wanting the last prompt cached while the speech capture sees
+    the channel live.
+  - `job`: `Job` is a function that returns a coroutine which runs until cancelled.
   - `service`: `assemble(config)` is an async context manager that yields a `Service`: its `jobs`
-    and its `backup`. A job is a function that returns a coroutine which runs until cancelled: for
-    each channel its chat `keep_downloading`, its speech `keep_capturing` and the
-    `keep_consolidating` of each, then the answering job and, when there are web pages, the
-    mirroring job. The speech captures share one `transcriber()`, which `assemble` keeps open while
-    the service runs; without the transcriber's or Claude's variables it raises before anything is
-    built.
+    and its `backup`. It builds the `ChannelService` of each channel; the jobs are theirs, then the
+    one that takes questions, given their answer services, and, when there are web pages, the
+    mirroring job. The channels share one `Claude`, one `transcriber()` and one `nightbot()`, which
+    `assemble` keeps open while the service runs; without the transcriber's or Claude's variables it
+    raises before anything is built.
 - `supervisor`: `run_service(config)` assembles the service and runs its jobs until a stop signal.
   With a backup, missing files are restored before any job starts, `keep_uploading` runs as one
   more job, and one more upload follows after every job has stopped; a restore that raises ends
@@ -614,12 +631,7 @@ through `render_notes`.
   `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share,
   `tests/folders.py` gives a test that builds one owner of files a folder in a state of its own, and
   `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes with names, IDs and text
-  replaced.
-
-## Design
-
-### Scope of v1
-
+  replaced. ## Design ### Scope of v1
 - Chat only: no audio and no transcripts.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
@@ -817,9 +829,11 @@ through `render_notes`.
   and $79 at 60. With the five-minute lifetime and notes sent uncached it was $83, $332 and
   $128. `claude-sonnet-5-5` halves every figure. `claude-haiku-5-5` would be about $2, $5
   and $11, with most of these prompts over its 100,000-token price step.
-- All of this holds only while questions come less than an hour apart; each one renews the
-  hour. A question after a longer gap pays for the whole prompt again: about 70 cents
-  outside a stream and 90 cents two hours into one.
+- All of this holds only while the prompt stays cached; each question renews its hour, and between
+  questions of a live channel the `CacheKeeper` does, for 0.02 cents per 1,000 tokens each 50
+  minutes, about 2 cents for a full prompt. A question after an hour offline, or the first since the
+  service started, pays for the whole prompt again: about 70 cents outside a stream and 90 cents two
+  hours into one.
 - Twice the archive adds about 50 cents a stream at 20 questions and twice the notes 12
   cents, so both go in whole.
 - Beside the questions: the digest and notes requests read a closed stream's chat and speech
@@ -1473,10 +1487,14 @@ too. Not built: retention.
   request with `max_tokens` 0 writes the cache and generates nothing; tried on
   `claude-opus-5-5`, it wrote a 1-hour entry and billed no output. Both reads in that trial
   were such requests, so one of them is enough to keep an entry alive.
-- Live check of the one-hour cache through `Claude.send_message` on `claude-opus-5-5`, with
-  the refusal fallback beta in the same request. The first request wrote 1,783 tokens, all
-  under the one-hour lifetime. The same context with another question read all 1,783 and
-  wrote nothing. One more chat block read the 1,783 and wrote only its own 41.
+- Live check of the one-hour cache through `Claude.send_message` on `claude-opus-5-5`, with the
+  refusal fallback beta in the same request. The first request wrote 1,783 tokens, all under the
+  one-hour lifetime. The same context with another question read all 1,783 and wrote nothing. One
+  more chat block read the 1,783 and wrote only its own 41.
+- Live check of `Claude.refresh_cache` on `claude-opus-5-5` (December 2026, with the refusal
+  fallback beta). After a question that wrote 2,566 tokens, two refreshes each read all 2,566, wrote
+  nothing and billed no output, and the next question, with one more block, read them again. That
+  such a read restarts the hour was shown by the 105-minute trial above.
 - httpx2 2.18: a client follows no redirect unless told to, `raise_for_status` raises for a
   redirect as for an error status, with a message of several lines, and a timeout's message
   is empty. Through `client.web`, a plain-text file on a public site was returned, and an

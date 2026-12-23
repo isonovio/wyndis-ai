@@ -1,0 +1,57 @@
+from dataclasses import dataclass
+
+from wyndis_ai.answer.service import AnswerService
+from wyndis_ai.assembly.answer import answer_service
+from wyndis_ai.assembly.chat import chat_capture, chat_consolidator
+from wyndis_ai.assembly.job import Job
+from wyndis_ai.assembly.speech import speech_capture, speech_consolidator
+from wyndis_ai.chat.capture import ChatCapture
+from wyndis_ai.client.claude import Claude
+from wyndis_ai.client.claude_cache import CacheKeeper
+from wyndis_ai.client.nightbot import Nightbot
+from wyndis_ai.client.transcription import Transcriber
+from wyndis_ai.config import Config
+from wyndis_ai.core.channel import Channel
+from wyndis_ai.journal.consolidation import Consolidator
+from wyndis_ai.records.chat import ChatEntry
+from wyndis_ai.records.speech import SpeechEntry
+from wyndis_ai.speech.capture import SpeechCapture
+
+
+@dataclass(frozen=True)
+class ChannelService:
+    """Everything that runs for one channel."""
+
+    chat_capture: ChatCapture
+    speech_capture: SpeechCapture
+    chat_consolidator: Consolidator[ChatEntry]
+    speech_consolidator: Consolidator[SpeechEntry]
+    cache_keeper: CacheKeeper
+    answer_service: AnswerService
+
+    def jobs(self) -> list[Job]:
+        return [
+            self.chat_capture.keep_downloading,
+            self.speech_capture.keep_capturing,
+            self.chat_consolidator.keep_consolidating,
+            self.speech_consolidator.keep_consolidating,
+            self.cache_keeper.keep_refreshing,
+        ]
+
+
+def channel_service(
+    config: Config, channel: Channel, claude: Claude, speech_transcriber: Transcriber, nightbot: Nightbot
+) -> ChannelService:
+    """The last prompt is kept cached while the channel is live, so that a question after a long gap does not pay for
+    all of it again."""
+    chat = chat_capture(config, channel)
+    speech = speech_capture(config, channel, speech_transcriber)
+    cache_keeper = CacheKeeper(channel.name, claude, is_wanted=lambda: speech.is_live)
+    return ChannelService(
+        chat_capture=chat,
+        speech_capture=speech,
+        chat_consolidator=chat_consolidator(config, channel, chat, speech, claude),
+        speech_consolidator=speech_consolidator(config, channel, speech, claude),
+        cache_keeper=cache_keeper,
+        answer_service=answer_service(config, channel, claude, cache_keeper, nightbot),
+    )

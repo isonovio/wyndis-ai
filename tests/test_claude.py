@@ -69,6 +69,18 @@ class ClaudeTests(unittest.IsolatedAsyncioTestCase):
         expected = {"effort": "low", "format": {"type": "json_schema", "schema": schema}}
         self.assertEqual(create.await_args.kwargs["output_config"], expected)
 
+    async def test_refreshing_the_cache_sends_the_same_cached_blocks_and_asks_for_no_output(self) -> None:
+        _, sent = await self.send(_message(_text("hi")))
+        create = AsyncMock(return_value=_message(stop_reason="max_tokens"))
+        response = await _claude(create).refresh_cache(["SYSTEM 1", "SYSTEM 2"], ["CACHED 1", "CACHED 2"])
+        assert create.await_args
+        refreshed = create.await_args.kwargs
+        self.assertEqual(refreshed["max_tokens"], 0)
+        self.assertEqual(refreshed["messages"][0]["content"], sent["messages"][0]["content"][:2])
+        for name in ("model", "system", "output_config", "betas", "fallbacks"):
+            self.assertEqual(refreshed[name], sent[name])
+        self.assertEqual((response.text, response.cache_read_tokens), ("", 900))
+
     async def test_response_joins_text_blocks_and_reports_token_usage(self) -> None:
         thinking = SimpleNamespace(type="thinking", thinking="")
         response, _ = await self.send(_message(thinking, _text("Mir"), _text("age")))

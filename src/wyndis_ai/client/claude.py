@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Literal, Self
 
 from anthropic import AnthropicError, AsyncAnthropic
@@ -9,6 +10,8 @@ type _Effort = Literal["low", "medium", "high", "xhigh", "max"]
 _REFUSAL_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 _MAX_TOKENS = 4096
 _CACHED_FOR_AN_HOUR = BetaCacheControlEphemeralParam(type="ephemeral", ttl="1h")
+
+CACHE_LIFETIME = timedelta(hours=1)
 
 
 class ClaudeError(Exception):
@@ -89,15 +92,28 @@ class Claude:
         """
         cached = _text_blocks_cached_up_to_the_last(cached_user_blocks)
         uncached = BetaTextBlockParam(type="text", text=uncached_user_block)
+        return await self._send(system_blocks, [*cached, uncached], _MAX_TOKENS, reply_schema)
+
+    async def refresh_cache(self, system_blocks: list[str], cached_user_blocks: list[str]) -> ClaudeResponse:
+        """Restarts the hour of blocks that an earlier message cached, without generating a reply."""
+        return await self._send(system_blocks, _text_blocks_cached_up_to_the_last(cached_user_blocks), max_tokens=0)
+
+    async def _send(
+        self,
+        system_blocks: list[str],
+        user_blocks: list[BetaTextBlockParam],
+        max_tokens: int,
+        reply_schema: dict[str, object] | None = None,
+    ) -> ClaudeResponse:
         try:
             message = await self.sdk.beta.messages.create(
                 model=self.config.model,
-                max_tokens=_MAX_TOKENS,
+                max_tokens=max_tokens,
                 output_config=_output_config(self.config.effort, reply_schema),
                 betas=[_REFUSAL_FALLBACK_BETA],
                 fallbacks="default",
                 system=_text_blocks_cached_up_to_the_last(system_blocks),
-                messages=[{"role": "user", "content": [*cached, uncached]}],
+                messages=[{"role": "user", "content": user_blocks}],
             )
         except (AnthropicError, TypeError) as error:  # TypeError is how the SDK reports missing credentials
             raise ClaudeError(str(error)) from error

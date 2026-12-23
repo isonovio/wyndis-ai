@@ -17,7 +17,9 @@ from obstore.store import MemoryStore
 from chat_samples import VIEWER1, VIEWER9, chat_line
 from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.answer.config import AnswerConfig
+from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.client.claude import ClaudeConfig, ClaudeResponse
+from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
 from wyndis_ai.config import Config
 from wyndis_ai.core.channel import Channel
@@ -66,7 +68,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.state = State(self.data / "state")
         self.storage = ObjectStorage(MemoryStore())
         self.started: list[str] = []
-        self.answer = AsyncMock()
+        self.asked: list[tuple[object, ...]] = []
         self.replace("wyndis_ai.client.claude.Claude.from_environment", _claude_without_credentials)
         self.replace(
             "wyndis_ai.client.cloudflare_whisper.CloudflareWhisper.from_environment", _transcriber_without_credentials
@@ -76,7 +78,11 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.replace(
             "wyndis_ai.journal.consolidation.Consolidator.keep_consolidating", self.run_forever_as("consolidation")
         )
-        self.replace("wyndis_ai.answer.service.AnswerService.answer", self.answer)
+
+        async def note_the_question(service: AnswerService, *asked: object) -> None:
+            self.asked.append((service.channel.name, *asked))
+
+        self.replace("wyndis_ai.answer.service.AnswerService.answer", note_the_question)
 
     def replace(self, target: str, replacement: object) -> None:
         patcher = patch(target, replacement)
@@ -118,7 +124,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         async with httpx2.AsyncClient() as http:
             response = await http.post(f"http://[::1]:{self.config.server.port}/ask", json=question)
         self.assertEqual(response.status_code, 202)
-        self.answer.assert_awaited_once_with("bob", VIEWER9, "hi?", _RESPONSE_URL)
+        self.assertEqual(self.asked, [("bob", VIEWER9, "hi?", _RESPONSE_URL)])
         self.assertEqual(sorted(self.started), ["chat"] * 2 + ["consolidation"] * 4 + ["speech"] * 2)
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
@@ -130,6 +136,20 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.replace("wyndis_ai.speech.capture.SpeechCapture.keep_capturing", capture_speech_of_bob_only)
         self.replace("wyndis_ai.journal.consolidation.Consolidator.keep_consolidating", _KEEP_CONSOLIDATING)
+
+    async def test_a_channels_prompt_is_kept_cached_while_that_channel_is_live(self) -> None:
+        keepers: list[CacheKeeper] = []
+
+        async def note_the_keeper(keeper: CacheKeeper) -> None:
+            keepers.append(keeper)
+            await asyncio.Event().wait()
+
+        self.consolidate_while_only_bob_is_live()
+        self.replace("wyndis_ai.client.claude_cache.CacheKeeper.keep_refreshing", note_the_keeper)
+        service = await self.start()
+        self.assertEqual({keeper.name: keeper.is_wanted() for keeper in keepers}, {"alice": False, "bob": True})
+        service.cancel()
+        await asyncio.gather(service, return_exceptions=True)
 
     def quiet_chat_of(self, channel: Channel) -> Segments[ChatEntry]:
         segments = Segments(self.state.folder(f"chat/{channel.name}"), parse_chat_line)

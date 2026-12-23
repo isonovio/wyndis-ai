@@ -1,7 +1,8 @@
 import asyncio
 import signal
 
-from wyndis_ai.assembly.service import Job, assemble
+from wyndis_ai.assembly.job import Job
+from wyndis_ai.assembly.service import assemble
 from wyndis_ai.config import Config
 
 

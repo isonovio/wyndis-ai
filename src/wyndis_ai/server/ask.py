@@ -7,7 +7,6 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
 from wyndis_ai.answer.service import AnswerService
-from wyndis_ai.core.channel import Channel
 from wyndis_ai.core.twitch_user import TwitchUser
 
 _LONGEST_TWITCH_MESSAGE = 500
@@ -22,19 +21,19 @@ class _AskRequest(msgspec.Struct):
     response_url: str
 
 
-def ask_route(channels: list[Channel], answer_service: AnswerService) -> Route:
+def ask_route(answer_services: list[AnswerService]) -> Route:
     """`POST /ask` replies 202 at once and answers in a background task once the response is sent."""
-    channels_by_twitch_login = {channel.twitch_login: channel for channel in channels}
+    services_by_twitch_login = {service.channel.twitch_login: service for service in answer_services}
 
     async def ask(request: Request) -> Response:
         try:
             asked = msgspec.json.decode(await request.body(), type=_AskRequest)
         except msgspec.DecodeError as error:
             return PlainTextResponse(str(error), 400)
-        channel = channels_by_twitch_login.get(asked.twitch_channel.casefold())
-        if channel is None:
+        answer_service = services_by_twitch_login.get(asked.twitch_channel.casefold())
+        if answer_service is None:
             return PlainTextResponse(f"Unknown Twitch channel: {asked.twitch_channel}", 404)
-        answer = BackgroundTask(answer_service.answer, channel.name, asked.asker, asked.question, asked.response_url)
+        answer = BackgroundTask(answer_service.answer, asked.asker, asked.question, asked.response_url)
         return Response(status_code=202, background=answer)
 
     return Route("/ask", ask, methods=["POST"])

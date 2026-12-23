@@ -1,10 +1,11 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import msgspec
 
@@ -15,6 +16,7 @@ from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.log import AnswerLog, AnswerRecord, ModelResponse
 from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
+from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.segments import Segments
@@ -55,9 +57,13 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))
         self.post_chat_message = AsyncMock()
         self.log = AnswerLog(folder_at(folder / "answers"))
+        claude = cast(Claude, SimpleNamespace(send_message=self.send_message))
+        self.cache_keeper = Mock(spec=CacheKeeper)
         self.service = AnswerService(
-            prompt_composers={"alice": prompt_composer},
-            claude=cast(Claude, SimpleNamespace(send_message=self.send_message)),
+            channel=channel,
+            prompt_composer=prompt_composer,
+            claude=claude,
+            cache_keeper=self.cache_keeper,
             nightbot=cast(Nightbot, SimpleNamespace(post_chat_message=self.post_chat_message)),
             answer_log=self.log,
             max_answers_per_day=3,
@@ -69,7 +75,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
             chat.write(chat_line(ChatMessage(microseconds, VIEWER1, text, text)))
 
     async def ask(self) -> None:
-        await self.service.answer("alice", VIEWER9, "what map is this?", _RESPONSE_URL)
+        await self.service.answer(VIEWER9, "what map is this?", _RESPONSE_URL)
 
     def records(self) -> list[AnswerRecord]:
         files = sorted(self.log.root.glob("*.jsonl")) if self.log.root.exists() else []
@@ -122,12 +128,22 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.post_chat_message.assert_not_awaited()
         self.assertEqual([(record.chat_message, record.error) for record in self.records()], [("", None)])
 
+    async def test_the_blocks_of_an_answered_prompt_are_handed_to_the_cache_keeper(self) -> None:
+        self.add_chat("gl today")
+        await self.ask()
+        assert self.send_message.await_args
+        sent = self.send_message.await_args.kwargs
+        self.cache_keeper.keep.assert_called_once_with(
+            sent["system_blocks"], sent["cached_user_blocks"], self.records()[0].asked_at
+        )
+
     async def test_a_failed_model_call_posts_nothing_and_is_recorded(self) -> None:
         self.send_message.side_effect = ClaudeError("overloaded")
         with self.assertLogs("wyndis_ai.answer.service", "WARNING"):
             await self.ask()
         self.post_chat_message.assert_not_awaited()
         self.assertEqual([(record.response, record.error) for record in self.records()], [(None, "overloaded")])
+        self.cache_keeper.keep.assert_not_called()
 
     async def test_a_failed_post_is_recorded_with_the_message_that_was_not_posted(self) -> None:
         self.post_chat_message.side_effect = NightbotError("429 Too Many Requests")
@@ -145,3 +161,12 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
             await self.ask()
         self.assertEqual(self.send_message.await_count, 3)
         self.assertEqual(len(self.records()), 3)
+
+    async def test_the_daily_limit_is_shared_with_the_services_of_other_channels(self) -> None:
+        for _ in range(3):
+            await self.ask()
+        bob = Channel("bob", "https://www.twitch.tv/bob_tv", ["bob.md"])
+        service_of_bob = replace(self.service, channel=bob, answer_log=AnswerLog(self.log.folder))
+        with self.assertLogs("wyndis_ai.answer.service", "WARNING"):
+            await service_of_bob.answer(VIEWER9, "what map is this?", _RESPONSE_URL)
+        self.assertEqual(self.send_message.await_count, 3)

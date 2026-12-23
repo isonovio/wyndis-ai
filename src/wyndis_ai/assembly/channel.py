@@ -9,7 +9,9 @@ from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot
+from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.client.transcription import Transcriber
+from wyndis_ai.client.twitch import Twitch
 from wyndis_ai.config import Config
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.consolidation import Consolidator
@@ -22,6 +24,7 @@ from wyndis_ai.speech.capture import SpeechCapture
 class ChannelService:
     """Everything that runs for one channel."""
 
+    stream_watch: StreamWatch
     chat_capture: ChatCapture
     speech_capture: SpeechCapture
     chat_consolidator: Consolidator[ChatEntry]
@@ -31,6 +34,7 @@ class ChannelService:
 
     def jobs(self) -> list[Job]:
         return [
+            self.stream_watch.keep_watching,
             self.chat_capture.keep_downloading,
             self.speech_capture.keep_capturing,
             self.chat_consolidator.keep_consolidating,
@@ -40,18 +44,25 @@ class ChannelService:
 
 
 def channel_service(
-    config: Config, channel: Channel, claude: Claude, speech_transcriber: Transcriber, nightbot: Nightbot
+    config: Config,
+    channel: Channel,
+    claude: Claude,
+    speech_transcriber: Transcriber,
+    nightbot: Nightbot,
+    twitch: Twitch,
 ) -> ChannelService:
     """The last prompt is kept cached while the channel is live, so that a question after a long gap does not pay for
     all of it again."""
+    stream_watch = StreamWatch(channel.twitch_login, twitch)
     chat = chat_capture(config, channel)
     speech = speech_capture(config, channel, speech_transcriber)
-    cache_keeper = CacheKeeper(channel.name, claude, is_wanted=lambda: speech.is_live)
+    cache_keeper = CacheKeeper(channel.name, claude, is_wanted=lambda: stream_watch.is_live)
     return ChannelService(
+        stream_watch=stream_watch,
         chat_capture=chat,
         speech_capture=speech,
-        chat_consolidator=chat_consolidator(config, channel, chat, speech, claude),
-        speech_consolidator=speech_consolidator(config, channel, speech, claude),
+        chat_consolidator=chat_consolidator(config, channel, chat, stream_watch, claude),
+        speech_consolidator=speech_consolidator(config, channel, speech, stream_watch, claude),
         cache_keeper=cache_keeper,
         answer_service=answer_service(config, channel, claude, cache_keeper, nightbot),
     )

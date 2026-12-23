@@ -1,19 +1,18 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import timedelta
 from pathlib import Path
 
 import httpx2
 
 from wyndis_ai.assembly.sources import knowledge_reader
 from wyndis_ai.assembly.state import speech_segments
+from wyndis_ai.assembly.stream import closing_rule
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.cloudflare_whisper import CloudflareWhisper
+from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.client.transcription import Transcriber
 from wyndis_ai.config import Config
 from wyndis_ai.core.channel import Channel
-from wyndis_ai.journal.closing import QuietOfflineClosingRule
-from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.records.speech import SpeechEntry
@@ -44,21 +43,15 @@ def speech_capture(config: Config, channel: Channel, speech_transcriber: Transcr
 
 
 def speech_consolidator(
-    config: Config, channel: Channel, capture: SpeechCapture, claude: Claude
+    config: Config, channel: Channel, capture: SpeechCapture, stream_watch: StreamWatch, claude: Claude
 ) -> Consolidator[SpeechEntry]:
     return Consolidator(
         segments=capture.segments,
-        closing_rule=closing_rule(config.speech, capture),
+        closing_rule=closing_rule(config.speech, stream_watch),
         capture=capture,
         memory=_speech_memory(config, channel, claude),
         seconds_between_checks=config.speech.minutes_between_checks * 60,
     )
-
-
-def closing_rule(journal: JournalConfig, capture: SpeechCapture) -> QuietOfflineClosingRule:
-    """A source's closing rule: the quiet period of its table, and the channel live while its speech capture
-    says so."""
-    return QuietOfflineClosingRule(timedelta(minutes=journal.quiet_minutes), lambda: capture.is_live)
 
 
 def _speech_memory(config: Config, channel: Channel, claude: Claude) -> SpeechMemory:

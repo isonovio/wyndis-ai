@@ -155,16 +155,12 @@ class SpeechCaptureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"{_URL}: a chunk of speech is lost: 503: overloaded", logs.output[0])
         self.assertEqual([entry.text for entry in self.entries()], ["Nice shot."])
 
-    async def test_the_channel_is_live_from_its_first_chunk_of_audio_until_the_stream_ends(self) -> None:
+    async def test_logs_when_a_stream_s_audio_starts_and_when_it_ends(self) -> None:
         await self.start_capturing()
-        await _until(lambda: self.opened == [_URL])
-        self.assertFalse(self.capture.is_live)
         with self.assertLogs("wyndis_ai.speech.capture", "INFO") as logs:
             await self.capture_chunks(2)
-            self.assertTrue(self.capture.is_live)
             self.streams[0].chunks.put_nowait(None)
             await _until(lambda: self.streams[0].was_left)
-        self.assertFalse(self.capture.is_live)
         lines = [f"INFO:wyndis_ai.speech.capture:{_URL}: speech capture {change}" for change in ("started", "stopped")]
         self.assertEqual(logs.output, lines)
 
@@ -176,11 +172,9 @@ class SpeechCaptureTests(unittest.IsolatedAsyncioTestCase):
         await _until(lambda: self.opened == [_URL, _URL])
         await self.capture_chunks(1, stream=1)
         self.assertEqual([entry.text for entry in self.entries()], ["gg", "gg"])
-        self.assertTrue(self.capture.is_live)
 
-    async def test_cancelling_leaves_the_stream_and_the_channel_is_no_longer_live(self) -> None:
+    async def test_cancelling_leaves_the_stream(self) -> None:
         task = await self.start_capturing()
         await self.capture_chunks(1)
         await self.stop(task)
         self.assertTrue(self.streams[0].was_left)
-        self.assertFalse(self.capture.is_live)

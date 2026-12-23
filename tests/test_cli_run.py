@@ -10,6 +10,9 @@ from typer.testing import CliRunner, Result
 from config_samples import CONFIG
 from wyndis_ai.cli.app import app
 
+_CLOUDFLARE = {"CLOUDFLARE_ACCOUNT_ID": "test-account", "CLOUDFLARE_API_TOKEN": "test-token"}
+_TWITCH = {"TWITCH_CLIENT_ID": "test-client", "TWITCH_CLIENT_SECRET": "test-secret"}
+
 
 class RunTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -46,8 +49,14 @@ class RunTests(unittest.TestCase):
         missing = "CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN"
         self.assertEqual(result.output, f"wyndis-ai: missing environment variables: {missing}\n")
 
+    def test_without_the_twitch_app_s_environment_variables_it_fails_with_a_message(self) -> None:
+        result = self.run_with(_CLOUDFLARE)
+        self.assertEqual(result.exit_code, 1)
+        missing = "TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET"
+        self.assertEqual(result.output, f"wyndis-ai: missing environment variables: {missing}\n")
+
     def test_a_backup_without_its_environment_variables_fails_with_a_message(self) -> None:
-        result = self.run_with({"CLOUDFLARE_ACCOUNT_ID": "test-account", "CLOUDFLARE_API_TOKEN": "test-token"})
+        result = self.run_with({**_CLOUDFLARE, **_TWITCH})
         self.assertEqual(result.exit_code, 1)
         self.assertIn("wyndis-ai: missing environment variables: BUCKET_NAME", result.output)
         self.assertNotIn("Traceback", result.output)

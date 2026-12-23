@@ -9,6 +9,7 @@ from wyndis_ai.assembly.job import Job
 from wyndis_ai.assembly.sources import keep_mirroring_web_pages, web_pages
 from wyndis_ai.assembly.speech import transcriber
 from wyndis_ai.assembly.state import backup_service
+from wyndis_ai.assembly.stream import twitch
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.config import Config
 from wyndis_ai.state.backup.service import BackupService
@@ -28,9 +29,10 @@ async def assemble(config: Config) -> AsyncGenerator[Service]:
     """Builds the service, with the clients its jobs share open until the block ends; missing credentials raise
     before anything is built."""
     claude = Claude.from_environment(config.claude)
-    async with transcriber() as speech_transcriber, nightbot() as nightbot_client:
+    async with transcriber() as speech_transcriber, nightbot() as nightbot_client, twitch() as twitch_client:
         channels = [
-            channel_service(config, channel, claude, speech_transcriber, nightbot_client) for channel in config.channels
+            channel_service(config, channel, claude, speech_transcriber, nightbot_client, twitch_client)
+            for channel in config.channels
         ]
         jobs = [job for channel in channels for job in channel.jobs()]
         jobs.append(partial(keep_serving_answers, config, [channel.answer_service for channel in channels]))

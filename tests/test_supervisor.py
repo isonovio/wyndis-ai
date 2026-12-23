@@ -21,6 +21,7 @@ from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.client.claude import ClaudeConfig, ClaudeResponse
 from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
+from wyndis_ai.client.twitch import Stream
 from wyndis_ai.config import Config
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.config import JournalConfig
@@ -31,7 +32,6 @@ from wyndis_ai.records.chat import ChatEntry, ChatMessage, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.server.http import ServerConfig
 from wyndis_ai.sources.web_mirror import WebMirror
-from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.state.backup.config import BackupConfig
 from wyndis_ai.state.folder import State
 from wyndis_ai.supervisor import run_service
@@ -69,10 +69,12 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.storage = ObjectStorage(MemoryStore())
         self.started: list[str] = []
         self.asked: list[tuple[object, ...]] = []
+        self.streams: dict[str, Stream] = {}
         self.replace("wyndis_ai.client.claude.Claude.from_environment", _claude_without_credentials)
         self.replace(
             "wyndis_ai.client.cloudflare_whisper.CloudflareWhisper.from_environment", _transcriber_without_credentials
         )
+        self.replace("wyndis_ai.client.twitch.Twitch.from_environment", self.twitch_without_credentials)
         self.replace("wyndis_ai.chat.capture.ChatCapture.keep_downloading", self.run_forever_as("chat"))
         self.replace("wyndis_ai.speech.capture.SpeechCapture.keep_capturing", self.run_forever_as("speech"))
         self.replace(
@@ -83,6 +85,12 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             self.asked.append((service.channel.name, *asked))
 
         self.replace("wyndis_ai.answer.service.AnswerService.answer", note_the_question)
+
+    def twitch_without_credentials(self, _: httpx2.AsyncClient) -> SimpleNamespace:
+        async def live_stream(login: str) -> Stream | None:
+            return self.streams.get(login)
+
+        return SimpleNamespace(live_stream=live_stream)
 
     def replace(self, target: str, replacement: object) -> None:
         patcher = patch(target, replacement)
@@ -130,11 +138,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(service, return_exceptions=True)
 
     def consolidate_while_only_bob_is_live(self) -> None:
-        async def capture_speech_of_bob_only(capture: SpeechCapture) -> None:
-            capture.is_live = capture.channel_url == self.config.channels[1].url
-            await asyncio.Event().wait()
-
-        self.replace("wyndis_ai.speech.capture.SpeechCapture.keep_capturing", capture_speech_of_bob_only)
+        self.streams = {"bob_tv": Stream("road to level 10", "Counter-Strike", datetime.now(UTC))}
         self.replace("wyndis_ai.journal.consolidation.Consolidator.keep_consolidating", _KEEP_CONSOLIDATING)
 
     async def test_a_channels_prompt_is_kept_cached_while_that_channel_is_live(self) -> None:
@@ -158,7 +162,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(chat_line(message))
         return segments
 
-    async def test_a_channel_s_quiet_chat_is_closed_only_while_its_own_speech_capture_is_not_live(self) -> None:
+    async def test_a_channel_s_quiet_chat_is_closed_only_while_that_channel_is_offline(self) -> None:
         alice, bob = (self.quiet_chat_of(channel) for channel in self.config.channels)
         self.config = replace(self.config, chat=replace(self.config.chat, minutes_between_checks=0.0001))
         remembered: list[Segment[ChatEntry]] = []
@@ -186,7 +190,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(entry.to_line())
         return segments
 
-    async def test_a_channel_s_quiet_speech_is_closed_and_digested_while_its_capture_is_not_live(self) -> None:
+    async def test_a_channel_s_quiet_speech_is_closed_and_digested_only_while_that_channel_is_offline(self) -> None:
         alice, bob = (self.quiet_speech_of(channel) for channel in self.config.channels)
         self.config = replace(self.config, speech=replace(self.config.speech, minutes_between_checks=0.0001))
         send_message = AsyncMock(return_value=ClaudeResponse("Said good night.", "stand-in", "end_turn", 0, 0, 0, 0))

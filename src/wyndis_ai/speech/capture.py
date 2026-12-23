@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NoReturn
@@ -20,14 +20,13 @@ def _entry_of(utterance: Utterance, chunk: AudioChunk) -> SpeechEntry:
     return SpeechEntry(spoken_at.replace(microsecond=0), utterance.text)
 
 
-@dataclass
+@dataclass(frozen=True)
 class SpeechCapture:
     channel_url: str
     segments: Segments[SpeechEntry]
     transcriber: Transcriber
     seconds_per_chunk: float
     seconds_before_restart: float
-    is_live: bool = field(default=False, init=False)
 
     async def keep_capturing(self) -> NoReturn:
         while True:
@@ -39,17 +38,14 @@ class SpeechCapture:
         self.segments.start_segment(datetime.now(UTC))
 
     async def _capture_until_the_stream_ends(self, audio: AudioStream) -> None:
-        try:
-            while chunk := await audio.read_chunk(self.seconds_per_chunk):
-                self._set_live(True)
-                self._append(await self._entries_of(chunk))
-        finally:
-            self._set_live(False)
-
-    def _set_live(self, is_live: bool) -> None:
-        if is_live != self.is_live:
-            self.is_live = is_live
-            _LOG.info("%s: speech capture %s", self.channel_url, "started" if is_live else "stopped")
+        chunk = await audio.read_chunk(self.seconds_per_chunk)
+        if not chunk:
+            return
+        _LOG.info("%s: speech capture started", self.channel_url)
+        while chunk:
+            self._append(await self._entries_of(chunk))
+            chunk = await audio.read_chunk(self.seconds_per_chunk)
+        _LOG.info("%s: speech capture stopped", self.channel_url)
 
     async def _entries_of(self, chunk: AudioChunk) -> list[SpeechEntry]:
         try:

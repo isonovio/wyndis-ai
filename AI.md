@@ -143,6 +143,11 @@ They know nothing of segments, channels or prompts.
   credentials when it first needs one and again when Twitch refuses the one it has. A refusal, an
   unreadable reply and a failed connection are each a `TwitchError` on one line. The secret and the
   token are left out of the client's text form.
+- `stream_watch`: `StreamWatch(login, twitch)` holds what Twitch last said about one channel.
+  `keep_watching()` asks at once and then every minute. `stream` is the `Stream` of a live channel,
+  `is_live` says that there is one and `is_offline` that Twitch said there is none: before the first
+  answer both are false. A failed check is a warning and leaves the last answer in place. The first
+  answer and each change between live and offline are logged.
 - `web`: `Web(http).fetch_text(url)` returns the text of a page. It asks only for `https://`
   addresses, follows no redirect, and takes any `text/` type but `text/html`, so a site's
   error or fallback page is not mistaken for the text. The page must be UTF-8, not blank
@@ -341,9 +346,9 @@ through `render_notes`.
   raises `NotRememberedYet`, the journal's own error: the loop logs it and ends the pass with
   nothing filed, so a later segment is never digested before an earlier one. The journal knows
   nothing of Claude.
-- `closing`: `QuietOfflineClosingRule(quiet_period, channel_is_live)` is the closing rule of both
+- `closing`: `QuietOfflineClosingRule(quiet_period, channel_is_offline)` is the closing rule of both
   sources: a segment may be closed when its last entry is at least the quiet period old and the
-  channel is not live. `channel_is_live` is a function the assembly hands in.
+  channel is known to be offline. `channel_is_offline` is a function the assembly hands in.
 - `config`: `JournalConfig` is the shape of the `[chat]` and the `[speech]` table:
   `digest_instructions_file` (required), `minutes_between_checks` (default 60) and `quiet_minutes`
   (default 5). `resolved_against(folder)` joins the file to the folder.
@@ -416,11 +421,10 @@ through `render_notes`.
   start, cut to the whole second, and the entries are appended to the newest segment; the first
   segment is started when there is something to append. A chunk without speech adds nothing, and one
   whose transcription fails is lost with a warning. A chunk is transcribed before the next is read,
-  so audio that arrives meanwhile waits and opens the next chunk. `is_live` is true from the first
-  chunk of a stream until the stream ends or the capture is cancelled, and both changes are logged.
-  After a stream ends the capture waits `seconds_before_restart` and opens the audio stream again.
-  `switch_to_new_segment()` starts a segment named after the current time, and what is transcribed
-  next is appended there.
+  so audio that arrives meanwhile waits and opens the next chunk. The first chunk of a stream and
+  its end are logged. After a stream ends the capture waits `seconds_before_restart` and opens the
+  audio stream again. `switch_to_new_segment()` starts a segment named after the current time, and
+  what is transcribed next is appended there.
 - `prompt`: the speech's prompt. `render_speech_block(entries, timezone)` is speech on its own: a
   `<speech date="...">` tag per local date, holding one `HH:MM text` line for each minute in which
   something was said. `digest_request(entries, timezone)` is that block followed by a one-line
@@ -511,30 +515,31 @@ through `render_notes`.
   - `speech`: `transcriber()`, an async context manager that builds the transcriber from the
     environment on an HTTP client that waits up to 60 s and stays open until the block ends, the one
     place where the provider is chosen; `speech_capture` with 30-second chunks and an audio stream
-    reopened 15 s after it ended; `speech_consolidator`; and `closing_rule(journal, capture)`, the
-    quiet period of the source's table with `channel_is_live` reading the speech capture's
-    `is_live`, which both sources use.
+    reopened 15 s after it ended; and `speech_consolidator`.
+  - `stream`: `twitch()`, an async context manager with the Twitch client from the environment on an
+    HTTP client that stays open until the block ends, and `closing_rule(journal, stream_watch)`, the
+    quiet period of a source's table with `channel_is_offline` reading the channel's stream watch,
+    which both sources use.
   - `chat`: `chat_capture`, restarted 15 s after a download that exits, and `chat_consolidator`,
-    whose closing rule asks the channel's speech capture, and whose memory has the notes and the
-    statement extractor.
+    whose memory has the notes and the statement extractor.
   - `answer`: `nightbot()`, an async context manager with Nightbot on an HTTP client that stays open
     until the block ends; `channel_prompt_composer(config, channel)` on the channel's chat and
     speech folders, notes and sources, for the answer service and for `replay`;
     `answer_service(config, channel, claude, cache_keeper, nightbot)`; and
-    `keep_taking_questions(config, answer_services)`, the job that serves `ask_route`.
-  - `channel`: `ChannelService` is everything that runs for one channel: its two captures, the
-    consolidator of each, its cache keeper and its `AnswerService`. `jobs()` are the captures'
-    `keep_downloading` and `keep_capturing`, both `keep_consolidating` and the cache keeper's
-    `keep_refreshing`. `channel_service(config, channel, claude, speech_transcriber, nightbot)`
-    builds it, with the cache keeper wanting the last prompt cached while the speech capture sees
-    the channel live.
+    `keep_serving_answers(config, answer_services)`, the job that serves `ask_route`.
+  - `channel`: `ChannelService` is everything that runs for one channel: its stream watch, its two
+    captures, the consolidator of each, its cache keeper and its `AnswerService`. `jobs()` are the
+    watch's `keep_watching`, the captures' `keep_downloading` and `keep_capturing`, both
+    `keep_consolidating` and the cache keeper's `keep_refreshing`. `channel_service(config, channel,
+    claude, speech_transcriber, nightbot, twitch)` builds it, with the cache keeper wanting the last
+    prompt cached while the stream watch says the channel is live.
   - `job`: `Job` is a function that returns a coroutine which runs until cancelled.
   - `service`: `assemble(config)` is an async context manager that yields a `Service`: its `jobs`
     and its `backup`. It builds the `ChannelService` of each channel; the jobs are theirs, then the
     one that takes questions, given their answer services, and, when there are web pages, the
-    mirroring job. The channels share one `Claude`, one `transcriber()` and one `nightbot()`, which
-    `assemble` keeps open while the service runs; without the transcriber's or Claude's variables it
-    raises before anything is built.
+    mirroring job. The channels share one `Claude`, one `transcriber()`, one `nightbot()` and one
+    `twitch()`, which `assemble` keeps open while the service runs; without the variables of Claude,
+    the transcriber or Twitch it raises before anything is built.
 - `supervisor`: `run_service(config)` assembles the service and runs its jobs until a stop signal.
   With a backup, missing files are restored before any job starts, `keep_uploading` runs as one more
   job, and one more upload follows after every job has stopped; a restore that raises ends
@@ -684,11 +689,9 @@ through `render_notes`.
 - One chat-downloader child process per channel runs continuously, live or offline, appending JSONL
   to the channel's open segment. It is restarted when it exits.
 - On every check, per channel, the open segment is closed when three things hold: it has chat
-  messages, the last one is older than the quiet period, and the channel is not live. Whether
-  it is live is what the channel's speech capture sees, which turns true about 30 s into a
-  stream. While Streamlink cannot reach Twitch the channel counts as not live, so a long
-  outage during a stream can close a quiet segment early; the stream then gets two digest
-  entries instead of one.
+  messages, the last one is older than the quiet period, and Twitch said the channel is offline when
+  it was last asked, at most a minute before. A channel is not offline until Twitch has said so, and
+  while Twitch cannot be asked its last answer stands, so an outage closes nothing during a stream.
 - chat-downloader holds its output file open, so closing means restarting it; the second or two
   of chat lost falls only in quiet, offline time.
 - Every closed segment gets digested once, from that segment's chat only, and its entry is never
@@ -1074,8 +1077,8 @@ too. Not built: retention.
   a short piece of speech at the edge of a chunk, about 1 word in 70 on the sample. Accepted: the
   recogniser itself gets far more words wrong. Carrying an utterance that runs into the cut over to
   the next chunk would remedy it.
-- Whether a channel is live is what the capture sees. Streamlink waits for the stream and
-  asks once a minute, so Twitch is asked no more often than that per channel.
+- Streamlink waits for the stream and asks Twitch once a minute. The capture does not say whether
+  the channel is live: that would tie the chat's closing to the audio.
 - The provider is Cloudflare Workers AI, tried first because it is the only fast one that
   takes both whisper.cpp settings as request parameters, and it adds a voice-activity filter.
   It has `large-v3-turbo` only, while the existing transcripts were made with `large-v3`
@@ -1097,13 +1100,15 @@ too. Not built: retention.
   nearest thing to `-et 2.8`, stays at its default: no segment came near it, and lowering
   it only added retries.
 - A speech segment closes the way a chat segment does: once its last entry is at least the quiet
-  period old and the channel is not live, checked every `minutes_between_checks`. So a stream is one
+  period old and the channel is offline, checked every `minutes_between_checks`. So a stream is one
   segment and one digest entry, and its speech stays verbatim until it has ended, about 11,000
   tokens per stream hour. Closing every hour as well was rejected: each close changes the digest
   block and so rewrites the digests and the live part after it, about 37 cents an hour, while
   closing at the end only ever appends.
-- The speech capture knows whether the channel is live. Both closing rules ask it, through the
-  assembly, instead of running a Streamlink check of their own.
+- Whether a channel is live comes from Twitch's API, asked once a minute by a watch of its own that
+  both closing rules and the cache keeper read. `streamlink --json` tells it too, without an app of
+  ours, but each check is a process of about 70 MB on a machine of 512 MB, where a channel's
+  chat-downloader and Streamlink already take about 120 MB together (measured on a Mac).
 - Speech has its own digest file, `speech/<channel>/digest.md` in the state, and adds nothing to the
   notes: a transcript does not say who spoke, and the notes are filed by who said what.
 - The speech digest instructions were shaped on two transcripts of the channels. The model wrote
@@ -1155,6 +1160,10 @@ too. Not built: retention.
   gave their title, category and start, three offline ones and a login that does not exist gave no
   stream, each in about 0.1 s once there was a token. A made-up token was replaced within the same
   call, and a wrong secret gave 403 `invalid client secret`.
+- The assembled service with the stream watch (December 2026, scratch folder, the real Twitch API,
+  stand-ins for the model and both captures, one live and one offline channel, each with a prepared
+  quiet chat segment): the offline channel's segment was closed and digested and the live channel's
+  stayed open. With every check failing from the start, neither was closed.
 - Streamlink 8.6.1 on Twitch: `--json` prints `{"error": ...}` for an offline channel, and `streams`
   plus `metadata` (`id`, `author`, `category`, `title`) for a live one. `audio_only` is offered.
   The exit code is 0 when live and 1 otherwise. An offline channel and a channel that does not
@@ -1561,9 +1570,9 @@ too. Not built: retention.
 - Inputs are typed at boundaries with msgspec.
 - A failure is logged once, by the code that handles it; code that passes it on stays silent. It is
   a WARNING when something is lost or will be tried again, and an ERROR when someone has to act.
-- INFO is for rare changes: the jobs started, speech capture started or stopped, which is the
-  channel going live or offline, a segment digested, a web page mirrored anew, a file restored or
-  deleted. A routine success is silent; answers are in the answer log.
+- INFO is for rare changes: the jobs started, a channel going live or offline, speech capture
+  started or stopped, a segment digested, a web page mirrored anew, a file restored or deleted. A
+  routine success is silent; answers are in the answer log.
 - Every line about a channel, a file or a web page names it, a file by its path, whose folders name
   the channel. Where a partial result is normal and only the caller knows the file, as in
   `parse_statements`, the function returns what it dropped and why, for the caller to log.

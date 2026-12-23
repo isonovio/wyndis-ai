@@ -61,7 +61,7 @@ layers = [
     "config",
     "server.ask",
     "server.http",
-    "chat | speech | answer",
+    "chat | speech | answer | alerts",
     "journal | notes | records | sources",
     "state",
     "client",

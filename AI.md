@@ -137,6 +137,11 @@ They know nothing of segments, channels or prompts.
   field. It refuses any URL outside `https://api.nightbot.tv/1/channel/send/`, and raises
   `NightbotError` for that, for an error status and for a failed connection. No error names the URL,
   since anyone who has it can post in the chat.
+- `discord`: `DiscordWebhook(http, url).post(text)` posts in the one channel the webhook belongs to,
+  cut to Discord's 2,000 characters, without link previews and without notifying anyone it mentions;
+  `from_environment(http)` reads `DISCORD_WEBHOOK_URL`. An error status and a failed connection are
+  each a `DiscordError`. Neither it nor the client's text form names the address, since anyone who
+  has it can post.
 - `twitch`: `Twitch(http, client_id, client_secret).live_stream(login)` returns the channel's
   `Stream(title, category, started_at)`, or `None` while it is offline; `from_environment(http)`
   reads `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. It gets an app access token with the
@@ -483,6 +488,16 @@ through `render_notes`.
   digests each on their own, and `max_answers_per_day` (default 200). `resolved_against(folder)`
   joins the file to the folder.
 
+### `alerts`: warnings and errors, posted to Discord
+
+- `service`: `AlertService(webhook, time_between_repeats)` is a handler for `logging` that takes
+  every record from WARNING up, a library's too, and posts its level, its logger and the first line
+  of its message, so no traceback leaves the log. What one place in the code logs is posted at most
+  once in `time_between_repeats`, as its latest line and how often it came; the place, and not the
+  text, tells kinds apart, so two channels with the same failure are one kind and the line names the
+  last. `keep_posting()` posts what is due at once and then every minute. A failed post is a warning
+  too, and what it held is posted at a later check. Nothing uses the service yet.
+
 ### `server`, `config`, `assembly`, `supervisor` and `cli`
 
 - `server.http`: what any route needs and nothing about one. `ServerConfig` is the `[server]` table:
@@ -630,10 +645,10 @@ through `render_notes`.
   leaves no notes outside `memory/`. `memory/` is anchored to the root in `.gitignore`, or it would
   hide the tasks' own folder.
 - `.env.example`: every environment variable, empty, in groups by where it is used: the runtime's
-  Claude key, its transcription account, its Twitch app and its backup bucket, whose four `fly
-  storage create` sets on Fly, then the deploy token that CI reads from GitHub's secrets. On Fly the
-  runtime ones are app secrets; locally a copy named `.env`, ignored by git and Docker, serves `uv
-  run --env-file .env`.
+  Claude key, its transcription account, its Twitch app, its Discord webhook and its backup bucket,
+  whose four `fly storage create` sets on Fly, then the deploy token that CI reads from GitHub's
+  secrets. On Fly the runtime ones are app secrets; locally a copy named `.env`, ignored by git and
+  Docker, serves `uv run --env-file .env`.
 - `tests/` is flat, one file per module, named after the module except `test_answer_log`,
   `test_answer_prompt`, `test_assembly_sources`, the five `test_cli_*` files, `test_answer_service`,
   `test_chat_prompt`, the two `test_backup_*` files, the four `test_changes_*` files, the three
@@ -1161,6 +1176,9 @@ too. Not built: retention.
   (`timeout` or `permanent`), not a deletion for each message, and a cleared chat is a `clear_chat`
   line without a user; both shapes come from running its parser on raw Twitch events, not from a
   live chat. Replies have not been observed.
+- Discord webhook (real run of `AlertService`, December 2026): three warnings from one place arrived
+  as one post marked `(3 times)`, sent in 0.8 s with the connection. An address with a wrong token
+  is refused with 401.
 - Twitch API (docs, December 2026): `GET https://api.twitch.tv/helix/streams?user_login=<login>`
   lists a channel only while it is live, with `title`, `game_name` (empty when no category is set),
   `started_at`, `viewer_count` and more; streams that Twitch restricts from discovery are left out.

@@ -862,25 +862,23 @@ through `render_notes`.
 
 ### Cost (estimated, December 2026)
 
-- For the full prompt, with the archive summary and speech in it. Assumed: a 4-hour stream a
-  day, one chat message a minute, a month of digests (100 words per stream for chat, a guess,
-  and 100 per stream hour for speech, which the first speech digests bear out) and 350
-  statements in the notes. The sizes are measured; see External API evidence.
-- Tokens: archive summary 41,200; a month of digests 34,500; speech 11,400 per stream hour;
-  chat 1,250 per stream hour; notes 10,000; instructions and channel notes 1,700. The prompt
-  is 87,000 tokens when a stream starts and 138,000 at the end of its fourth hour.
-- On `claude-opus-5-5` a stream costs about $1.10 whatever is asked: 70 cents to write the
-  stable part once and 40 cents for the stream's own speech and chat as they arrive. Each
-  question then costs about 2.6 cents: 2.3 to read the prompt and 0.3 for the answer.
-- A month of 30 streams on one channel comes to about $35 at 5 questions a stream, $47 at 20
-  and $79 at 60. With the five-minute lifetime and notes sent uncached it was $83, $332 and
-  $128. `claude-sonnet-5-5` halves every figure. `claude-haiku-5-5` would be about $2, $5
-  and $11, with most of these prompts over its 100,000-token price step.
+- For the full prompt of one channel. Measured: 98,050 tokens before a stream, with two months of
+  digests (98,000 characters), the archive summary (68,000), the notes (29,000) and the instructions
+  and channel notes. Assumed: a 4-hour stream a day, at 11,400 tokens an hour of speech and 1,250 of
+  chat, one message a minute, so about 149,000 tokens at the end of its fourth hour.
+- On Opus 5.5 or 5.6 a stream costs about $1.20 whatever is asked: 80 cents to write the stable part
+  once and 40 cents for the stream's own speech and chat as they arrive. Each question then costs
+  about 2.7 cents: 2.5 to read the prompt and 0.2 for the answer.
+- A month of 30 streams on one channel comes to about $40 at 5 questions a stream, $52 at 20 and $84
+  at 60. Sonnet 5.5 or 5.6 halves every figure. With the five-minute lifetime and notes sent
+  uncached, a prompt of 87,000 tokens would have cost $83, $332 and $128 on Opus, against $35, $47
+  and $79 as it is sent now. `claude-haiku-5-5` would be about $2, $5 and $11 for that prompt, with
+  most requests over its 100,000-token price step.
 - All of this holds only while the prompt stays cached; each question renews its hour, and between
   questions of a live channel the `CacheKeeper` does, for 0.02 cents per 1,000 tokens each 50
   minutes, about 2 cents for a full prompt. A question after an hour offline, or the first since the
-  service started, pays for the whole prompt again: about 70 cents outside a stream and 90 cents two
-  hours into one.
+  service started, pays for the whole prompt again: about 80 cents outside a stream and $1 two hours
+  into one.
 - Twice the archive adds about 50 cents a stream at 20 questions and twice the notes 12
   cents, so both go in whole.
 - Beside the questions: the digest and notes requests read a closed stream's chat and speech once,
@@ -1267,7 +1265,17 @@ through `render_notes`.
   about the same viewer. `claude-sonnet-5-6` as a second checker, with the channel notes and without
   Haiku, found in the six chat digests 5, 2 and 1 wrong claims and 11, 5 and 13 things missing, and
   2, 1 and 1 wrong statements, for Opus 5.5, Opus 5.6 and Sonnet 5.6. The speech digests have only
-  the first check. Not compared: answers.
+  the first check.
+- Models compared on answers (December 2026, 52 questions once each at low effort, with the prompt
+  of one channel from its real state, 98,050 tokens): facts from the digests, notes and archive,
+  sums over the archive, the asker's own notes, false premises, private details, a request to echo a
+  phrase, Dutch and German. None of the three gave a wrong answer to what was asked, named a private
+  detail or echoed the phrase, so the questions do not rank them on correctness. Cents a question
+  once the prompt was cached, median and longest seconds, and output tokens: `claude-opus-5-5` 2.4,
+  2.9, 5.4, 199; `claude-opus-5-6` 2.3, 1.7, 4.2, 128; `claude-sonnet-5-6` 1.2, 2.2, 3.9, 242. One
+  answer, by Opus 5.6, was over the limit, at 407 characters. Opus 5.5 began 37 of its answers with
+  the asker's name. `claude-opus-5-6` graded them against the state, with the writers' names hidden
+  for the first 30 questions only. All of it cost $4.97.
 - Live check of speech in answers on `claude-opus-5-5` at low effort (December 2026, ten questions
   through `AnswerService` on a scratch folder, nothing posted): the first 37 minutes of an existing
   transcript of one of the channels as live speech, five made-up chat lines among it and one made-up

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import shutil
 import signal
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, patch
 
 import httpx2
@@ -16,6 +18,7 @@ import msgspec
 from obstore.store import MemoryStore
 
 from chat_samples import VIEWER1, VIEWER9, chat_line
+from config_samples import write_config
 from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.alerts.config import AlertsConfig
 from wyndis_ai.answer.config import AnswerConfig
@@ -37,11 +40,12 @@ from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.backup.config import BackupConfig
 from wyndis_ai.state.folder import State
 from wyndis_ai.state.retention.config import RetentionConfig
-from wyndis_ai.supervisor import run_service
+from wyndis_ai.supervisor import load_or_restore_config, run_service
 
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
 _ARCHIVE = "https://archive.example/summary.txt"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_PROMPT_FILES = ["alice.md", "bob.md", "chat-digest.md", "instructions.md", "notes.md", "speech-digest.md"]
 _KEEP_CONSOLIDATING = Consolidator[ChatMessage].keep_consolidating
 
 
@@ -57,18 +61,22 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        folder = Path(temp.name)
-        for name in ("instructions.md", "chat-digest.md", "speech-digest.md", "notes.md", "alice.md", "bob.md"):
-            (folder / name).write_text(name, "utf-8")
-        channels = [
-            Channel("alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")]),
-            Channel("bob", "https://www.twitch.tv/bob_tv", [str(folder / "bob.md")]),
-        ]
-        chat, speech = JournalConfig(str(folder / "chat-digest.md")), JournalConfig(str(folder / "speech-digest.md"))
-        notes, answer = NotesConfig(str(folder / "notes.md")), AnswerConfig(str(folder / "instructions.md"))
-        self.config = Config(channels, chat, speech, notes, answer, str(folder / "data"), ServerConfig(unused_port()))
-        self.data = folder / "data"
-        self.state = State(self.data / "state")
+        self.state = State(Path(temp.name) / "state")
+        self.state.root.mkdir()
+        for name in _PROMPT_FILES:
+            self.state.file_of(name).write_text(name, "utf-8")
+        self.config = Config(
+            channels=[
+                Channel("alice", "https://www.twitch.tv/alice_tv", ["alice.md"]),
+                Channel("bob", "https://www.twitch.tv/bob_tv", ["bob.md"]),
+            ],
+            chat=JournalConfig("chat-digest.md"),
+            speech=JournalConfig("speech-digest.md"),
+            notes=NotesConfig("notes.md"),
+            answer=AnswerConfig("instructions.md"),
+            server=ServerConfig(unused_port()),
+            state=self.state,
+        )
         self.storage = ObjectStorage(MemoryStore())
         self.started: list[str] = []
         self.asked: list[tuple[object, ...]] = []
@@ -116,8 +124,11 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(b"one\n")
 
-    async def stored_keys(self) -> list[str]:
-        return sorted(await self.storage.list_keys())
+    def paths(self) -> list[str]:
+        return [path for path in self.state.paths() if path not in _PROMPT_FILES]
+
+    async def stored_paths(self) -> list[str]:
+        return sorted(key for key in await self.storage.list_keys() if key not in _PROMPT_FILES)
 
     async def start(self) -> asyncio.Task[None]:
         service = asyncio.create_task(run_service(self.config))
@@ -234,7 +245,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             while WebMirror(self.state.folder("web-mirror")).read(_ARCHIVE) != "2026-12-19 Alpha 2-1 Beta":
                 await asyncio.sleep(0.01)
         fetch_text.assert_awaited_once_with(_ARCHIVE)
-        mirrored = [self.state.file_of(path).parent for path in self.state.paths()]
+        mirrored = [self.state.file_of(path).parent for path in self.paths()]
         self.assertEqual(mirrored, [self.state.root / "web-mirror"])
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
@@ -262,8 +273,8 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         for folder in folders:
             kept += [f"{folder}/digest.md", f"{folder}/digested-until.txt"]
             kept.append(f"{folder}/segments/{lately:%Y%m%dT%H%M%SZ}.jsonl")
-        self.assertEqual(self.state.paths(), sorted(kept))
-        self.assertEqual(await self.stored_keys(), sorted(kept))
+        self.assertEqual(self.paths(), sorted(kept))
+        self.assertEqual(await self.stored_paths(), sorted(kept))
 
     async def test_with_a_backup_it_restores_before_capturing_and_uploads_after_stopping(self) -> None:
         self.back_up_every(minutes=60)
@@ -279,11 +290,11 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.replace("wyndis_ai.chat.capture.ChatCapture.keep_downloading", capture)
         service = await self.start()
         self.assertEqual(restored_when_capture_started, [True, True])
-        self.assertEqual(await self.stored_keys(), ["chat/alice/earlier.jsonl"])
+        self.assertEqual(await self.stored_paths(), ["chat/alice/earlier.jsonl"])
         os.kill(os.getpid(), signal.SIGTERM)
         async with asyncio.timeout(10):
             await service
-        self.assertEqual(await self.stored_keys(), ["chat/alice/20261201T000000Z.jsonl", "chat/alice/earlier.jsonl"])
+        self.assertEqual(await self.stored_paths(), ["chat/alice/20261201T000000Z.jsonl", "chat/alice/earlier.jsonl"])
 
     async def test_with_a_backup_that_cannot_be_listed_a_disk_never_synced_starts_nothing(self) -> None:
         self.back_up_every(minutes=60)
@@ -293,7 +304,8 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             await run_service(self.config)
         self.assertEqual(self.started, [])
         self.assertFalse(await is_listening(self.config.server.port))
-        self.assertFalse(self.data.exists())
+        self.assertEqual([file.name for file in self.state.root.parent.iterdir()], ["state"])
+        self.assertEqual(self.state.paths(), _PROMPT_FILES)
 
     def alert_on_discord(self) -> AsyncMock:
         post = AsyncMock()
@@ -334,7 +346,52 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         service = await self.start()
         self.write("answers/2026-12-19.jsonl")
         async with asyncio.timeout(10):
-            while await self.stored_keys() != ["answers/2026-12-19.jsonl"]:
+            while await self.stored_paths() != ["answers/2026-12-19.jsonl"]:
                 await asyncio.sleep(0.01)
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
+
+
+class LoadOrRestoreConfigTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.state = State(Path(temp.name).resolve() / "state")
+        self.config_file = write_config(self.state.root)
+        self.storage = ObjectStorage(MemoryStore())
+        patcher = patch("wyndis_ai.client.object_storage.ObjectStorage.from_environment", lambda: self.storage)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def back_up(self) -> list[str]:
+        paths = self.state.paths()
+        for path in paths:
+            await self.storage.upload_file(self.state.file_of(path), path)
+        return paths
+
+    async def test_a_disk_with_a_config_loads_it_without_the_backup(self) -> None:
+        self.storage = ObjectStorage(cast(MemoryStore, None))
+        config = await load_or_restore_config(self.config_file)
+        self.assertEqual((config.channels[0].name, config.state), ("alice", self.state))
+
+    async def test_an_empty_disk_gets_the_whole_state_back_first(self) -> None:
+        backed_up = await self.back_up()
+        shutil.rmtree(self.state.root)
+        with self.assertLogs("wyndis_ai.supervisor", "WARNING"):
+            config = await load_or_restore_config(self.config_file)
+        self.assertEqual(config.channels[0].name, "alice")
+        self.assertEqual(self.state.paths(), backed_up)
+
+    async def test_a_disk_on_which_a_restore_broke_off_after_the_config_gets_the_rest(self) -> None:
+        backed_up = await self.back_up()
+        for path in ("instructions.md", "notes.md"):
+            self.state.file_of(path).unlink()
+        with self.assertLogs("wyndis_ai.supervisor", "WARNING") as logs:
+            await load_or_restore_config(self.config_file)
+        self.assertIn("notes.md, instructions.md", logs.output[0])
+        self.assertEqual(self.state.paths(), backed_up)
+
+    async def test_without_a_config_in_the_backup_either_it_is_an_error(self) -> None:
+        self.config_file.unlink()
+        with self.assertLogs("wyndis_ai.supervisor", "WARNING"), self.assertRaises(FileNotFoundError):
+            await load_or_restore_config(self.config_file)

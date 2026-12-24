@@ -15,12 +15,13 @@ _SECONDS_TO_WAIT_FOR_A_WEB_PAGE = 10
 
 
 def sources(config: Config) -> Sources:
-    return Sources(web_mirror(config))
+    return Sources(config.state, web_mirror(config))
 
 
-def knowledge_reader(config: Config, channel: Channel) -> Callable[[], list[str]]:
-    """Reads the channel's knowledge as it is at each call, so a refreshed web page reaches the next request."""
-    return partial(sources(config).texts, channel.knowledge_files)
+def system_blocks_reader(config: Config, channel: Channel, instructions_file: str) -> Callable[[], list[str]]:
+    """Reads the instructions and then the channel's knowledge, a block each, as they are at each call, so an edited
+    prompt or a refreshed web page reaches the next request."""
+    return partial(sources(config).texts, [instructions_file, *channel.knowledge_files])
 
 
 def web_pages(channels: list[Channel]) -> list[str]:

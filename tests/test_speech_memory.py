@@ -33,7 +33,7 @@ class SpeechMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.segments = Segments(folder_at(Path(temp.name) / "speech" / "demo"), SpeechEntry.parse)
         self.send_message = AsyncMock(return_value=_reply("SUMMARY"))
         claude = cast(Claude, SimpleNamespace(send_message=self.send_message))
-        self.memory = SpeechMemory(claude, DigestComposer("DIGEST INSTRUCTIONS", lambda: ["CHANNEL NOTES"], UTC))
+        self.memory = SpeechMemory(claude, DigestComposer(lambda: ["DIGEST INSTRUCTIONS", "CHANNEL NOTES"], UTC))
 
     def closed_segment(self, *entries: SpeechEntry) -> Segment[SpeechEntry]:
         segment = self.segments.start_segment(START)

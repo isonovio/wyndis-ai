@@ -1,6 +1,5 @@
 import asyncio
 from datetime import UTC, datetime, tzinfo
-from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -9,6 +8,7 @@ from wyndis_ai.answer.prompt import Prompt, Question
 from wyndis_ai.assembly.answer import channel_prompt_composer
 from wyndis_ai.assembly.sources import web_mirror_service
 from wyndis_ai.cli.failures import a_failure_ends_the_command
+from wyndis_ai.cli.options import ConfigFile
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.config import Config, load_config
 from wyndis_ai.core.channel import Channel
@@ -17,7 +17,7 @@ from wyndis_ai.core.twitch_user import TwitchUser
 
 def replay(
     question: Annotated[str, typer.Argument(help="Question to ask")],
-    config_path: Annotated[Path, typer.Option("--config", help="Path to the TOML configuration")],
+    config_file: ConfigFile,
     channel_name: Annotated[str, typer.Option("--channel", help="Channel name from the configuration")],
     at: Annotated[str | None, typer.Option(help="ISO 8601 moment, channel-local; default now")] = None,
     asker: Annotated[str, typer.Option(help="Name shown as the asker")] = "replay",
@@ -26,7 +26,7 @@ def replay(
 ) -> None:
     """Print the prompt this question would produce at a moment."""
     with a_failure_ends_the_command(OSError, ValueError, ClaudeError):
-        config = load_config(config_path)
+        config = load_config(config_file)
         channel = config.channel(channel_name)
         user = TwitchUser(asker_id, asker.lower(), asker)
         asked = Question(user, question, _parse_moment(at, channel.zone_info))

@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, Mock
 import msgspec
 
 from chat_samples import VIEWER1, VIEWER9, chat_line
-from folders import folder_at
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.log import AnswerLog, AnswerRecord, ModelResponse
@@ -27,6 +26,7 @@ from wyndis_ai.records.chat import ChatMessage, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.reader import Sources
 from wyndis_ai.sources.web_mirror import WebMirror
+from wyndis_ai.state.folder import State
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
@@ -41,24 +41,24 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        folder = Path(temp.name)
-        (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
-        (folder / "alice.md").write_text("Sister streams at twitch.tv/bob.", "utf-8")
-        channel = Channel(
-            "alice", "https://www.twitch.tv/alice_tv", [str(folder / "alice.md")], reference_files=[_ARCHIVE]
-        )
-        segments = Segments(folder_at(folder / "chat"), parse_chat_line)
+        state = State(Path(temp.name))
+        (state.root / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
+        (state.root / "alice.md").write_text("Sister streams at twitch.tv/bob.", "utf-8")
+        channel = Channel("alice", "https://www.twitch.tv/alice_tv", ["alice.md"], reference_files=[_ARCHIVE])
+        segments = Segments(state.folder("chat"), parse_chat_line)
         self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).file
-        speech_segments = Segments(folder_at(folder / "speech"), SpeechEntry.parse)
-        notes = Notes(folder_at(folder / "notes"), UTC)
-        self.web_mirror = WebMirror(folder_at(folder / "web-mirror"))
-        config = AnswerConfig(str(folder / "instructions.md"))
+        self.web_mirror = WebMirror(state.folder("web-mirror"))
         prompt_composer = ChannelPromptComposer(
-            config, channel, segments, speech_segments, notes, Sources(self.web_mirror)
+            config=AnswerConfig("instructions.md"),
+            channel=channel,
+            chat_segments=segments,
+            speech_segments=Segments(state.folder("speech"), SpeechEntry.parse),
+            notes=Notes(state.folder("notes"), UTC),
+            sources=Sources(state, self.web_mirror),
         )
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))
         self.post_chat_message = AsyncMock()
-        self.log = AnswerLog(folder_at(folder / "answers"))
+        self.log = AnswerLog(state.folder("answers"))
         claude = cast(Claude, SimpleNamespace(send_message=self.send_message))
         self.cache_keeper = Mock(spec=CacheKeeper)
         self.stream_watch = StreamWatch("alice_tv", cast(Twitch, SimpleNamespace()))

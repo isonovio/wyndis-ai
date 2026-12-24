@@ -10,16 +10,11 @@ _NOTHING_TO_KEEP = "NOTHING"
 
 @dataclass(frozen=True)
 class DigestComposer:
-    instructions: str
-    read_knowledge: Callable[[], list[str]]
+    read_system_blocks: Callable[[], list[str]]
     timezone: tzinfo
 
-    @property
-    def system_blocks(self) -> list[str]:
-        return [self.instructions, *self.read_knowledge()]
-
     def compose_digest(self, entries: Sequence[Timestamped], model_reply: str) -> str:
-        without_private_numbers = remove_emails_and_long_numbers(model_reply, self.system_blocks)
+        without_private_numbers = remove_emails_and_long_numbers(model_reply, self.read_system_blocks())
         summary = "\n".join(line.strip() for line in without_private_numbers.splitlines() if line.strip())
         if summary.strip(".").upper() in ("", _NOTHING_TO_KEEP):
             return ""

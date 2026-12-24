@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 from typer.testing import CliRunner, Result
 
 from chat_samples import chat_line, chat_message_at, minute_after_start
-from config_samples import CONFIG
+from config_samples import CONFIG, write_config
 from wyndis_ai.cli.app import app
 from wyndis_ai.client.claude import ClaudeResponse
 from wyndis_ai.client.web import WebError
@@ -22,12 +22,10 @@ class ReplayTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        folder = Path(temp.name)
-        self.config = folder / "config.toml"
-        self.config.write_text(CONFIG, "utf-8")
-        (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
-        (folder / "alice.md").write_text("KNOWLEDGE", "utf-8")
-        self.state = State(folder / "data" / "state")
+        self.state = State(Path(temp.name))
+        self.config = write_config(self.state.root)
+        (self.state.root / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
+        (self.state.root / "alice.md").write_text("KNOWLEDGE", "utf-8")
         lines = chat_line(chat_message_at(1, "early")) + chat_line(chat_message_at(30, "late"))
         segments = Segments(self.state.folder("chat/alice"), parse_chat_line)
         segments.start_segment(minute_after_start(0)).file.write_bytes(lines)

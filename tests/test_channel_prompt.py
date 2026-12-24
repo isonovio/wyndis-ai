@@ -4,7 +4,6 @@ from datetime import timedelta
 from pathlib import Path
 
 from chat_samples import VIEWER1, VIEWER9, chat_line, chat_message_at, deletion_at, deletion_line, minute_after_start
-from folders import folder_at
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import Prompt, Question
@@ -17,6 +16,7 @@ from wyndis_ai.records.chat import ChatEntry, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.reader import Sources
 from wyndis_ai.sources.web_mirror import WebMirror
+from wyndis_ai.state.folder import State
 
 _ARCHIVE = "https://archive.example/summary.txt"
 
@@ -25,19 +25,24 @@ class ChannelPromptComposerTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        folder = Path(temp.name)
-        (folder / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
-        (folder / "shared.md").write_text("SHARED NOTES\n", "utf-8")
-        (folder / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
-        knowledge_files = [str(folder / "shared.md"), str(folder / "alice.md")]
-        channel = Channel("alice", "https://www.twitch.tv/alice_tv", knowledge_files, "Europe/Amsterdam", [_ARCHIVE])
-        self.segments = Segments(folder_at(folder / "chat"), parse_chat_line)
-        self.speech_segments = Segments(folder_at(folder / "speech"), SpeechEntry.parse)
-        config = AnswerConfig(str(folder / "instructions.md"))
-        self.notes = Notes(folder_at(folder / "notes"), channel.zone_info)
-        self.web_mirror = WebMirror(folder_at(folder / "web-mirror"))
+        state = State(Path(temp.name))
+        (state.root / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
+        (state.root / "shared.md").write_text("SHARED NOTES\n", "utf-8")
+        (state.root / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
+        channel = Channel(
+            "alice", "https://www.twitch.tv/alice_tv", ["shared.md", "alice.md"], "Europe/Amsterdam", [_ARCHIVE]
+        )
+        self.segments = Segments(state.folder("chat"), parse_chat_line)
+        self.speech_segments = Segments(state.folder("speech"), SpeechEntry.parse)
+        self.notes = Notes(state.folder("notes"), channel.zone_info)
+        self.web_mirror = WebMirror(state.folder("web-mirror"))
         self.composer = ChannelPromptComposer(
-            config, channel, self.segments, self.speech_segments, self.notes, Sources(self.web_mirror)
+            config=AnswerConfig("instructions.md"),
+            channel=channel,
+            chat_segments=self.segments,
+            speech_segments=self.speech_segments,
+            notes=self.notes,
+            sources=Sources(state, self.web_mirror),
         )
 
     def compose_at(self, minute: int) -> Prompt:

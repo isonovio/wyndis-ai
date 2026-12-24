@@ -13,7 +13,7 @@ from wyndis_ai.records.speech import SpeechEntry
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
 _ARCHIVE = "https://archive.example/summary.txt"
-_RULES = "/srv/wyndis/prompts/rules.md"
+_RULES = "prompts/rules.md"
 
 
 def _said(minute: int, text: str) -> SpeechEntry:
@@ -35,8 +35,7 @@ class PromptComposerTests(unittest.TestCase):
         asker_in_notes: str | None = None,
         stream_state: StreamState = "offline",
     ) -> Prompt:
-        knowledge = ["SHARED NOTES", "CHANNEL NOTES"]
-        composer = PromptComposer("INSTRUCTIONS", knowledge, _ONE_HOUR_AHEAD, max_digest_characters)
+        composer = PromptComposer(["INSTRUCTIONS", "CHANNEL NOTES"], _ONE_HOUR_AHEAD, max_digest_characters)
         return composer.compose(
             reference_texts=reference_texts or {},
             speech_digests=list(speech_digests),
@@ -49,9 +48,6 @@ class PromptComposerTests(unittest.TestCase):
             stream_state=stream_state,
             asker_in_notes=asker_in_notes,
         )
-
-    def test_system_blocks_are_instructions_then_each_knowledge_text_in_order(self) -> None:
-        self.assertEqual(self.compose().system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES"])
 
     def test_without_references_digests_notes_chat_or_speech_there_are_no_context_blocks(self) -> None:
         self.assertEqual(self.compose().context_blocks, [])
@@ -71,7 +67,7 @@ class PromptComposerTests(unittest.TestCase):
             chat_digests=["SUMMARY"],
             speech_entries=[_said(1, "Hello chat.")],
         )
-        self.assertEqual(prompt.trusted_texts, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES", "Alpha 2-1 Beta"])
+        self.assertEqual(prompt.trusted_texts, ["INSTRUCTIONS", "CHANNEL NOTES", "Alpha 2-1 Beta"])
 
     def test_question_block_gives_local_time_stream_asker_and_text(self) -> None:
         lines = [

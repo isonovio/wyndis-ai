@@ -37,7 +37,8 @@ class ChatMemory:
 
     async def _digest(self, segment_file: Path, chat_messages: list[ChatMessage]) -> str:
         composer = self.digest_composer
-        reply = await self._ask(segment_file, composer.system_blocks, digest_request(chat_messages, composer.timezone))
+        request = digest_request(chat_messages, composer.timezone)
+        reply = await self._ask(segment_file, composer.read_system_blocks(), request)
         return composer.compose_digest(chat_messages, reply)
 
     async def _extract_statements(
@@ -45,7 +46,7 @@ class ChatMemory:
     ) -> list[Statement]:
         extractor = self.statement_extractor
         request = extractor.compose_request(self.notes, speakers, chat_messages)
-        reply = await self._ask(segment_file, extractor.system_blocks, request, extractor.reply_schema)
+        reply = await self._ask(segment_file, extractor.read_system_blocks(), request, extractor.reply_schema)
         start, end = chat_messages[0].at, chat_messages[-1].at
         statements, reasons_for_dropping = extractor.parse_statements(reply, speakers, start, end)
         for reason in reasons_for_dropping:

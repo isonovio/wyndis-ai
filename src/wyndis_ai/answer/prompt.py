@@ -75,8 +75,7 @@ class Prompt:
 
 @dataclass(frozen=True)
 class PromptComposer:
-    instructions: str
-    knowledge: list[str]
+    system_blocks: list[str]
     timezone: tzinfo
     max_digest_characters: int
 
@@ -148,14 +147,13 @@ class PromptComposer:
             {asker}: {question}
             </question>
         """
-        system_blocks = [self.instructions, *self.knowledge]
         reference_blocks = self._render_reference_blocks(reference_texts)
         speech_digest_blocks = self._render_digest_blocks("speech_digests", speech_digests)
         chat_digest_blocks = self._render_digest_blocks("chat_digests", chat_digests)
         notes_blocks = self._render_notes_blocks(community_notes)
         timeline_blocks = self._render_timeline_blocks(chat_entries, speech_entries, block_ends)
         return Prompt(
-            system_blocks=system_blocks,
+            system_blocks=self.system_blocks,
             context_blocks=[
                 *reference_blocks,
                 *speech_digest_blocks,
@@ -164,7 +162,7 @@ class PromptComposer:
                 *timeline_blocks,
             ],
             question_block=self._render_question_block(question, stream_state, asker_in_notes),
-            trusted_texts=[*system_blocks, *reference_texts.values()],
+            trusted_texts=[*self.system_blocks, *reference_texts.values()],
         )
 
     def _render_reference_blocks(self, reference_texts: dict[str, str]) -> list[str]:

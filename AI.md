@@ -12,18 +12,18 @@ The whole service runs locally with `run`: chat capture, consolidation into dige
 endpoint that answers questions. It has captured a live channel and answered a question sent over
 HTTP with a real model call, and on a test channel it has closed quiet segments, digested them and
 answered from the digests. It is deployed on Fly as app `wyndis-ai`, where CI deploys every push to
-`main` that passes the tests, and captures the channels in `config.toml`. `!ai` works end to end on
-the test channel, from Nightbot through `wyndis-api` to an answer in chat; it is not turned on in
-the other two yet. With a `[backup]` table, which `config.toml` has, the service also mirrors its
-data folder to an object storage bucket and restores at start what the disk lacks, refusing to start
-when it cannot. The whole service has run that way against a local S3 server, and the backup on its
-own, without the rest of the service, against a real Tigris bucket. The bot's memory is built: one
-digest file per channel and notes per subject, both written when a segment closes. `mise run
-memory:pull` and `memory:push` bring them into a local git folder and merge edits back into the
-running service's state; both have run against the machine with a made-up note. A channel's
-knowledge and reference files may be web addresses: the service keeps a local copy of each page in
-the data folder, and the prompts read it as they read any file, which has run against the archive
-site with a real model call.
+`main` that passes the tests, and captures the channels in its configuration. `!ai` works end to end
+on the test channel, from Nightbot through `wyndis-api` to an answer in chat; it is not turned on in
+the other two yet. The configuration, the prompts and everything the service remembers are one
+folder, the state, which the private `ai-data` repository beside this one holds a copy of. With a
+`[backup]` table the service also mirrors the state to an object storage bucket and restores at
+start what the disk lacks, refusing to start when it cannot. The whole service has run that way
+against a local S3 server, and the backup on its own, without the rest of the service, against a
+real Tigris bucket. The bot's memory is built: one digest file per channel and notes per subject,
+both written when a segment closes. The tasks of `ai-data` bring them into git and merge edits of
+all of it back into the running service's state. A channel's knowledge and reference files may be
+web addresses: the service keeps a local copy of each page in the state, and the prompts read it as
+they read any file, which has run against the archive site with a real model call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
 interface that names no provider, with settings chosen on a sample of eight minutes, and a
 capture turns a channel's audio into timestamped entries. The service runs the capture for
@@ -44,16 +44,19 @@ code.
 - `mise trust && mise install`, then `uv sync`.
 - `mise run test`: unittest, Ruff lint, Ruff format check, pyright and the layer contract
   (`lint-imports`). Keep all five clean.
-- `uv run wyndis-ai replay --config config.toml --channel qiyarah [--at <moment>] [--asker <name>]
-  [--asker-id <Twitch ID>] "<question>"` prints the prompt that question would produce. `--at` is
-  ISO 8601, read in the channel's timezone when it has no offset, and defaults to now. `python -m
-  wyndis_ai` also works.
-- `uv run wyndis-ai run --config config.toml` runs the service until SIGINT or SIGTERM. It needs the
-  same Claude API credentials as `--send`, the variables listed under `cloudflare_whisper` and
-  `twitch` below and, since `config.toml` has a `[backup]` and an `[alerts]` table, those under
-  `object_storage` and `discord`; without them it stops with a message that names the missing ones.
+- `uv run wyndis-ai replay --config ../ai-data/state/config.toml --channel qiyarah [--at <moment>]
+  [--asker <name>] [--asker-id <Twitch ID>] "<question>"` prints the prompt that question would
+  produce, from the state the file is in. `--at` is ISO 8601, read in the channel's timezone when it
+  has no offset, and defaults to now. `python -m wyndis_ai` also works.
+- `uv run wyndis-ai run --config data/state/config.toml` runs the service until SIGINT or SIGTERM.
+  It writes to the state the file is in, so try it on a copy and not on `ai-data`. It needs the same
+  Claude API credentials as `--send`, the variables listed under `cloudflare_whisper` and `twitch`
+  below and, with a `[backup]` or an `[alerts]` table, those under `object_storage` and `discord`;
+  without them it stops with a message that names the missing ones.
 - `--send` also sends the prompt to the model and prints the answer and token usage. It needs
   Claude API credentials: an `ant auth login` profile or `ANTHROPIC_API_KEY`.
+- `uv run wyndis-ai check --config <file>` says nothing when every setting is valid and every file
+  it names is in its folder, and fails with a message otherwise.
 - `uv run wyndis-ai transcribe <audio file>` prints what the transcription provider hears in
   the file, one utterance a line after its start in seconds. It needs the two variables listed
   under `cloudflare_whisper` below. It is the way to try decoding settings on a real chunk
@@ -88,11 +91,10 @@ owns the config class for its own table; `journal` owns the one that `[chat]` an
 - `channel`: `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
   (`https://www.twitch.tv/<login>`), `knowledge_files` (at least one source, for every prompt),
   `reference_files` (sources for the answer prompt only) and `timezone` (IANA name). A source is a
-  path, or the `https://` address of a web page without spaces, quotes or angle brackets; a source
-  with any other `://` is refused, and `is_web_address(source)` is whether it starts with
-  `https://`. `zone_info` is the `ZoneInfo`, `twitch_login` the lower-case login from the URL and
-  `sources` both lists in order. `resolved_against(folder)` is the channel with each path among its
-  sources joined to the folder and each web address kept. Reading a source is not done here but by
+  path in the state, or the `https://` address of a web page without spaces, quotes or angle
+  brackets; a source with any other `://` is refused, and `is_web_address(source)` is whether it
+  starts with `https://`. `zone_info` is the `ZoneInfo`, `twitch_login` the lower-case login from
+  the URL and `sources` both lists in order. Reading a source is not done here but by
   `sources.reader`.
 - `twitch_user`: `TwitchUser` is an account: `id`, which stays the same when it is renamed, `name`,
   the login, and `display_name`, the name shown in chat. It is the author of a chat message and the
@@ -273,9 +275,9 @@ They know nothing of segments, channels or prompts.
 The answer, digest and notes prompts read a channel's knowledge and reference files through it; the
 assembly makes the mirror's refreshes a job of their own.
 
-- `reader`: `Sources(web_mirror)` reads the files a prompt is given. `read(sources)` maps each
-  source to its text, a path read from disk and a web address from its copy in the mirror, and
-  `texts(sources)` is those texts in order. A page not mirrored yet, or any empty text, is left
+- `reader`: `Sources(state, web_mirror)` reads the files a prompt is given. `read(sources)` maps
+  each source to its text, a path read from the state and a web address from its copy in the mirror,
+  and `texts(sources)` is those texts in order. A page not mirrored yet, or any empty text, is left
   out; a missing file raises.
 - `web_mirror`: `WebMirror(folder)` is one folder of local copies of web pages, a file per address,
   the whole address percent-encoded so it is always one path component. `save(url, text)` writes the
@@ -316,8 +318,7 @@ through `render_notes`.
   under `topic <name>`, by name, then the notes of the given viewers under `viewer <name>`, with
   the name and in the order the mapping gives; a subject without notes is left out. Nothing in it
   depends on the question, so it stays the same until notes are written.
-- `config`: `NotesConfig` is the `[notes]` table: `instructions_file`. `resolved_against(folder)`
-  joins the file to the folder.
+- `config`: `NotesConfig` is the `[notes]` table: `instructions_file`.
 
 ### `journal`: segments of timestamped entries and their digest
 
@@ -340,9 +341,8 @@ through `render_notes`.
   one rename each while holding the state's lock. Segment files are only appended to, without it.
   `Segment.entries(until)` reads complete lines only and skips an unreadable line with a
   warning.
-- `digest`: `DigestComposer(instructions, read_knowledge, timezone)` is pure but for reading the
-  knowledge. `system_blocks` is the digest instructions followed by the channel's knowledge as it
-  reads now, so a refreshed web page among the knowledge reaches the next request.
+- `digest`: `DigestComposer(read_system_blocks, timezone)` is pure but for `read_system_blocks()`, a
+  function the assembly hands in: the digest instructions followed by the channel's knowledge.
   `compose_digest(entries, model_reply)` returns the local period of the entries on the first line
   and the reply after it, or an empty text when the reply is empty or `NOTHING`. That text is one
   digest entry. Email addresses and long numbers are removed from the reply unless the instructions
@@ -364,7 +364,6 @@ through `render_notes`.
   channel is known to be offline. `channel_is_offline` is a function the assembly hands in.
 - `config`: `JournalConfig` is the shape of the `[chat]` and the `[speech]` table:
   `digest_instructions_file`, `minutes_between_checks` and `quiet_minutes`.
-  `resolved_against(folder)` joins the file to the folder.
 
 ### `records`: the lines of chat and speech segments
 
@@ -401,20 +400,20 @@ through `render_notes`.
 - `prompt`: the chat's prompts. `render_chat_block(chat_messages, timezone)` is chat on its own: a
   `<chat_messages date="...">` tag per local date, so chat that runs past midnight gets two.
   `digest_request(chat_messages, timezone)` is that block followed by a one-line request for the
-  digest entry. `StatementExtractor(instructions, read_knowledge, timezone)` is the statement
-  prompt, pure but for reading notes and the knowledge, which it reads for every request. `speakers`
-  maps each chat name in a stretch to its `Viewer`. `compose_request(notes, speakers,
-  chat_messages)` puts `render_notes` of every topic and of the speakers, headed by the chat names
-  they use now, inside `<notes>`, then the chat block and a one-line request. The reply is JSON: an
-  object holding `statements`, each with `kind` (`topic` or `viewer`), `name`, `time` (`YYYY-MM-DD
-  HH:MM`) and `statement`. One msgspec type describes it: `reply_schema` is the JSON schema
-  generated from that type, with an object at its root, and `parse_statements(model_reply, speakers,
-  start, end)` decodes the reply with it. A reply that does not follow the schema is dropped whole.
-  Each written statement is then checked and dropped on its own when the topic name is not valid,
-  the viewer is not among the speakers (a name is matched whatever its case), the time is outside
-  the stretch, or the text is empty, over 300 characters or more than one line. It returns the
-  statements and the reasons for what it dropped, which never quote what the model wrote. Email
-  addresses and long numbers are removed from the text.
+  digest entry. `StatementExtractor(read_system_blocks, timezone)` is the statement prompt, pure but
+  for reading notes and its system blocks, as in `DigestComposer`. `speakers` maps each chat name in
+  a stretch to its `Viewer`. `compose_request(notes, speakers, chat_messages)` puts `render_notes`
+  of every topic and of the speakers, headed by the chat names they use now, inside `<notes>`, then
+  the chat block and a one-line request. The reply is JSON: an object holding `statements`, each
+  with `kind` (`topic` or `viewer`), `name`, `time` (`YYYY-MM-DD HH:MM`) and `statement`. One
+  msgspec type describes it: `reply_schema` is the JSON schema generated from that type, with an
+  object at its root, and `parse_statements(model_reply, speakers, start, end)` decodes the reply
+  with it. A reply that does not follow the schema is dropped whole. Each written statement is then
+  checked and dropped on its own when the topic name is not valid, the viewer is not among the
+  speakers (a name is matched whatever its case), the time is outside the stretch, or the text is
+  empty, over 300 characters or more than one line. It returns the statements and the reasons for
+  what it dropped, which never quote what the model wrote. Email addresses and long numbers are
+  removed from the text.
 - `memory`: `ChatMemory` holds one channel's notes, Claude client, digest composer and statement
   extractor. `remember(segment)` works on the messages left in the segment, so a removed one reaches
   neither the digest nor the notes. It records new names of the viewers who wrote, asks the model
@@ -449,23 +448,22 @@ through `render_notes`.
 
 ### `answer`: a question in, a chat line out
 
-- `prompt`: `PromptComposer(instructions, knowledge, timezone, max_digest_characters)` holds a
-  channel's fixed parts, `knowledge` being a list of texts. `compose(reference_texts,
-  speech_digests, chat_digests, community_notes, chat_entries, speech_entries, block_ends, question,
-  stream_state, asker_in_notes)` is pure and returns a `Prompt` of `system_blocks`,
-  `context_blocks`, `question_block` and `trusted_texts`. `reference_texts` maps a source to its
-  text. A `BlockEnd` is how many chat entries and speech entries an earlier question saw. The
-  trusted texts are the system blocks and the text of each reference: what a reply may take links
-  and numbers from. `Question` is the asker, a `TwitchUser`, the text and when it was asked.
-  `asker_in_notes` is the name that heads the asker's community notes, or None; the question block
-  states it, or `none`. The question block also gives the `StreamState`: `offline`, `unknown`, or
-  since when the channel is live with the category and title. It knows nothing of files or of any
-  model vendor. `render_timeline_block(chat_entries, speech_entries, timezone)` is chat and speech
-  together: a `<chat_and_speech date="...">` tag per local date, holding each chat entry as it
-  renders itself and one `HH:MM [speech] text` line for each minute of speech, in order of time, a
-  minute's speech before that minute's chat.
+- `prompt`: `PromptComposer(system_blocks, timezone, max_digest_characters)` holds a channel's fixed
+  parts. `compose(reference_texts, speech_digests, chat_digests, community_notes, chat_entries,
+  speech_entries, block_ends, question, stream_state, asker_in_notes)` is pure and returns a
+  `Prompt` of `system_blocks`, `context_blocks`, `question_block` and `trusted_texts`.
+  `reference_texts` maps a source to its text. A `BlockEnd` is how many chat entries and speech
+  entries an earlier question saw. The trusted texts are the system blocks and the text of each
+  reference: what a reply may take links and numbers from. `Question` is the asker, a `TwitchUser`,
+  the text and when it was asked. `asker_in_notes` is the name that heads the asker's community
+  notes, or None; the question block states it, or `none`. The question block also gives the
+  `StreamState`: `offline`, `unknown`, or since when the channel is live with the category and
+  title. It knows nothing of files or of any model vendor. `render_timeline_block(chat_entries,
+  speech_entries, timezone)` is chat and speech together: a `<chat_and_speech date="...">` tag per
+  local date, holding each chat entry as it renders itself and one `HH:MM [speech] text` line for
+  each minute of speech, in order of time, a minute's speech before that minute's chat.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
-  sources).compose(question, stream_state)` reads the instructions file, the channel's knowledge and
+  sources).compose(question, stream_state)` reads the instructions, the channel's knowledge and its
   references through `sources`, the digest entries of speech and of chat, all notes and the live
   segments of both as of `question.asked_at`, and composes the prompt. The community notes are
   `render_notes` of every viewer with notes, under their logins in the order of their files, and the
@@ -492,7 +490,6 @@ through `render_notes`.
   the same log, so the limit is one for the whole bot.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file`, `max_digest_characters`,
   which bounds the speech digests and the chat digests each on their own, and `max_answers_per_day`.
-  `resolved_against(folder)` joins the file to the folder.
 
 ### `alerts`: warnings and errors, posted to Discord
 
@@ -519,31 +516,33 @@ through `render_notes`.
   service ignoring case, and replies 202 at once; the answer is produced in a background task after
   the response has been sent. The body is the route's own record, apart from the answer's
   `Question`: it is the wire shape of this one endpoint.
-- `config`: `Config` is the whole file, decoded by `msgspec.toml.decode(..., type=Config)`:
-  `data_dir`, one table for each part that has settings, and `[[channels]]`, whose names and URLs
-  must be unique ignoring case. A setting's default is in the class of its table and nowhere else.
-  `load_config(file)` joins `data_dir` to the folder of the config file and has each table and
-  channel resolve its own paths against it, so it names none of their fields. `Config.channel(name)`
-  finds a channel or raises `ValueError`. The config says where the data folder is, not how it is
-  laid out or how the service is built from it.
+- `config`: `Config` is the whole file, checked by msgspec: one table for each part that has
+  settings, and `[[channels]]`, whose names and URLs must be unique ignoring case. A setting's
+  default is in the class of its table and nowhere else. Its `state` is not a setting:
+  `load_config(config_file)` sets it to `state_of(config_file)`, the folder the file is in, so a
+  file named by a setting is a path in the state. `named_files()` lists those files, and
+  `load_config` raises `FileNotFoundError` when one is missing and `ValueError` for a path outside
+  the state. `Config.channel(name)` finds a channel or raises `ValueError`. The config does not say
+  how the state is laid out or how the service is built from it.
 - `assembly`: builds the service from the config, for `run` and for the one-shot commands, one
   module for each package it builds things of, then one for a whole channel and one for the whole
   service. Each keeps its own timeouts and intervals.
-  - `state`: the data folder's layout, in one place so two folders never meet. `state(config)` is
-    `<data_dir>/state`, and every owner of files gets its folder in it: `chat_segments` in
-    `chat/<channel>`, `speech_segments` in `speech/<channel>`, `notes` in `notes/<channel>`,
-    `answer_log` in `answers` and `web_mirror` in `web-mirror`. `backup_service(config)` is, with a
-    `[backup]` table, the state's `BackupService` on storage from the environment, its manifest at
-    `<data_dir>/backup-manifest.json`, beside the state; without one it is `None`.
+  - `state`: the layout of `config.state`, in one place so two folders never meet. Every owner of
+    files gets its folder in it: `chat_segments` in `chat/<channel>`, `speech_segments` in
+    `speech/<channel>`, `notes` in `notes/<channel>`, `answer_log` in `answers` and `web_mirror` in
+    `web-mirror`. `backup_service(state, config)` is the `BackupService` of a `[backup]` table on
+    storage from the environment, its manifest in `backup-manifest.json` beside the state. It takes
+    the state itself, since a restore may have to come before the configuration can be read.
     `retention_service(config)` is, with a `[retention]` table, the `RetentionService` over every
     channel's chat and speech segments and the answer log; without one it is `None`. A new kind of
     file joins by its `finished_files` and its place in that list.
-  - `sources`: `sources(config)` on the web mirror, `knowledge_reader(config, channel)`, which reads
-    a channel's knowledge as it is at each call, `web_pages(channels)`, every web address among the
-    channels' sources, each once, `web_mirror_service(config, channels)`, an async context manager
-    with the `WebMirrorService` of those channels' pages on an HTTP client that stays open until the
-    block ends, for `replay` too, and `keep_mirroring_web_pages(config)`, the job that keeps every
-    channel's pages refreshed.
+  - `sources`: `sources(config)` on the state and the web mirror, `system_blocks_reader(config,
+    channel, instructions_file)`, which reads the instructions and the channel's knowledge as they
+    are at each call, so an edited prompt or a refreshed page reaches the next request,
+    `web_pages(channels)`, every web address among the channels' sources, each once,
+    `web_mirror_service(config, channels)`, an async context manager with the `WebMirrorService` of
+    those channels' pages on an HTTP client that stays open until the block ends, for `replay` too,
+    and `keep_mirroring_web_pages(config)`, the job that keeps every channel's pages refreshed.
   - `speech`: `transcriber()`, an async context manager that builds the transcriber from the
     environment on an HTTP client that waits up to 60 s and stays open until the block ends, the one
     place where the provider is chosen; `speech_capture` with 30-second chunks and an audio stream
@@ -577,28 +576,34 @@ through `render_notes`.
     `nightbot()` and one `twitch()`, which `assemble` keeps open while the service runs; without the
     variables of one of them it raises before anything is built. The alerts are opened first and
     closed last, so they report a refusal to start, a crash and what the last upload logs.
-- `supervisor`: `run_service(config)` assembles the service and runs its jobs until a stop signal.
-  With a backup, missing files are restored before any job starts, `keep_uploading` runs as one more
-  job, and one more upload follows after every job has stopped; a restore that raises ends
-  `run_service` before any job has started. All jobs are treated alike: their number is logged when
-  they start, and they are one task each in one task group, all cancelled on SIGINT or SIGTERM, and
-  each cleans up after itself, the captures by interrupting their child process and the server by
-  finishing what is in progress. Any job that fails takes the whole process down, so the platform
-  can restart it.
+- `supervisor`: `load_or_restore_config(config_file)` loads the configuration and, when it or a file
+  it names is not on the disk, first has the backup restore the state it belongs to. A restore that
+  broke off may have brought the configuration without the prompts, which is why a missing prompt
+  counts too. Until the configuration is read there are no alerts, so a failure here shows only in
+  the log. `run_service(config)` assembles the service and runs its jobs until a stop signal. With a
+  backup, missing files are restored before any job starts, `keep_uploading` runs as one more job,
+  and one more upload follows after every job has stopped; a restore that raises ends `run_service`
+  before any job has started. All jobs are treated alike: their number is logged when they start,
+  and they are one task each in one task group, all cancelled on SIGINT or SIGTERM, and each cleans
+  up after itself, the captures by interrupting their child process and the server by finishing what
+  is in progress. Any job that fails takes the whole process down, so the platform can restart it.
 - `cli`: the `wyndis-ai` command, a Typer app with typed options, one module for each command.
   - `app`: the `app`, which `pyproject.toml` names as the script and `python -m wyndis_ai` runs. It
     registers the command functions of the modules below, in the order `--help` lists them.
   - `failures`: `a_failure_ends_the_command(*expected)` prints a failure of one of the expected
     kinds as `wyndis-ai: <message>` and exits with code 1. Each command names the kinds it expects,
     and anything else keeps its traceback, since it is a bug. Missing environment variables and a
-    config file that does not decode are both `ValueError`s.
+    config file that does not decode are both `ValueError`s, a missing file an `OSError`.
+  - `options`: `ConfigFile`, the `--config` option that three of the commands take.
+  - `check`: loads the configuration and prints nothing. `ai-data` runs it on every push before
+    anything is sent.
   - `replay`: prints the prompt of `assembly.answer`'s `channel_prompt_composer`, and with `--send`
     passes the prompt's system blocks, its context blocks as the cached user blocks and its question
-    block to `Claude`. It reads the data folder as the service left it, and first fetches the
-    channel's web pages that have no copy in the mirror; an existing copy is what the bot last saw,
-    so it stays. A page that cannot be fetched is a warning, and the prompt goes without it.
+    block to `Claude`. It reads the state as the service left it, and first fetches the channel's
+    web pages that have no copy in the mirror; an existing copy is what the bot last saw, so it
+    stays. A page that cannot be fetched is a warning, and the prompt goes without it.
   - `run`: configures logging, from INFO for `wyndis_ai` and from WARNING for every library, and
-    calls the supervisor's `run_service`.
+    calls the supervisor's `load_or_restore_config` and `run_service`.
   - `transcribe`: prints the utterances of `assembly.speech`'s `transcriber()` for the file, or a
     note on standard error when there are none.
   - `changes`: `changes <before> <after> <changes folder>` writes the folder of changes from one
@@ -609,59 +614,28 @@ through `render_notes`.
 
 ### Files outside the package
 
-- `config.toml`: the production configuration, in git because it holds no secrets. It is the list of
-  every table there is, by category: first the service's administration, then what the bot is made
-  of, then the channels. An empty table takes the defaults of its class. Without its table the
-  backup, the retention or the alerts would be off; the other empty ones change nothing. Its
-  `data_dir` is `data/`, which is ignored by git. The channels `qiyarah` and `nayomy` list the
-  archive site's `summary.txt` among their `reference_files`. `wyndmeer` is the test channel, for
-  trying a change in a real chat; it leaves the summary out, which makes a question there cost a
-  fraction. `wyndis-api` lists the same three channels.
-- `prompts/instructions.md` is shared by every channel; `prompts/<channel>.md` are the channel
-  notes. A channel lists its notes in `knowledge_files`, so one file can be shared by several
-  channels; list shared files first to keep the common part of the prompt at the front. The
-  instructions name the tags that `answer` writes (`<reference>`, `<speech_digests>`,
-  `<chat_digests>`, `<community_notes>`, `<chat_and_speech>`, `<question>`), the `[speech]` mark on
-  a speech line, the `[removed by a moderator]` mark of a removal and the 400-character limit, so
-  change them together with the code. They also set the bot's voice: a little humour, aimed at
-  situations and never at people. They say what speech cannot tell: who spoke, what is on screen and
-  the last minute or so. Their Private details section holds the privacy rule from the Memory
-  design. Whatever is in the notes can end up in chat.
-- `prompts/chat-digest.md` and `prompts/speech-digest.md` instruct the model that writes the digest
-  entries of chat and of speech. Both name the `NOTHING` reply that `journal.digest` turns into an
-  empty digest, so change them together. Both keep no personal details about viewers and never write
-  down the kinds the privacy rule forbids. The speech one also says what a transcript cannot tell:
-  who spoke, and anything nobody said in words, such as the map or the score. It asks for at most
-  ten lines and no title, since the entry's first line is the period.
-- `prompts/notes.md` instructs the model that extracts statements for the notes. It names the
-  `<notes>` tag and explains the four parts of a statement, whose shape is fixed by the reply
-  type in `chat.prompt`, so change them together.
+- The configuration and the prompts are not here but in the state, of which the private `ai-data`
+  repository holds the copy that people edit; its `AI.md` describes them. Some words are in both
+  places, so change them together: the tags that `answer` and `chat.prompt` write, the `[speech]`
+  and `[removed by a moderator]` marks, the 400-character limit, the `NOTHING` reply of a digest and
+  the four parts of a statement.
 - `Dockerfile`: a builder stage installs the dependencies from `uv.lock` without the dev group, then
-  the package itself, not editable; the runtime stage holds the virtual environment, `config.toml`
-  and `prompts/` in `/app`, on the same slim Python image. Python and uv match `mise.toml`. The
-  build fails unless `wyndis-ai`, Streamlink and chat-downloader start, and the image runs
-  `wyndis-ai run --config config.toml`. `.dockerignore` keeps `.env`, `.git`, `.venv`, bytecode,
-  `data/` and `memory/` out of what is sent to the builder.
-- `fly.toml`: app `wyndis-ai` in `ams` on one shared CPU with 512 MB. It has no `[http_service]`,
-  so only apps in the organization reach it, at `wyndis-ai.internal:8080`. The volume `data` is
-  mounted at `/app/data`, where `config.toml` puts `data_dir` in the image; it starts at 1 GB and
-  grows by 1 GB at 80% use, up to 10 GB. `kill_signal` is SIGTERM and `kill_timeout` 60 seconds,
-  enough for the child processes' 10 seconds and the last upload. The restart policy is `always`,
-  so a start the backup refused is tried again.
+  the package itself, not editable; the runtime stage holds only the virtual environment, in `/app`,
+  on the same slim Python image. Python and uv match `mise.toml`. The build fails unless
+  `wyndis-ai`, Streamlink and chat-downloader start, and the image runs `wyndis-ai run --config
+  data/state/config.toml`, a file on the volume. `.dockerignore` keeps `.env`, `.git`, `.venv`,
+  bytecode and `data/` out of what is sent to the builder.
+- `fly.toml`: app `wyndis-ai` in `ams` on one shared CPU with 512 MB. It has no `[http_service]`, so
+  only apps in the organization reach it, at `wyndis-ai.internal:8080`. The volume `data` is mounted
+  at `/app/data`, with the state in `state` and the backup's manifest beside it; it starts at 1 GB
+  and grows by 1 GB at 80% use, up to 10 GB. `kill_signal` is SIGTERM and `kill_timeout` 60 seconds,
+  enough for the child processes' 10 seconds and the last upload. The restart policy is `always`, so
+  a start the backup refused is tried again.
 - `.github/workflows/fly-deploy.yml`: on every push to `main`, one job installs the tools in
   `mise.toml` and runs `mise run test`, and only if that passes a second job runs
   `flyctl deploy --remote-only` with the `FLY_API_TOKEN` secret, one deploy at a time. It never
   runs on pull requests. The first deploy is made by hand with one machine, so CI only ever updates
   that machine.
-- `mise-tasks/memory/pull` and `push` are the review's `mise run memory:pull` and `memory:push`,
-  fish scripts around git, `fly ssh` and the `changes` and `merge` commands. `--no-config` keeps
-  `config.fish` from changing the `PATH` that mise sets. Both stop at uncommitted edits. The pull
-  streams a tar of the notes and digests, picked by path, through `fly ssh console`, and a transfer
-  that fails or is cut off records nothing. The push uploads the folder of changes to `/tmp` on the
-  machine with `fly ssh sftp put` and removes it after the merge. Fish runs no exit handler when
-  interrupted, so both work in `memory/.temp`, cleared at each start: a run that stops halfway
-  leaves no notes outside `memory/`. `memory/` is anchored to the root in `.gitignore`, or it would
-  hide the tasks' own folder.
 - `.env.example`: every environment variable, empty, in groups by where it is used: the runtime's
   Claude key, its transcription account, its Twitch app, its Discord webhook and its backup bucket,
   whose four `fly storage create` sets on Fly, then the deploy token that CI reads from GitHub's
@@ -690,11 +664,11 @@ through `render_notes`.
 - Chat only: no audio and no transcripts.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
-- Files on the volume are the only state kept across restarts: in `<data_dir>/state`, chat
-  segments and the digest under `chat/<channel>`, speech segments under `speech/<channel>`, the
-  notes under `notes/<channel>`, and the answer log under `answers`. No database. With
-  `[backup]` they are mirrored to a bucket. Chat block ends live in memory, so a restart costs
-  one cache miss.
+- Files on the volume are the only state kept across restarts: in `/app/data/state`, the
+  configuration, the prompts, chat segments and the digest under `chat/<channel>`, speech segments
+  under `speech/<channel>`, the notes under `notes/<channel>`, and the answer log under `answers`.
+  No database. With `[backup]` they are mirrored to a bucket. Chat block ends live in memory, so a
+  restart costs one cache miss.
 
 ### Request path
 
@@ -905,17 +879,19 @@ through `render_notes`.
   from what the manifest recorded at its last upload.
 - On start, before capture begins, whatever the bucket has and the disk lacks is downloaded, so a
   machine with an empty volume restores itself and capture carries on in the restored newest
-  segment. A restore never overwrites a file that is on disk.
+  segment. The configuration and the prompts come back the same way, before anything else is read. A
+  restore never overwrites a file that is on disk.
 - The bucket is listed only at start. Uploads are decided from the disk and the manifest alone,
   because a listing costs one request per 1,000 objects.
-- The manifest, `<data_dir>/backup-manifest.json`, beside the state rather than in it, records the
-  state each file had when it was last uploaded or restored. It describes this disk and is not
-  uploaded.
+- The manifest, `backup-manifest.json`, beside the state rather than in it, records the state each
+  file had when it was last uploaded or restored. It describes this disk and is not uploaded.
 - Deletions are not propagated in either direction, with one exception: a file whose object is
   missing from the bucket at start is uploaded again. A file deleted through `State.delete` is
   recorded as deleted: the next upload pass deletes its object and no restore brings it back. That
   is the one way a deletion reaches the bucket, and always an explicit act of the code that deletes.
-- Channel notes and instructions stay in git; changing them is a commit and a deploy.
+- The configuration and the prompts are part of the state, so changing them needs no deploy: every
+  prompt is read when it is used, and only a changed `config.toml` needs a restart, which the push
+  of `ai-data` does. They are private, and the code is meant to be public.
 - The disk is the only source of truth and the bucket is a pure backup: a change made in the
   bucket never reaches the service. Taking hand edits from the bucket was considered and
   dropped, since it needed a periodic listing and conflict rules for something done a few
@@ -934,10 +910,10 @@ through `render_notes`.
 - Two cases stop the start: the bucket cannot be listed and this disk has never finished a
   sync, or a file that the bucket has and the disk lacks cannot be downloaded. The process
   exits with code 1 and a message, and the platform restarts it until the restore works.
-- A disk has finished a sync once its manifest file exists: the manifest is first saved at
-  the end of a restore that listed the bucket and downloaded everything missing. An empty
-  data folder was considered as the test and dropped, because a restore that stops half-way
-  leaves a folder that is neither empty nor complete.
+- A disk has finished a sync once its manifest file exists: the manifest is first saved at the end
+  of a restore that listed the bucket and downloaded everything missing. An empty folder was
+  considered as the test and dropped, because a restore that stops half-way leaves a folder that is
+  neither empty nor complete.
 - On a disk that has synced before, a bucket that cannot be listed at start is logged and
   the service runs on what the disk has. That is everything the bucket has, unless files
   were deleted from the disk by hand.
@@ -1007,44 +983,35 @@ through `render_notes`.
   that could not be digested is kept however old it is, and so is the newest one. Every deletion
   happens on disk and in the bucket, and only for files that their owner names. The backup never
   infers one from a missing file, so a folder removed by accident cannot empty the bucket.
-- There is no command to forget a viewer: their notes file is removed by hand, in a review. Their
+- There is no command to forget a viewer: their notes file is deleted by hand, in `ai-data`. Their
   raw chat ages out with the segments.
-- Review is optional and goes over `fly ssh`, so the disk stays the one source of truth. A pull
-  copies `notes/` and every channel's two digests off the machine into `memory/`, a git repository
-  of its own that is ignored by this one and never pushed anywhere. Lines can then be edited, files
-  added and a viewer's whole file deleted, as commits.
-- In `memory/`, `machine` is a ref under `refs/remotes`, as `origin/main` is in a clone: what the
-  machine had when last pulled or pushed to. A pull commits what it copied on top of `machine`, if
-  anything changed, and merges it into the checked-out branch. `git diff machine` shows the edits
-  not pushed yet.
-- A push sends the difference between `machine` and the committed edits as a folder of changes, runs
-  `wyndis-ai merge <data_dir>/state <folder>` on the machine and moves `machine` up to the edits.
-  The merge knows nothing of the review, notes, digests or the backup: it takes any valid path of
-  the state, so what a review covers is the pull's choice, and the readers skip a file they cannot
-  use. Under the state's lock it refuses every change if any file it changes is no longer as pulled;
-  otherwise it replaces each edited file in one rename and deletes a file missing from the edits,
-  recording the deletion. The next upload carries the edits to the bucket and deletes the objects of
-  the deleted files.
-- After a refusal a new pull brings the service's new lines, and git merges them with the edits. The
-  service only appends, so this conflicts only when the edit touches the end of a file or deletes
-  it, and is then resolved by hand. A push whose connection drops after the merge leaves `machine`
-  behind; the next push is refused and a pull puts it right.
+- Review is optional and goes over `fly ssh`, so the disk stays the one source of truth. The
+  `ai-data` repository beside this one holds the part of the state that a person edits: the
+  configuration, the prompts, the notes and the digests; its `pull` and `push` tasks and its `AI.md`
+  say how. A push sends its edits as a folder of changes and runs `wyndis-ai merge <state> <folder>`
+  on the machine.
+- The merge knows nothing of the review, notes, digests or the backup: it takes any valid path of
+  the state, so what a review covers is the choice of `ai-data`, and the readers skip a file they
+  cannot use. Under the state's lock it refuses every change if any file it changes is no longer as
+  pulled; otherwise it replaces each edited file in one rename and deletes a file missing from the
+  edits, recording the deletion. The next upload carries the edits to the bucket and deletes the
+  objects of the deleted files.
 - The service takes the same lock only while it rewrites a file: it rewrites a notes file or a
   digest whole to append to it, which would undo an edit made between its read and its rename.
   Segment files and the answer log are only appended to, without the lock, so a merge that replaces
   a live segment can lose the lines appended while it runs. The merge never touches the bucket: an
   upload in flight could otherwise recreate an object it had just deleted. With the recorded
   deletion, the backup does both in order and a restore skips the file.
-- Carrying edits through the bucket was considered and dropped: each push would restart the service,
-  the restore would need a rule for when the bucket's copy wins, and the backup has no way to say
-  that a file was removed. Dropping the volume, so that every start restores from the bucket, was
-  dropped too: a hard crash would lose up to an upload interval, and Fly does not document whether
-  files outside a volume survive a stop and start.
+- Carrying edits through the bucket was considered and dropped: every push would restart the
+  service, the restore would need a rule for when the bucket's copy wins, and the backup has no way
+  to say that a file was removed. Dropping the volume, so that every start restores from the bucket,
+  was dropped too: a hard crash would lose up to an upload interval, and Fly does not document
+  whether files outside a volume survive a stop and start.
 - Not yet confirmed by the user, and so the assistant's default: the bot may use what it knows about
   a viewer to be friendly and relevant but does not recite it when another viewer asks. This is in
   the answer instructions, under Private details.
 - Considered and dropped: rewriting the notes on a timer, because a rewritten base drifts and
-  lets planted claims settle; trimming notes by age; keeping notes in git, where personal
+  lets planted claims settle; trimming notes by age; keeping notes in git alone, where personal
   details would stay in history and nobody could be forgotten; and consolidating on the
   operator's machine as the normal path, which would make review mandatory.
 
@@ -1060,15 +1027,15 @@ through `render_notes`.
   site's short codes, such as `mrg 7:13`. A news line is `date News: headline`.
 - A channel lists the summary's address in `reference_files`. A source is a path or a web address in
   either list, and the services read both the same way: from a file. A job mirrors each web address
-  among the sources to a file under the data folder, at start and then every
+  among the sources to a file in the state, at start and then every
   `minutes_between_refreshes`, and keeps the last good copy when a fetch fails. Which list a source
   is in decides its use, not where it comes from.
 - `knowledge_files` are part of the instructions and go to the answer, digest and notes prompts,
   which read them for every request. `reference_files` are reference material for the answer prompt
   only: the summary would cost about 16 cents more in each digest and notes request, three of them
-  for every stream. One reader, `Sources`, reads both kinds, and the job takes its addresses
-  from the config instead of having them registered at run time, so nothing has to be set up in
-  order.
+  for every stream. One reader, `Sources`, reads both kinds and the instructions, and the job takes
+  its addresses from the config instead of having them registered at run time, so nothing has to be
+  set up in order.
 - The mirror lives in `web-mirror` in the state, which the backup keeps: a new machine starts with
   the last copies. A page never fetched is left out of every prompt.
 - A refresh that brings a new text changes the prompt, so the next question writes the cache
@@ -1471,18 +1438,22 @@ through `render_notes`.
   bucket's own credentials: the listing took 0.3 s, the three uploads 1.6 s with the 12 MB
   file in parts, the restore 0.9 s and the delete 0.1 s, and the restored files matched byte
   for byte. The whole `run` command has not run against Tigris.
-- Run of the whole service with `[backup]` against a local S3 server (moto). With a
-  three-second interval the open segment was in the bucket within seconds and the manifest was
-  not, and a line appended to the segment was uploaded on the next pass. Started again on an
-  empty data folder, it restored the segment before it began listening, and chat-downloader
-  carried on in the restored segment instead of starting a new one. With a ten-minute interval,
-  a line appended just before SIGTERM was in the bucket after exit. The bucket was listed once
-  per start. moto answers 403 to an unsigned GET of an object although an unsigned listing
-  works, so read objects back through the client when checking. That run used the client's
-  earlier requests. With requests at the bucket's own host, a shorter run showed the same: a
-  file was in the bucket within nine seconds, a line appended just before SIGTERM was there
-  after exit, and a start on an empty data folder restored both files before it began
-  listening.
+- Run of the whole service with `[backup]` against a local S3 server (moto). With a three-second
+  interval the open segment was in the bucket within seconds and the manifest was not, and a line
+  appended to the segment was uploaded on the next pass. Started again on an empty data folder, it
+  restored the segment before it began listening, and chat-downloader carried on in the restored
+  segment instead of starting a new one. With a ten-minute interval, a line appended just before
+  SIGTERM was in the bucket after exit. The bucket was listed once per start. moto answers 403 to an
+  unsigned GET of an object although an unsigned listing works, so read objects back through the
+  client when checking. That run used the client's earlier requests. With requests at the bucket's
+  own host, a shorter run showed the same: a file was in the bucket within nine seconds, a line
+  appended just before SIGTERM was there after exit, and a start on an empty data folder restored
+  both files before it began listening.
+- The same with the configuration and the prompts in the state: a start on an empty disk restored
+  both, then listened, and so did one that had the configuration but no prompts and no manifest.
+  With the bucket out of reach an empty disk made it exit with code 1 and the reason. On one made-up
+  state, the prompts of all three channels were byte for byte those of the version that read them
+  from the image.
 - Tigris on Fly (docs): `fly storage create` sets `BUCKET_NAME`, `AWS_ENDPOINT_URL_S3`
   (`https://fly.storage.tigris.dev`), `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` on the app
   and no region; the region to use is `auto`. `https://t3.storage.dev` is the newer endpoint for

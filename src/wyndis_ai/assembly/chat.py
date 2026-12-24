@@ -1,6 +1,4 @@
-from pathlib import Path
-
-from wyndis_ai.assembly.sources import knowledge_reader
+from wyndis_ai.assembly.sources import system_blocks_reader
 from wyndis_ai.assembly.state import chat_segments, notes
 from wyndis_ai.assembly.stream import closing_rule
 from wyndis_ai.chat.capture import ChatCapture
@@ -34,12 +32,11 @@ def chat_consolidator(
 
 
 def _chat_memory(config: Config, channel: Channel, claude: Claude) -> ChatMemory:
-    digest_instructions = Path(config.chat.digest_instructions_file).read_text("utf-8").strip()
-    notes_instructions = Path(config.notes.instructions_file).read_text("utf-8").strip()
-    read_knowledge = knowledge_reader(config, channel)
+    read_digest_prompt = system_blocks_reader(config, channel, config.chat.digest_instructions_file)
+    read_notes_prompt = system_blocks_reader(config, channel, config.notes.instructions_file)
     return ChatMemory(
         notes=notes(config, channel),
         claude=claude,
-        digest_composer=DigestComposer(digest_instructions, read_knowledge, channel.zone_info),
-        statement_extractor=StatementExtractor(notes_instructions, read_knowledge, channel.zone_info),
+        digest_composer=DigestComposer(read_digest_prompt, channel.zone_info),
+        statement_extractor=StatementExtractor(read_notes_prompt, channel.zone_info),
     )

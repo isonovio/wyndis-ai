@@ -1,7 +1,6 @@
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import cached_property
-from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import msgspec
@@ -40,14 +39,3 @@ class Channel:
     @property
     def sources(self) -> list[str]:
         return [*self.knowledge_files, *self.reference_files]
-
-    def resolved_against(self, folder: Path) -> Self:
-        return replace(
-            self,
-            knowledge_files=_resolved_sources(self.knowledge_files, folder),
-            reference_files=_resolved_sources(self.reference_files, folder),
-        )
-
-
-def _resolved_sources(sources: list[str], folder: Path) -> list[str]:
-    return [source if is_web_address(source) else str(folder / source) for source in sources]

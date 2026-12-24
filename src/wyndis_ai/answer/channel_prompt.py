@@ -56,8 +56,7 @@ class ChannelPromptComposer:
 
     def _read_fixed_parts(self) -> PromptComposer:
         return PromptComposer(
-            instructions=Path(self.config.instructions_file).read_text("utf-8").strip(),
-            knowledge=self.sources.texts(self.channel.knowledge_files),
+            system_blocks=self.sources.texts([self.config.instructions_file, *self.channel.knowledge_files]),
             timezone=self.channel.zone_info,
             max_digest_characters=self.config.max_digest_characters,
         )

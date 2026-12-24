@@ -1,15 +1,12 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import Annotated
-
-import typer
 
 from wyndis_ai.cli.failures import a_failure_ends_the_command
+from wyndis_ai.cli.options import ConfigFile
 from wyndis_ai.client.claude import ClaudeError
 from wyndis_ai.client.object_storage import ObjectStorageError
-from wyndis_ai.config import load_config
-from wyndis_ai.supervisor import run_service
+from wyndis_ai.supervisor import load_or_restore_config, run_service
 
 
 def _configure_logging() -> None:
@@ -18,8 +15,12 @@ def _configure_logging() -> None:
     logging.getLogger("wyndis_ai").setLevel(logging.INFO)
 
 
-def run(config_path: Annotated[Path, typer.Option("--config", help="Path to the TOML configuration")]) -> None:
+def run(config_file: ConfigFile) -> None:
     """Capture chat and speech, consolidate and back up both, and answer questions until stopped."""
     _configure_logging()
     with a_failure_ends_the_command(OSError, ValueError, ClaudeError, ObjectStorageError):
-        asyncio.run(run_service(load_config(config_path)))
+        asyncio.run(_run(config_file))
+
+
+async def _run(config_file: Path) -> None:
+    await run_service(await load_or_restore_config(config_file))

@@ -34,14 +34,11 @@ def _reply(*statements: dict[str, str]) -> str:
 class StatementExtractorTests(unittest.TestCase):
     def setUp(self) -> None:
         self.extractor = StatementExtractor(
-            "INSTRUCTIONS", lambda: ["Business: contact@agency.example"], _ONE_HOUR_AHEAD
+            lambda: ["INSTRUCTIONS", "Business: contact@agency.example"], _ONE_HOUR_AHEAD
         )
 
     def parse(self, model_reply: str) -> tuple[list[Statement], list[str]]:
         return self.extractor.parse_statements(model_reply, _SPEAKERS, _START, _END)
-
-    def test_system_blocks_are_the_instructions_then_each_knowledge_text(self) -> None:
-        self.assertEqual(self.extractor.system_blocks, ["INSTRUCTIONS", "Business: contact@agency.example"])
 
     def test_the_request_shows_every_topic_and_the_speakers_notes_under_their_chat_names(self) -> None:
         temp = tempfile.TemporaryDirectory()

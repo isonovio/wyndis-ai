@@ -1,12 +1,25 @@
 import asyncio
 import logging
 import signal
+from pathlib import Path
 
 from wyndis_ai.assembly.job import Job
 from wyndis_ai.assembly.service import assemble
-from wyndis_ai.config import Config
+from wyndis_ai.assembly.state import backup_service
+from wyndis_ai.config import Config, load_config, state_of
+from wyndis_ai.state.backup.config import BackupConfig
 
 _LOG = logging.getLogger(__name__)
+
+
+async def load_or_restore_config(config_file: Path) -> Config:
+    """Loads the configuration. A disk that lacks it, or a file it names, gets the state back from the backup first."""
+    try:
+        return load_config(config_file)
+    except FileNotFoundError as error:
+        _LOG.warning("restoring the state from the backup before the start: %s", error)
+    await backup_service(state_of(config_file), BackupConfig()).restore_missing_files()
+    return load_config(config_file)
 
 
 async def run_service(config: Config) -> None:

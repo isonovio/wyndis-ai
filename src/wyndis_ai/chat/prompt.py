@@ -85,13 +85,8 @@ def _subject_of(written: _WrittenStatement, speakers: dict[str, Viewer]) -> Subj
 
 @dataclass(frozen=True)
 class StatementExtractor:
-    instructions: str
-    read_knowledge: Callable[[], list[str]]
+    read_system_blocks: Callable[[], list[str]]
     timezone: tzinfo
-
-    @property
-    def system_blocks(self) -> list[str]:
-        return [self.instructions, *self.read_knowledge()]
 
     @property
     def reply_schema(self) -> dict[str, object]:
@@ -146,7 +141,7 @@ class StatementExtractor:
         text = written.statement.strip()
         if not text or len(text) > _LONGEST_STATEMENT or "\n" in text:
             raise ValueError("a statement is empty, too long or more than one line")
-        return Statement(subject, at, remove_emails_and_long_numbers(text, self.system_blocks))
+        return Statement(subject, at, remove_emails_and_long_numbers(text, self.read_system_blocks()))
 
     def _local_time(self, time: str) -> datetime:
         try:

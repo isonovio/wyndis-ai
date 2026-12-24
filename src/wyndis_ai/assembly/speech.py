@@ -1,10 +1,9 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import httpx2
 
-from wyndis_ai.assembly.sources import knowledge_reader
+from wyndis_ai.assembly.sources import system_blocks_reader
 from wyndis_ai.assembly.state import speech_segments
 from wyndis_ai.assembly.stream import closing_rule
 from wyndis_ai.client.claude import Claude
@@ -55,6 +54,5 @@ def speech_consolidator(
 
 
 def _speech_memory(config: Config, channel: Channel, claude: Claude) -> SpeechMemory:
-    digest_instructions = Path(config.speech.digest_instructions_file).read_text("utf-8").strip()
-    digest_composer = DigestComposer(digest_instructions, knowledge_reader(config, channel), channel.zone_info)
-    return SpeechMemory(claude, digest_composer)
+    read_digest_prompt = system_blocks_reader(config, channel, config.speech.digest_instructions_file)
+    return SpeechMemory(claude, DigestComposer(read_digest_prompt, channel.zone_info))

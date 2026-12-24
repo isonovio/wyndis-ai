@@ -48,4 +48,4 @@ async def assemble(config: Config) -> AsyncGenerator[Service]:
             jobs.append(retention.keep_deleting)
         if alerts:
             jobs.append(alerts.keep_posting)
-        yield Service(jobs, backup_service(config))
+        yield Service(jobs, backup_service(config.state, config.backup) if config.backup else None)

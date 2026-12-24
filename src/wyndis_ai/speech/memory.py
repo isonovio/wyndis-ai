@@ -28,7 +28,7 @@ class SpeechMemory:
         request = digest_request(entries, composer.timezone)
         try:
             response = await self.claude.send_message(
-                system_blocks=composer.system_blocks, cached_user_blocks=[], uncached_user_block=request
+                system_blocks=composer.read_system_blocks(), cached_user_blocks=[], uncached_user_block=request
             )
         except ClaudeError as error:
             raise NotRememberedYet(str(error)) from error

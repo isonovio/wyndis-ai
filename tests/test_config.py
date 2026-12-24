@@ -11,6 +11,7 @@ from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server.http import ServerConfig
 from wyndis_ai.sources.config import WebMirrorConfig
 from wyndis_ai.state.backup.config import BackupConfig
+from wyndis_ai.state.folder import State
 from wyndis_ai.state.retention.config import RetentionConfig
 
 _LAYERS = """
@@ -46,28 +47,36 @@ class LoadConfigTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name).resolve()
+        (self.folder / "prompts").mkdir()
+        for name in ("chat-digest", "speech-digest", "notes", "instructions", "shared", "alice", "bob"):
+            (self.folder / f"prompts/{name}.md").write_text(name, "utf-8")
 
     def load(self, text: str) -> Config:
         file = self.folder / "config.toml"
         file.write_text(text, "utf-8")
         return load_config(file)
 
-    def test_paths_are_resolved_against_the_folder_of_the_config_file(self) -> None:
-        config = self.load('data_dir = "data"\n' + _ONE_CHANNEL)
-        self.assertEqual(config.data_dir, str(self.folder / "data"))
-        self.assertEqual(config.chat.digest_instructions_file, str(self.folder / "prompts/chat-digest.md"))
-        self.assertEqual(config.speech.digest_instructions_file, str(self.folder / "prompts/speech-digest.md"))
-        self.assertEqual(config.notes.instructions_file, str(self.folder / "prompts/notes.md"))
-        self.assertEqual(config.answer.instructions_file, str(self.folder / "prompts/instructions.md"))
-        expected = [str(self.folder / "prompts/shared.md"), str(self.folder / "prompts/alice.md")]
-        self.assertEqual(config.channels[0].knowledge_files, expected)
+    def test_the_state_is_the_folder_of_the_config_file(self) -> None:
+        self.assertEqual(self.load(_ONE_CHANNEL).state, State(self.folder))
+
+    def test_rejects_a_configuration_that_names_a_file_the_state_lacks(self) -> None:
+        (self.folder / "prompts/alice.md").unlink()
+        with self.assertRaisesRegex(FileNotFoundError, "config.toml names files that .*: prompts/alice.md$"):
+            self.load(_ONE_CHANNEL)
+        rules = 'reference_files = ["https://archive.example/rules.txt", "prompts/rules.md"]\n'
+        with self.assertRaisesRegex(FileNotFoundError, ": prompts/alice.md, prompts/rules.md$"):
+            self.load(_ONE_CHANNEL + rules)
+
+    def test_rejects_a_configuration_that_names_a_file_outside_the_state(self) -> None:
+        for path in ("../notes.md", str(self.folder / "prompts/notes.md")):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "not a path of a file in the state"):
+                self.load(_ONE_CHANNEL.replace("prompts/notes.md", path))
 
     def test_defaults(self) -> None:
         config = self.load(_ONE_CHANNEL)
-        self.assertEqual(config.data_dir, str(self.folder))
-        self.assertEqual(config.chat, JournalConfig(str(self.folder / "prompts/chat-digest.md"), 60, 5))
-        self.assertEqual(config.speech, JournalConfig(str(self.folder / "prompts/speech-digest.md"), 60, 5))
-        self.assertEqual(config.answer, AnswerConfig(str(self.folder / "prompts/instructions.md"), 100_000, 200))
+        self.assertEqual(config.chat, JournalConfig("prompts/chat-digest.md", 60, 5))
+        self.assertEqual(config.speech, JournalConfig("prompts/speech-digest.md", 60, 5))
+        self.assertEqual(config.answer, AnswerConfig("prompts/instructions.md", 100_000, 200))
         self.assertEqual(config.server, ServerConfig(8080))
         self.assertEqual(config.claude, ClaudeConfig("claude-opus-5-5", "low"))
         self.assertEqual(config.channels[0].timezone, "UTC")
@@ -80,20 +89,20 @@ class LoadConfigTests(unittest.TestCase):
     def test_reads_every_layer_table(self) -> None:
         tables = """
 [chat]
-digest_instructions_file = "chat-digest.md"
+digest_instructions_file = "prompts/chat-digest.md"
 minutes_between_checks = 30
 quiet_minutes = 2.5
 
 [speech]
-digest_instructions_file = "speech-digest.md"
+digest_instructions_file = "prompts/speech-digest.md"
 minutes_between_checks = 15
 quiet_minutes = 10
 
 [notes]
-instructions_file = "notes.md"
+instructions_file = "prompts/notes.md"
 
 [answer]
-instructions_file = "instructions.md"
+instructions_file = "prompts/instructions.md"
 max_digest_characters = 5000
 max_answers_per_day = 20
 
@@ -108,10 +117,10 @@ effort = "medium"
 minutes_between_refreshes = 1440
 """
         config = self.load(tables + _ALICE)
-        self.assertEqual(config.chat, JournalConfig(str(self.folder / "chat-digest.md"), 30, 2.5))
-        self.assertEqual(config.speech, JournalConfig(str(self.folder / "speech-digest.md"), 15, 10))
-        self.assertEqual(config.notes, NotesConfig(str(self.folder / "notes.md")))
-        self.assertEqual(config.answer, AnswerConfig(str(self.folder / "instructions.md"), 5000, 20))
+        self.assertEqual(config.chat, JournalConfig("prompts/chat-digest.md", 30, 2.5))
+        self.assertEqual(config.speech, JournalConfig("prompts/speech-digest.md", 15, 10))
+        self.assertEqual(config.notes, NotesConfig("prompts/notes.md"))
+        self.assertEqual(config.answer, AnswerConfig("prompts/instructions.md", 5000, 20))
         self.assertEqual(config.server, ServerConfig(9000))
         self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
         self.assertEqual(config.web_mirror, WebMirrorConfig(1440))
@@ -171,15 +180,3 @@ minutes_between_refreshes = 1440
     def test_rejects_channel_urls_that_differ_only_by_case(self) -> None:
         with self.assertRaisesRegex(ValueError, "Channel URLs must be unique"):
             self.load(_ONE_CHANNEL + _BOB.replace("bob_tv", "alice_tv"))
-
-    def test_the_files_named_by_the_repository_config_exist(self) -> None:
-        config = load_config(Path(__file__).parent.parent / "config.toml")
-        knowledge_files = [file for channel in config.channels for file in channel.knowledge_files]
-        instructions = [
-            config.chat.digest_instructions_file,
-            config.speech.digest_instructions_file,
-            config.notes.instructions_file,
-            config.answer.instructions_file,
-        ]
-        files = [*instructions, *knowledge_files]
-        self.assertEqual([file for file in files if not Path(file).is_file()], [])

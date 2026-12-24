@@ -6,7 +6,6 @@ import msgspec
 
 from wyndis_ai.alerts.config import AlertsConfig
 from wyndis_ai.answer.config import AnswerConfig
-from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.core.channel import Channel, is_web_address
 from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.notes.config import NotesConfig
@@ -29,7 +28,6 @@ class Config:
     answer: AnswerConfig
     state: State
     server: ServerConfig = ServerConfig()
-    claude: ClaudeConfig = ClaudeConfig()
     web_mirror: WebMirrorConfig = WebMirrorConfig()
     backup: BackupConfig | None = None
     retention: RetentionConfig | None = None

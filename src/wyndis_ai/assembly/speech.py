@@ -42,17 +42,18 @@ def speech_capture(config: Config, channel: Channel, speech_transcriber: Transcr
 
 
 def speech_consolidator(
-    config: Config, channel: Channel, capture: SpeechCapture, stream_watch: StreamWatch, claude: Claude
+    config: Config, channel: Channel, capture: SpeechCapture, stream_watch: StreamWatch
 ) -> Consolidator[SpeechEntry]:
     return Consolidator(
         segments=capture.segments,
         closing_rule=closing_rule(config.speech, stream_watch),
         capture=capture,
-        memory=_speech_memory(config, channel, claude),
+        memory=_speech_memory(config, channel),
         seconds_between_checks=config.speech.minutes_between_checks * 60,
     )
 
 
-def _speech_memory(config: Config, channel: Channel, claude: Claude) -> SpeechMemory:
+def _speech_memory(config: Config, channel: Channel) -> SpeechMemory:
     read_digest_prompt = system_blocks_reader(config, channel, config.speech.digest_instructions_file)
+    claude = Claude.from_environment(config.speech.claude)
     return SpeechMemory(claude, DigestComposer(read_digest_prompt, channel.zone_info))

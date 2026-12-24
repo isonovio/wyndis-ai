@@ -14,6 +14,8 @@ from wyndis_ai.state.backup.config import BackupConfig
 from wyndis_ai.state.folder import State
 from wyndis_ai.state.retention.config import RetentionConfig
 
+_OPUS = ClaudeConfig("claude-opus-5-6", "low")
+_SONNET = ClaudeConfig("claude-sonnet-5-6", "low")
 _LAYERS = """
 [chat]
 digest_instructions_file = "prompts/chat-digest.md"
@@ -74,11 +76,11 @@ class LoadConfigTests(unittest.TestCase):
 
     def test_defaults(self) -> None:
         config = self.load(_ONE_CHANNEL)
-        self.assertEqual(config.chat, JournalConfig("prompts/chat-digest.md", 60, 5))
-        self.assertEqual(config.speech, JournalConfig("prompts/speech-digest.md", 60, 5))
-        self.assertEqual(config.answer, AnswerConfig("prompts/instructions.md", 100_000, 200))
+        self.assertEqual(config.chat, JournalConfig("prompts/chat-digest.md", 60, 5, _OPUS))
+        self.assertEqual(config.speech, JournalConfig("prompts/speech-digest.md", 60, 5, _OPUS))
+        self.assertEqual(config.notes, NotesConfig("prompts/notes.md", 10_000, _OPUS))
+        self.assertEqual(config.answer, AnswerConfig("prompts/instructions.md", 100_000, 200, _SONNET))
         self.assertEqual(config.server, ServerConfig(8080))
-        self.assertEqual(config.claude, ClaudeConfig("claude-opus-5-5", "low"))
         self.assertEqual(config.channels[0].timezone, "UTC")
         self.assertEqual(config.channels[0].reference_files, [])
         self.assertEqual(config.web_mirror, WebMirrorConfig(60))
@@ -107,23 +109,23 @@ instructions_file = "prompts/instructions.md"
 max_digest_characters = 5000
 max_answers_per_day = 20
 
-[server]
-port = 9000
-
-[claude]
+[answer.claude]
 model = "claude-haiku-5-5"
 effort = "medium"
+
+[server]
+port = 9000
 
 [web_mirror]
 minutes_between_refreshes = 1440
 """
         config = self.load(tables + _ALICE)
+        haiku = ClaudeConfig("claude-haiku-5-5", "medium")
         self.assertEqual(config.chat, JournalConfig("prompts/chat-digest.md", 30, 2.5))
         self.assertEqual(config.speech, JournalConfig("prompts/speech-digest.md", 15, 10))
         self.assertEqual(config.notes, NotesConfig("prompts/notes.md", 2000))
-        self.assertEqual(config.answer, AnswerConfig("prompts/instructions.md", 5000, 20))
+        self.assertEqual(config.answer, AnswerConfig("prompts/instructions.md", 5000, 20, haiku))
         self.assertEqual(config.server, ServerConfig(9000))
-        self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
         self.assertEqual(config.web_mirror, WebMirrorConfig(1440))
 
     def test_an_alerts_table_turns_the_alerts_on(self) -> None:
@@ -169,11 +171,17 @@ minutes_between_refreshes = 1440
             with self.subTest(setting=setting), self.assertRaises(ValueError):
                 self.load(_ONE_CHANNEL.replace(table, f"{table}\n{setting}"))
         backup, web_mirror = "[backup]\nminutes_between_uploads = 0\n", "[web_mirror]\nminutes_between_refreshes = 0\n"
-        server_and_claude = ("[server]\nport = 0\n", "[server]\nport = 70000\n", '[claude]\neffort = "extreme"\n')
+        server = ("[server]\nport = 0\n", "[server]\nport = 70000\n")
         alerts, retention = "[alerts]\nminutes_between_repeats = 0\n", "[retention]\ndays = 0\n"
-        for table in (*server_and_claude, backup, web_mirror, alerts, retention):
+        for table in (*server, backup, web_mirror, alerts, retention):
             with self.subTest(table=table), self.assertRaises(ValueError):
                 self.load(table + _ONE_CHANNEL)
+
+    def test_a_claude_table_must_name_a_model_and_a_known_effort(self) -> None:
+        for owner in ("chat", "speech", "notes", "answer"):
+            for settings in ('effort = "low"', 'model = "claude-opus-5-6"\neffort = "extreme"'):
+                with self.subTest(owner=owner, settings=settings), self.assertRaises(ValueError):
+                    self.load(f"{_ONE_CHANNEL}[{owner}.claude]\n{settings}\n")
 
     def test_channels_may_share_notes_when_their_timezones_are_the_same(self) -> None:
         alice, bob = f'{_ALICE}notes = "twins"\n', f'{_BOB}notes = "twins"\n'

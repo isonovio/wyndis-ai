@@ -21,23 +21,24 @@ def chat_capture(config: Config, channel: Channel) -> ChatCapture:
 
 
 def chat_consolidator(
-    config: Config, channel: Channel, capture: ChatCapture, notes: Notes, stream_watch: StreamWatch, claude: Claude
+    config: Config, channel: Channel, capture: ChatCapture, notes: Notes, stream_watch: StreamWatch
 ) -> Consolidator[ChatEntry]:
     return Consolidator(
         segments=capture.segments,
         closing_rule=closing_rule(config.chat, stream_watch),
         capture=capture,
-        memory=_chat_memory(config, channel, notes, claude),
+        memory=_chat_memory(config, channel, notes),
         seconds_between_checks=config.chat.minutes_between_checks * 60,
     )
 
 
-def _chat_memory(config: Config, channel: Channel, notes: Notes, claude: Claude) -> ChatMemory:
+def _chat_memory(config: Config, channel: Channel, notes: Notes) -> ChatMemory:
     read_digest_prompt = system_blocks_reader(config, channel, config.chat.digest_instructions_file)
     read_notes_prompt = system_blocks_reader(config, channel, config.notes.instructions_file)
     return ChatMemory(
         notes=notes,
-        claude=claude,
+        claude_for_digests=Claude.from_environment(config.chat.claude),
         digest_composer=DigestComposer(read_digest_prompt, channel.zone_info),
+        claude_for_notes=Claude.from_environment(config.notes.claude),
         statement_extractor=StatementExtractor(read_notes_prompt, channel.zone_info),
     )

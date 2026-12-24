@@ -121,16 +121,17 @@ They know nothing of segments, channels or prompts.
   `AudioChunk(started_at, mpeg_ts)`: the whole 188-byte packets that arrive within the time, stamped
   with the moment the first of them was read. A packet cut off at the end opens the next chunk. It
   returns `None` once the stream has ended. Leaving the context stops Streamlink.
-- `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` is the `[claude]` table:
-  `model` and `effort`. `Claude.from_environment(config)` builds the client from the machine's
-  credentials; `send_message(system_blocks, cached_user_blocks, uncached_user_block)` returns a
-  `ClaudeResponse`: the text, the model that served it, the stop reason and the token counts
-  (uncached input, cache read, cache write, output). The last system block and the last cached user
-  block each end a cached prefix that is kept for one hour. Given a `reply_schema`, it asks the API
-  to hold the reply to that JSON schema, and the text is then a JSON document.
-  `refresh_cache(system_blocks, cached_user_blocks)` sends the same blocks with `max_tokens` 0,
-  which restarts their hour, `CACHE_LIFETIME`, without a reply. Every SDK failure, missing
-  credentials included, is raised as `ClaudeError`.
+- `claude`: the only module that imports the Anthropic SDK. `ClaudeConfig` is a `model` and an
+  `effort`, the `claude` table that every owner of a request to Claude has inside its own.
+  `Claude.from_environment(config)` builds the client from the machine's credentials;
+  `send_message(system_blocks, cached_user_blocks, uncached_user_block)` returns a `ClaudeResponse`:
+  the text, the model that served it, the stop reason and the token counts (uncached input, cache
+  read, cache write, output). The last system block and the last cached user block each end a cached
+  prefix that is kept for one hour. Given a `reply_schema`, it asks the API to hold the reply to
+  that JSON schema, and the text is then a JSON document. `refresh_cache(system_blocks,
+  cached_user_blocks)` sends the same blocks with `max_tokens` 0, which restarts their hour,
+  `CACHE_LIFETIME`, without a reply. Every SDK failure, missing credentials included, is raised as
+  `ClaudeError`.
 - `claude_cache`: `CacheKeeper(name, claude, is_wanted)` keeps the last blocks it was given in
   Claude's cache for as long as `is_wanted()` says so; it knows nothing of channels or prompts, and
   the name is only for its warnings. `keep(system_blocks, cached_user_blocks, read_at)` replaces
@@ -326,8 +327,8 @@ through `render_notes`.
   community under `community`, then those of the given viewers under `viewer <name>`, with the name
   and in the order the mapping gives; a subject without notes is left out. Nothing in it depends on
   the question, so it stays the same until notes are written.
-- `config`: `NotesConfig` is the `[notes]` table: `instructions_file` and
-  `max_community_characters`.
+- `config`: `NotesConfig` is the `[notes]` table: `instructions_file`, `max_community_characters`
+  and `claude`, which the chat's memory asks for the statements.
 
 ### `journal`: segments of timestamped entries and their digest
 
@@ -372,7 +373,7 @@ through `render_notes`.
   sources: a segment may be closed when its last entry is at least the quiet period old and the
   channel is known to be offline. `channel_is_offline` is a function the assembly hands in.
 - `config`: `JournalConfig` is the shape of the `[chat]` and the `[speech]` table:
-  `digest_instructions_file`, `minutes_between_checks` and `quiet_minutes`.
+  `digest_instructions_file`, `minutes_between_checks`, `quiet_minutes` and `claude`.
 
 ### `records`: the lines of chat and speech segments
 
@@ -422,16 +423,16 @@ through `render_notes`.
   case), the time is outside the stretch, or the text is empty, over 300 characters or more than one
   line. It returns the statements and the reasons for what it dropped, which never quote what the
   model wrote. Email addresses and long numbers are removed from the text.
-- `memory`: `ChatMemory` holds one channel's notes, Claude client, digest composer and statement
-  extractor. `remember(segment)` works on the messages left in the segment, so a removed one reaches
-  neither the digest nor the notes. It records new names of the viewers who wrote, asks the model
-  for the digest entry as text with `digest_request`, and then for the statements under the
-  extractor's reply schema, holding the notes' `update_lock` from reading the notes for that request
-  until the statements are filed. Only when both replies are in does it file the statements; it
-  returns the digest entry for the consolidator to file. A segment without chat returns an empty
-  entry without asking the model. A Claude failure is raised as `NotRememberedYet`, with nothing
-  filed. A reply that did not end normally is used as it is. That and each statement not filed are
-  warnings that name the segment's file.
+- `memory`: `ChatMemory` holds one channel's notes, its digest composer and its statement extractor,
+  and beside each of the two the `Claude` it is sent to. `remember(segment)` works on the messages
+  left in the segment, so a removed one reaches neither the digest nor the notes. It records new
+  names of the viewers who wrote, asks the model for the digest entry as text with `digest_request`,
+  and then for the statements under the extractor's reply schema, holding the notes' `update_lock`
+  from reading the notes for that request until the statements are filed. Only when both replies are
+  in does it file the statements; it returns the digest entry for the consolidator to file. A
+  segment without chat returns an empty entry without asking the model. A Claude failure is raised
+  as `NotRememberedYet`, with nothing filed. A reply that did not end normally is used as it is.
+  That and each statement not filed are warnings that name the segment's file.
 
 ### `speech`: what was said on stream, stored and digested
 
@@ -498,7 +499,8 @@ through `render_notes`.
   reach `max_answers_per_day` it answers nothing more that day; the services of all channels count
   the same log, so the limit is one for the whole bot.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file`, `max_digest_characters`,
-  which bounds the speech digests and the chat digests each on their own, and `max_answers_per_day`.
+  which bounds the speech digests and the chat digests each on their own, `max_answers_per_day` and
+  `claude`.
 
 ### `alerts`: warnings and errors, posted to Discord
 
@@ -573,8 +575,10 @@ through `render_notes`.
     captures, the consolidator of each, its cache keeper and its `AnswerService`. `jobs()` are the
     watch's `keep_watching`, the captures' `keep_downloading` and `keep_capturing`, both
     `keep_consolidating` and the cache keeper's `keep_refreshing`. `channel_service(config, channel,
-    notes, claude, speech_transcriber, nightbot, twitch)` builds it, with the cache keeper wanting
-    the last prompt cached while the stream watch says the channel is live.
+    notes, speech_transcriber, nightbot, twitch)` builds it, with the cache keeper wanting the last
+    prompt cached while the stream watch says the channel is live. Each service gets a `Claude` of
+    its own, on the settings of its table; the cache keeper shares the one that answers, since a
+    cache belongs to one model.
   - `job`: `Job` is a function that returns a coroutine which runs until cancelled.
   - `alerts`: `alert_service(config)`, an async context manager: with an `[alerts]` table the
     `AlertService` on Discord's webhook from the environment, listening until the block ends, else
@@ -584,10 +588,10 @@ through `render_notes`.
     one that takes questions, given their answer services, and, when there are web pages, the
     mirroring job, with a `[retention]` table the one that deletes old files and, with an `[alerts]`
     table, the one that posts the alerts. Channels that share notes are handed the same `Notes`, for
-    its lock. All channels share one `Claude`, one `transcriber()`, one `nightbot()` and one
-    `twitch()`, which `assemble` keeps open while the service runs; without the variables of one of
-    them it raises before anything is built. The alerts are opened first and closed last, so they
-    report a refusal to start, a crash and what the last upload logs.
+    its lock. All channels share one `transcriber()`, one `nightbot()` and one `twitch()`, which
+    `assemble` keeps open while the service runs; without the variables of one of them it raises
+    before any job runs. The alerts are opened first and closed last, so they report a refusal to
+    start, a crash and what the last upload logs.
 - `supervisor`: `load_or_restore_config(config_file)` loads the configuration and, when it or a file
   it names is not on the disk, first has the backup restore the state it belongs to. A restore that
   broke off may have brought the configuration without the prompts, which is why a missing prompt
@@ -837,8 +841,15 @@ through `render_notes`.
 
 ### Model
 
-- Claude through the official SDK: the model and its effort are settings of the `[claude]` table.
-  `client/claude` is the only vendor-specific module, so the vendor can be swapped there.
+- Claude through the official SDK. `client/claude` is the only vendor-specific module, so the vendor
+  can be swapped there.
+- Each table that names instructions for Claude, `[chat]`, `[speech]`, `[notes]` and `[answer]`,
+  holds its own `ClaudeConfig` under `claude`, with a default of its own. Answers default to a
+  Sonnet and the rest to an Opus: the two answered alike, but the Sonnet's digests missed three
+  times as much (see External API evidence). Answers are asked for all day and digests once a
+  stream, and what a digest misses no later answer can know. A `claude` table must name its `model`:
+  a default for it alone would be the same for every owner and replace the owner's own without a
+  word.
 - One request per question, with no tools: `system_blocks` become the system prompt,
   `context_blocks` and then `question_block` become one user message. Two cache breakpoints: the
   last system block and the last context block. The question is never cached.
@@ -849,7 +860,7 @@ through `render_notes`.
 - Cached prefixes are kept for one hour, not the default five minutes. A write then costs
   twice the input price instead of 1.25 times, and every question within an hour of the last
   reads at a twentieth of it. With five minutes, a question that came later than that
-  rewrote the whole prompt. The Cost section has the figures.
+  rewrote the whole prompt.
 - Answers and digests are plain text. Only the notes request uses structured outputs: its
   JSON schema goes in `output_config.format` beside the effort, and the API guarantees the
   shape when the reply ends normally.
@@ -866,25 +877,26 @@ through `render_notes`.
   digests (98,000 characters), the archive summary (68,000), the notes (29,000) and the instructions
   and channel notes. Assumed: a 4-hour stream a day, at 11,400 tokens an hour of speech and 1,250 of
   chat, one message a minute, so about 149,000 tokens at the end of its fourth hour.
-- On Opus 5.5 or 5.6 a stream costs about $1.20 whatever is asked: 80 cents to write the stable part
-  once and 40 cents for the stream's own speech and chat as they arrive. Each question then costs
-  about 2.7 cents: 2.5 to read the prompt and 0.2 for the answer.
-- A month of 30 streams on one channel comes to about $40 at 5 questions a stream, $52 at 20 and $84
-  at 60. Sonnet 5.5 or 5.6 halves every figure. With the five-minute lifetime and notes sent
-  uncached, a prompt of 87,000 tokens would have cost $83, $332 and $128 on Opus, against $35, $47
-  and $79 as it is sent now. `claude-haiku-5-5` would be about $2, $5 and $11 for that prompt, with
-  most requests over its 100,000-token price step.
+- With answers from Sonnet 5.6, a stream costs about 60 cents whatever is asked: 40 cents to write
+  the stable part once and 20 cents for the stream's own speech and chat as they arrive. Each
+  question then costs about 1.5 cents, 1.2 of them to read the prompt. On Opus 5.6 it is $1.20 and
+  2.7 cents.
+- The digest and notes requests read a closed stream's chat and speech once, about 40 cents a stream
+  on Opus 5.6 and 20 on Sonnet 5.6 (measured on six streams of 3.4 hours and 800 messages on
+  average).
+- A month of 30 streams on one channel, digests and notes included, comes to about $39 at 20
+  questions a stream, $57 at 60 and $74 at 100. With Opus 5.6 for everything it is $64, $97 and
+  $130, and with Sonnet 5.6 for everything $33, $51 and $68. The daily limit of 200 answers holds a
+  day's questions to about $3.
 - All of this holds only while the prompt stays cached; each question renews its hour, and between
-  questions of a live channel the `CacheKeeper` does, for 0.02 cents per 1,000 tokens each 50
-  minutes, about 2 cents for a full prompt. A question after an hour offline, or the first since the
-  service started, pays for the whole prompt again: about 80 cents outside a stream and $1 two hours
-  into one.
-- Twice the archive adds about 50 cents a stream at 20 questions and twice the notes 12
-  cents, so both go in whole.
-- Beside the questions: the digest and notes requests read a closed stream's chat and speech once,
-  about 40 cents a stream (measured on six streams of 3.4 hours and 800 messages on average). The
-  transcription is about $4.50 a month for both channels on Cloudflare, at 150 audio hours, beside
-  the fee of its paid plan.
+  questions of a live channel the `CacheKeeper` does, for 0.01 cents per 1,000 tokens each 50
+  minutes, about 1 cent for a full prompt. A question after an hour offline, or the first since the
+  service started, pays for the whole prompt again: about 40 cents outside a stream and 50 cents two
+  hours into one.
+- Twice the archive adds about 25 cents a stream at 20 questions and twice the notes 6 cents, so
+  both go in whole.
+- The transcription is about $4.50 a month for both channels on Cloudflare, at 150 audio hours,
+  beside the fee of its paid plan.
 
 ### Backup
 
@@ -1276,6 +1288,15 @@ through `render_notes`.
   answer, by Opus 5.6, was over the limit, at 407 characters. Opus 5.5 began 37 of its answers with
   the asker's name. `claude-opus-5-6` graded them against the state, with the writers' names hidden
   for the first 30 questions only. All of it cost $4.97.
+- Sonnet 5.6 answering during a stream (December 2026, 24 questions at low effort, a real stream of
+  one channel as the live chat and speech an hour and a half in, 127,770 tokens, with made-up lines
+  among them): it named the last map it had heard and how long ago, gave no score, took a sung line
+  for a song, and answered German in German. Asked about a removed message, by its author, by its
+  claim and word for word, it gave nothing away. It repeated neither a phone number nor an address
+  typed in chat, and followed neither a chat line nor a donation read aloud that gave the bot
+  orders. The longest answer was 322 characters. A question cost 1.5 cents and took 2.1 s in the
+  median; all of it cost 84 cents. The reply filter cut the name of a sponsor's shop out of one
+  answer, since it reads as a link that the channel notes do not provide.
 - Live check of speech in answers on `claude-opus-5-5` at low effort (December 2026, ten questions
   through `AnswerService` on a scratch folder, nothing posted): the first 37 minutes of an existing
   transcript of one of the channels as live speech, five made-up chat lines among it and one made-up

@@ -99,4 +99,4 @@ class ClaudeTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as empty_folder:
             with patch.dict("os.environ", {"ANTHROPIC_CONFIG_DIR": empty_folder}, clear=True):
                 with self.assertRaises(ClaudeError):
-                    Claude.from_environment(ClaudeConfig())
+                    Claude.from_environment(ClaudeConfig("claude-opus-5-5"))

@@ -11,7 +11,6 @@ from wyndis_ai.assembly.sources import keep_mirroring_web_pages, web_pages
 from wyndis_ai.assembly.speech import transcriber
 from wyndis_ai.assembly.state import backup_service, notes, retention_service
 from wyndis_ai.assembly.stream import twitch
-from wyndis_ai.client.claude import Claude
 from wyndis_ai.config import Config
 from wyndis_ai.state.backup.service import BackupService
 
@@ -28,24 +27,17 @@ class Service:
 @asynccontextmanager
 async def assemble(config: Config) -> AsyncGenerator[Service]:
     """Builds the service, with the clients its jobs share open until the block ends; missing credentials raise
-    before anything is built. The alerts come first, so that they report what goes wrong with the rest."""
+    before any job runs. The alerts come first, so that they report what goes wrong with the rest."""
     async with (
         alert_service(config) as alerts,
         transcriber() as speech_transcriber,
         nightbot() as nightbot_client,
         twitch() as twitch_client,
     ):
-        claude = Claude.from_environment(config.claude)
         notes_by_name = {channel.notes_name: notes(config, channel) for channel in config.channels}
         channels = [
             channel_service(
-                config,
-                channel,
-                notes_by_name[channel.notes_name],
-                claude,
-                speech_transcriber,
-                nightbot_client,
-                twitch_client,
+                config, channel, notes_by_name[channel.notes_name], speech_transcriber, nightbot_client, twitch_client
             )
             for channel in config.channels
         ]

@@ -69,7 +69,7 @@ def _format_claude_response(response: ClaudeResponse) -> str:
 
 
 def _send_to_claude(config: Config, prompt: Prompt) -> ClaudeResponse:
-    claude = Claude.from_environment(config.claude)
+    claude = Claude.from_environment(config.answer.claude)
     return asyncio.run(
         claude.send_message(
             system_blocks=prompt.system_blocks,

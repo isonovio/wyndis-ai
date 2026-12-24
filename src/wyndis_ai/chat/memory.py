@@ -19,8 +19,9 @@ _LOG = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class ChatMemory:
     notes: Notes
-    claude: Claude
+    claude_for_digests: Claude
     digest_composer: DigestComposer
+    claude_for_notes: Claude
     statement_extractor: StatementExtractor
 
     async def remember(self, segment: Segment[ChatEntry]) -> str:
@@ -39,7 +40,7 @@ class ChatMemory:
     async def _digest(self, segment_file: Path, chat_messages: list[ChatMessage]) -> str:
         composer = self.digest_composer
         request = digest_request(chat_messages, composer.timezone)
-        reply = await self._ask(segment_file, composer.read_system_blocks(), request)
+        reply = await self._ask(self.claude_for_digests, segment_file, composer.read_system_blocks(), request)
         return composer.compose_digest(chat_messages, reply)
 
     async def _extract_statements(
@@ -47,7 +48,9 @@ class ChatMemory:
     ) -> list[Statement]:
         extractor = self.statement_extractor
         request = extractor.compose_request(self.notes, speakers, chat_messages)
-        reply = await self._ask(segment_file, extractor.read_system_blocks(), request, extractor.reply_schema)
+        reply = await self._ask(
+            self.claude_for_notes, segment_file, extractor.read_system_blocks(), request, extractor.reply_schema
+        )
         start, end = chat_messages[0].at, chat_messages[-1].at
         statements, reasons_for_dropping = extractor.parse_statements(reply, speakers, start, end)
         for reason in reasons_for_dropping:
@@ -55,10 +58,15 @@ class ChatMemory:
         return statements
 
     async def _ask(
-        self, segment_file: Path, system_blocks: list[str], request: str, reply_schema: dict[str, object] | None = None
+        self,
+        claude: Claude,
+        segment_file: Path,
+        system_blocks: list[str],
+        request: str,
+        reply_schema: dict[str, object] | None = None,
     ) -> str:
         try:
-            response = await self.claude.send_message(
+            response = await claude.send_message(
                 system_blocks=system_blocks,
                 cached_user_blocks=[],
                 uncached_user_block=request,

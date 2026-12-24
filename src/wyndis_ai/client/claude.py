@@ -20,7 +20,7 @@ class ClaudeError(Exception):
 
 @dataclass(frozen=True)
 class ClaudeConfig:
-    model: str = "claude-opus-5-5"
+    model: str
     effort: _Effort = "low"
 
 

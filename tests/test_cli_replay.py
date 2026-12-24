@@ -8,7 +8,7 @@ from typer.testing import CliRunner, Result
 from chat_samples import chat_line, chat_message_at, minute_after_start
 from config_samples import CONFIG, write_config
 from wyndis_ai.cli.app import app
-from wyndis_ai.client.claude import ClaudeResponse
+from wyndis_ai.client.claude import Claude, ClaudeConfig, ClaudeResponse
 from wyndis_ai.client.web import WebError
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.records.chat import parse_chat_line
@@ -110,7 +110,7 @@ class ReplayTests(unittest.TestCase):
 
     def test_send_passes_the_prompt_to_claude_and_prints_the_answer_and_token_usage(self) -> None:
         response = ClaudeResponse("They are on Mirage.", "claude-opus-5-5", "end_turn", 40, 900, 0, 25)
-        with patch("wyndis_ai.client.claude.Claude.send_message", AsyncMock(return_value=response)) as send_message:
+        with patch.object(Claude, "send_message", autospec=True, return_value=response) as send_message:
             result = self.send()
         self.assertEqual(result.exit_code, 0, result.output)
         expected = (
@@ -120,7 +120,8 @@ class ReplayTests(unittest.TestCase):
         )
         self.assertTrue(result.output.endswith(expected), result.output)
         assert send_message.await_args
-        sent = send_message.await_args.kwargs
+        (claude,), sent = send_message.await_args
+        self.assertEqual(claude.config, ClaudeConfig("claude-sonnet-5-6", "low"))
         self.assertEqual(sent["system_blocks"], ["INSTRUCTIONS", "KNOWLEDGE", _THIS_CHANNEL])
         self.assertEqual(len(sent["cached_user_blocks"]), 1)
         self.assertIn("<question>", sent["uncached_user_block"])

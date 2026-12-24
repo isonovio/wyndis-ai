@@ -51,10 +51,12 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.segments = Segments(folder_at(Path(temp.name) / "chat" / "demo"), parse_chat_line)
         self.notes = Notes(folder_at(Path(temp.name) / "notes" / "demo"), UTC, 1000)
         self.send_message = AsyncMock(side_effect=[_reply("SUMMARY"), _statements()])
+        self.claude = cast(Claude, SimpleNamespace(send_message=self.send_message))
         self.memory = ChatMemory(
             notes=self.notes,
-            claude=cast(Claude, SimpleNamespace(send_message=self.send_message)),
+            claude_for_digests=self.claude,
             digest_composer=DigestComposer(lambda: ["DIGEST INSTRUCTIONS", "CHANNEL NOTES"], UTC),
+            claude_for_notes=self.claude,
             statement_extractor=StatementExtractor(lambda: ["NOTES INSTRUCTIONS", "CHANNEL NOTES"], UTC),
         )
 

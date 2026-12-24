@@ -1,14 +1,15 @@
 import asyncio
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from pathlib import Path
 
-from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
+from wyndis_ai.notes.statements import Community, Statement, Subject, Viewer
 from wyndis_ai.state.files import read_text, write_in_one_rename
 from wyndis_ai.state.folder import Folder
+from wyndis_ai.utils.budget import newest_within
 
 _LOG = logging.getLogger(__name__)
 _RENAME = "now goes by"
@@ -19,22 +20,14 @@ def _with_lines(notes: str, new_lines: list[str]) -> str:
     return "".join(f"{line}\n" for line in [*notes.strip().splitlines(), *new_lines])
 
 
-def _topic_in(file: Path) -> Topic:
-    return Topic(file.stem)
-
-
 def _names_in(viewer_file: Path) -> list[str]:
     name_at_first_sight = viewer_file.stem.rpartition("-")[0]
     return [name_at_first_sight, *_NAME_IN_A_RENAME_LINE.findall(read_text(viewer_file))]
 
 
-def _viewer_in(file: Path) -> Viewer:
-    return Viewer(file.stem.rpartition("-")[2], _names_in(file)[-1])
-
-
-def _unless_badly_named[S: Subject](file: Path, subject_in: Callable[[Path], S]) -> S | None:
+def _viewer_unless_badly_named(file: Path) -> Viewer | None:
     try:
-        return subject_in(file)
+        return Viewer(file.stem.rpartition("-")[2], _names_in(file)[-1])
     except ValueError as error:
         _LOG.warning("%s: skipping a badly named notes file: %s", file, error)
         return None
@@ -47,23 +40,26 @@ class Notes:
 
     folder: Folder
     timezone: tzinfo
+    max_community_characters: int
     update_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
 
     @property
     def root(self) -> Path:
         return self.folder.root
 
-    def topics(self) -> list[Topic]:
-        files = sorted((self.root / "topics").glob("*.md"))
-        return [topic for file in files if (topic := _unless_badly_named(file, _topic_in))]
-
     def viewers(self) -> list[Viewer]:
         """Every viewer with notes, under the name they were last seen with."""
         files = sorted((self.root / "viewers").glob("*.md"))
-        return [viewer for file in files if (viewer := _unless_badly_named(file, _viewer_in))]
+        return [viewer for file in files if (viewer := _viewer_unless_badly_named(file))]
 
     def read(self, subject: Subject) -> str:
-        return read_text(self._file_of(subject)).strip()
+        """Every statement about a viewer, and the newest about the community that fit `max_community_characters`."""
+        statements = read_text(self._file_of(subject)).strip()
+        match subject:
+            case Community():
+                return "\n".join(newest_within(statements.splitlines(), self.max_community_characters))
+            case Viewer():
+                return statements
 
     def append(self, statements: list[Statement]) -> None:
         lines_by_subject: dict[Subject, list[str]] = {}
@@ -85,8 +81,8 @@ class Notes:
 
     def _file_of(self, subject: Subject) -> Path:
         match subject:
-            case Topic(name=name):
-                return self.folder.file(f"topics/{name}.md")
+            case Community():
+                return self.folder.file("community.md")
             case Viewer(id=viewer_id, name=name):
                 return self._viewer_file_with(viewer_id) or self.folder.file(f"viewers/{name}-{viewer_id}.md")
 

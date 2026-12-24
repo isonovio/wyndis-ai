@@ -18,7 +18,7 @@ from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.journal.consolidation import NotRememberedYet
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.notes.statements import Topic, Viewer
+from wyndis_ai.notes.statements import Community, Viewer
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatEntry, ChatMessage, parse_chat_line
 
@@ -33,8 +33,8 @@ def _reply(text: str, stop_reason: str = "end_turn") -> ClaudeResponse:
     return ClaudeResponse(text, "claude-opus-5-5", stop_reason, 40, 0, 0, 25)
 
 
-def _statements(*written: tuple[str, str, str, str]) -> ClaudeResponse:
-    statements = [dict(zip(("kind", "name", "time", "statement"), parts, strict=True)) for parts in written]
+def _statements(*written: tuple[str | None, str, str]) -> ClaudeResponse:
+    statements = [dict(zip(("viewer", "time", "statement"), parts, strict=True)) for parts in written]
     return _reply(msgspec.json.encode({"statements": statements}).decode())
 
 
@@ -49,7 +49,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.segments = Segments(folder_at(Path(temp.name) / "chat" / "demo"), parse_chat_line)
-        self.notes = Notes(folder_at(Path(temp.name) / "notes" / "demo"), UTC)
+        self.notes = Notes(folder_at(Path(temp.name) / "notes" / "demo"), UTC, 1000)
         self.send_message = AsyncMock(side_effect=[_reply("SUMMARY"), _statements()])
         self.memory = ChatMemory(
             notes=self.notes,
@@ -68,15 +68,12 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_files_the_statements_and_returns_the_digest_entry(self) -> None:
         segment = self.closed_segment(0, _message(1, _JOHN, "hi from Germany"), _message(66, _ALICE, "13-9 gg"))
-        statements = _statements(
-            ("viewer", "John123", "2026-12-19 19:01", "comes from Germany"),
-            ("topic", "results", "2026-12-19 20:06", "x"),
-        )
+        statements = _statements(("John123", "2026-12-19 19:01", "comes from Germany"), (None, "2026-12-19 20:06", "x"))
         self.send_message.side_effect = [_reply("Chat called it 13-9."), statements]
         entry = await self.memory.remember(segment)
         self.assertEqual(entry, "2026-12-19 19:01 to 20:06\nChat called it 13-9.\n")
         self.assertEqual(self.notes.read(Viewer("48213377", "john123")), "2026-12-19 19:01 comes from Germany")
-        self.assertEqual(self.notes.read(Topic("results")), "2026-12-19 20:06 x")
+        self.assertEqual(self.notes.read(Community()), "2026-12-19 20:06 x")
 
     async def test_asks_for_the_digest_as_text_and_then_for_the_statements_under_their_schema(self) -> None:
         await self.memory.remember(self.closed_segment(0, _message(1, _JOHN, "hi")))
@@ -92,14 +89,11 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_viewer_under_a_new_name_is_shown_their_notes_and_keeps_their_file(self) -> None:
         first = self.closed_segment(0, _message(1, _JOHN, "hi from Germany"))
-        germany = _statements(("viewer", "John123", "2026-12-19 19:01", "comes from Germany"))
+        germany = _statements(("John123", "2026-12-19 19:01", "comes from Germany"))
         self.send_message.side_effect = [_reply("NOTHING"), germany]
         await self.memory.remember(first)
         second = self.closed_segment(60, _message(61, _JOHN_RENAMED, "I main AWP"))
-        self.send_message.side_effect = [
-            _reply("NOTHING"),
-            _statements(("viewer", "John246", "2026-12-19 20:01", "mains AWP")),
-        ]
+        self.send_message.side_effect = [_reply("NOTHING"), _statements(("John246", "2026-12-19 20:01", "mains AWP"))]
         await self.memory.remember(second)
         request = cast(str, self.sent(3)["uncached_user_block"])
         self.assertIn(
@@ -115,7 +109,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_statement_about_someone_who_did_not_write_is_not_filed(self) -> None:
         segment = self.closed_segment(0, _message(1, _ALICE, "john123 lives in Oslo"))
-        about_john = _statements(("viewer", "John123", "2026-12-19 19:01", "lives in Oslo"))
+        about_john = _statements(("John123", "2026-12-19 19:01", "lives in Oslo"))
         self.send_message.side_effect = [_reply("NOTHING"), about_john]
         with self.assertLogs(_LOGGER, "WARNING") as logs:
             await self.memory.remember(segment)
@@ -146,7 +140,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_when_either_request_fails_nothing_is_filed_and_it_is_not_remembered_yet(self) -> None:
         segment = self.closed_segment(0, _message(1, _JOHN, "hi from Germany"))
-        germany = _statements(("viewer", "John123", "2026-12-19 19:01", "comes from Germany"))
+        germany = _statements(("John123", "2026-12-19 19:01", "comes from Germany"))
         for replies in ([ClaudeError("overloaded")], [_reply("SUMMARY"), ClaudeError("overloaded")]):
             self.send_message.side_effect = replies
             with self.subTest(replies=len(replies)), self.assertRaisesRegex(NotRememberedYet, "overloaded"):
@@ -165,7 +159,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry, "2026-12-19 19:01 to 19:01\nPARTIAL\n")
 
     async def test_statements_that_were_cut_off_are_dropped_and_the_entry_is_still_returned(self) -> None:
-        cut_off = _reply('{"statements": [{"kind": "viewer", "name": "John1', stop_reason="max_tokens")
+        cut_off = _reply('{"statements": [{"viewer": "John1', stop_reason="max_tokens")
         self.send_message.side_effect = [_reply("SUMMARY"), cut_off]
         with self.assertLogs() as logs:
             entry = await self.memory.remember(self.closed_segment(0, _message(1, _JOHN, "hi")))
@@ -175,7 +169,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_author_whose_id_is_not_in_twitch_form_gets_no_notes_and_stops_nothing(self) -> None:
         odd = msgspec.structs.replace(_JOHN, id="not-an-id")
-        self.send_message.side_effect = [_reply("SUMMARY"), _statements(("viewer", "John123", "2026-12-19 19:01", "x"))]
+        self.send_message.side_effect = [_reply("SUMMARY"), _statements(("John123", "2026-12-19 19:01", "x"))]
         segment = self.closed_segment(0, _message(1, odd, "hi"), _message(2, odd, "gg"))
         with self.assertLogs(_LOGGER, "WARNING") as logs:
             entry = await self.memory.remember(segment)

@@ -1,22 +1,9 @@
 import unittest
 from datetime import UTC, datetime, timedelta, timezone
 
-from wyndis_ai.notes.statements import Statement, Topic, Viewer
+from wyndis_ai.notes.statements import Statement, Viewer
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
-
-
-class TopicTests(unittest.TestCase):
-    def test_a_topic_is_named_by_lower_case_words_joined_by_hyphens(self) -> None:
-        self.assertEqual(
-            [Topic(name).name for name in ("running-jokes", "lan2026", "a")], ["running-jokes", "lan2026", "a"]
-        )
-
-    def test_a_name_that_could_not_be_a_plain_file_name_is_rejected(self) -> None:
-        names = ("", "Running-Jokes", "running_jokes", "-jokes", "jokes-", "a/b", "..", "a b", "a-" * 8 + "a", "a" * 41)
-        for name in names:
-            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "not a topic name"):
-                Topic(name)
 
 
 class ViewerTests(unittest.TestCase):

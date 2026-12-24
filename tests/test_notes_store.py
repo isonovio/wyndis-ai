@@ -4,12 +4,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from folders import folder_at
-from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
+from wyndis_ai.notes.statements import Community, Statement, Subject, Viewer
 from wyndis_ai.notes.store import Notes
 
 _JOHN = Viewer("48213377", "john123")
 _ALICE = Viewer("51000002", "alice")
-_JOKES = Topic("running-jokes")
+_COMMUNITY = Community()
+_MAX_COMMUNITY_CHARACTERS = 90
 
 
 def _at(day: int) -> datetime:
@@ -25,21 +26,37 @@ class NotesTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name) / "notes" / "demo"
-        self.notes = Notes(folder_at(self.root), UTC)
+        self.notes = Notes(folder_at(self.root), UTC, _MAX_COMMUNITY_CHARACTERS)
 
     def files(self) -> list[str]:
         return sorted(file.relative_to(self.root).as_posix() for file in self.root.rglob("*") if file.is_file())
 
-    def test_without_files_there_are_no_topics_and_nothing_to_read(self) -> None:
-        self.assertEqual(self.notes.topics(), [])
-        self.assertEqual((self.notes.read(_JOHN), self.notes.read(_JOKES)), ("", ""))
+    def test_without_files_there_are_no_viewers_and_nothing_to_read(self) -> None:
+        self.assertEqual(self.notes.viewers(), [])
+        self.assertEqual((self.notes.read(_JOHN), self.notes.read(_COMMUNITY)), ("", ""))
 
-    def test_a_viewer_gets_a_file_named_by_login_and_id_and_a_topic_one_named_by_the_topic(self) -> None:
-        self.notes.append([_statement(_JOHN, 1, "comes from Germany"), _statement(_JOKES, 2, "gg after every round")])
-        self.assertEqual(self.files(), ["topics/running-jokes.md", "viewers/john123-48213377.md"])
+    def test_a_viewer_gets_a_file_named_by_login_and_id_and_the_community_has_one_file(self) -> None:
+        jokes = [
+            _statement(_COMMUNITY, 2, "chat says gg every round"),
+            _statement(_COMMUNITY, 3, "chat ships two mods"),
+        ]
+        self.notes.append([_statement(_JOHN, 1, "comes from Germany"), *jokes])
+        self.assertEqual(self.files(), ["community.md", "viewers/john123-48213377.md"])
         text = (self.root / "viewers/john123-48213377.md").read_text("utf-8")
         self.assertEqual(text, "2026-12-01 15:20 comes from Germany\n")
-        self.assertEqual(self.notes.read(_JOKES), "2026-12-02 15:20 gg after every round")
+        lines = ["2026-12-02 15:20 chat says gg every round", "2026-12-03 15:20 chat ships two mods"]
+        self.assertEqual(self.notes.read(_COMMUNITY).splitlines(), lines)
+
+    def test_about_the_community_only_the_newest_statements_that_fit_are_read_and_all_are_kept(self) -> None:
+        lines = [f"2026-12-0{day} 15:20 chat jokes about round {day}" for day in range(1, 6)]
+        for day in range(1, 6):
+            self.notes.append([_statement(_COMMUNITY, day, f"chat jokes about round {day}")])
+        self.assertEqual(self.notes.read(_COMMUNITY).splitlines(), lines[-2:])
+        self.assertEqual((self.root / "community.md").read_text("utf-8").splitlines(), lines)
+
+    def test_about_a_viewer_every_statement_is_read(self) -> None:
+        self.notes.append([_statement(_JOHN, day, "x" * _MAX_COMMUNITY_CHARACTERS) for day in range(1, 4)])
+        self.assertEqual(len(self.notes.read(_JOHN).splitlines()), 3)
 
     def test_later_statements_are_appended_below_the_earlier_ones(self) -> None:
         self.notes.append([_statement(_JOHN, 1, "favourite team is Falcons")])
@@ -92,28 +109,19 @@ class NotesTests(unittest.TestCase):
         renames = ["2026-12-09 15:20 now goes by john246", "2026-12-15 15:20 now goes by mark"]
         self.assertEqual(self.notes.read(_JOHN).splitlines()[1:], renames)
 
-    def test_topics_are_the_topic_files_in_name_order(self) -> None:
-        self.notes.append([_statement(Topic("setup"), 1, "a"), _statement(_JOKES, 1, "b"), _statement(_ALICE, 1, "c")])
-        self.assertEqual(self.notes.topics(), [_JOKES, Topic("setup")])
-
     def test_viewers_are_those_with_notes_under_the_name_they_were_last_seen_with(self) -> None:
         self.notes.append([_statement(_JOHN, 1, "comes from Germany"), _statement(_ALICE, 1, "plays support")])
         self.notes.record_names([Viewer(_JOHN.id, "john246")], _at(9))
         self.assertEqual(self.notes.viewers(), [_ALICE, Viewer(_JOHN.id, "john246")])
 
-    def test_a_badly_named_notes_file_is_skipped_with_a_warning(self) -> None:
-        self.notes.append([_statement(_JOKES, 1, "gg after every round"), _statement(_ALICE, 1, "plays support")])
-        for path in (
-            "topics/Schedule.md",
-            "viewers/made-by-hand.md",
-            "viewers/nameless.md",
-            "viewers/John-48213377.md",
-        ):
+    def test_a_badly_named_viewer_file_is_skipped_with_a_warning(self) -> None:
+        self.notes.append([_statement(_ALICE, 1, "plays support")])
+        for path in ("viewers/made-by-hand.md", "viewers/nameless.md", "viewers/John-48213377.md"):
             (self.root / path).write_text("2026-12-02 10:00 x\n", "utf-8")
         (self.root / "viewers/renamed-60000009.md").write_text("2026-12-03 10:00 now goes by Renamed!\n", "utf-8")
         with self.assertLogs("wyndis_ai.notes.store", "WARNING") as logs:
-            self.assertEqual((self.notes.topics(), self.notes.viewers()), ([_JOKES], [_ALICE]))
-        self.assertEqual(len(logs.records), 5)
+            self.assertEqual(self.notes.viewers(), [_ALICE])
+        self.assertEqual(len(logs.records), 4)
 
     def test_bytes_that_are_not_utf8_read_as_replacement_characters_and_are_fixed_by_the_next_append(self) -> None:
         file = self.root / "viewers/john123-48213377.md"

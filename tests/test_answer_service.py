@@ -53,7 +53,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
             channel=channel,
             chat_segments=segments,
             speech_segments=Segments(state.folder("speech"), SpeechEntry.parse),
-            notes=Notes(state.folder("notes"), UTC),
+            notes=Notes(state.folder("notes"), UTC, 1000),
             sources=Sources(state, self.web_mirror),
         )
         self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))

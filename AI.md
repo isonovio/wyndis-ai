@@ -2,9 +2,9 @@
 
 Backend for a Twitch chat bot. A viewer calls a Nightbot `!ai` command and gets one chat line back,
 written by a model that sees layered context: instructions, per-channel knowledge, reference
-material such as the text of a web page, digests of past chat and speech, notes about topics and
-viewers, and chat and speech since the last digest. Keep this file a description of the current
-state with no private information; rewrite affected sections when the code changes.
+material such as the text of a web page, digests of past chat and speech, notes about the community
+and its viewers, and chat and speech since the last digest. Keep this file a description of the
+current state with no private information; rewrite affected sections when the code changes.
 
 ## Status
 
@@ -19,7 +19,7 @@ folder, the state, which the private `ai-data` repository beside this one holds 
 `[backup]` table the service also mirrors the state to an object storage bucket and restores at
 start what the disk lacks, refusing to start when it cannot. The whole service has run that way
 against a local S3 server, and the backup on its own, without the rest of the service, against a
-real Tigris bucket. The bot's memory is built: one digest file per channel and notes per subject,
+real Tigris bucket. The bot's memory is built: a digest file per channel and dated notes,
 both written when a segment closes. The tasks of `ai-data` bring them into git and merge edits of
 all of it back into the running service's state. A channel's knowledge and reference files may be
 web addresses: the service keeps a local copy of each page in the state, and the prompts read it as
@@ -77,6 +77,8 @@ owns the config class for its own table; `journal` owns the one that `[chat]` an
 
 ### `utils`: text helpers for prompts and replies
 
+- `budget`: `newest_within(texts, max_characters)` is the last of the texts that together fit, in
+  their order.
 - `escaping`: `escape_tags(text)` writes `<` as `&lt;`, so text that comes from chat cannot close or
   open the tags that frame it in a prompt.
 - `redaction`: `remove_emails_and_long_numbers(text, allowed_texts)` is pure. It replaces with
@@ -297,33 +299,35 @@ assembly makes the mirror's refreshes a job of their own.
   at once.
 - `config`: `WebMirrorConfig` is the `[web_mirror]` table: `minutes_between_refreshes`.
 
-### `notes`: dated statements per subject
+### `notes`: dated statements about the community and its viewers
 
 `chat.memory` writes to it when a segment closes, and the answer and statement prompts read it
 through `render_notes`.
 
-- `statements`: a subject is a `Topic(name)` or a `Viewer(id, name)`, where `id` is the Twitch
-  account ID and `name` the login. Each raises `ValueError` unless it could be part of a plain
-  file name: a topic is up to eight lower-case words joined by hyphens, at most 40 characters;
-  an ID is digits and a login is `[a-z0-9_]`, at most 25 characters.
+- `statements`: a subject is the `Community()`, everyone in the chat of the channels that keep the
+  notes, or a `Viewer(id, name)`, where `id` is the Twitch account ID and `name` the login. A viewer
+  raises `ValueError` unless both could be part of a plain file name: an ID is digits and a login is
+  `[a-z0-9_]`, at most 25 characters.
   `Statement(subject, at, text)` renders as `YYYY-MM-DD HH:MM text` in a given timezone.
-- `store`: `Notes(folder, timezone)` is one folder of notes, of one channel or shared by several. A
-  topic's file is `topics/<name>.md`. A viewer's file is `viewers/<login>-<id>.md`, found by its ID
-  and named with the login the account had when the file was made, so it is never renamed.
-  `append(statements)` adds each statement as a line at the end of its subject's file, rewriting the
-  file whole in one rename and holding the state's lock from the read to the rename.
-  `record_names(viewers, at)` appends `now goes by <login>` for each viewer who has notes under no
-  such name yet. `update_lock` is held by whoever decides what to add by reading the notes, until it
-  is added. `read(subject)` returns one file's text, `topics()` lists the topics by name and
-  `viewers()` lists the viewers with notes, in the order of their file names, under the name each
-  was last seen with. Every read goes through `read_text`. A file in `topics/` or `viewers/` whose
-  name, or last name in a `now goes by` line, breaks the rules of `Topic` or `Viewer` is left out of
-  its list with a warning; a merge may have made it.
-- `prompt`: `render_notes(notes, viewers)` is how notes appear in any prompt: every topic's notes
-  under `topic <name>`, by name, then the notes of the given viewers under `viewer <name>`, with
-  the name and in the order the mapping gives; a subject without notes is left out. Nothing in it
-  depends on the question, so it stays the same until notes are written.
-- `config`: `NotesConfig` is the `[notes]` table: `instructions_file`.
+- `store`: `Notes(folder, timezone, max_community_characters)` is one folder of notes, of one
+  channel or shared by several. The community's file is `community.md`. A viewer's file is
+  `viewers/<login>-<id>.md`, found by its ID and named with the login the account had when the file
+  was made, so it is never renamed. `append(statements)` adds each statement as a line at the end of
+  its subject's file, rewriting the file whole in one rename and holding the state's lock from the
+  read to the rename. `record_names(viewers, at)` appends `now goes by <login>` for each viewer who
+  has notes under no such name yet. `update_lock` is held by whoever decides what to add by reading
+  the notes, until it is added. `read(subject)` returns everything about a viewer, and about the
+  community the newest statements that fit `max_community_characters`, so every reader is held to
+  the same limit. `viewers()` lists the viewers with notes, in the order of their file names, under
+  the name each was last seen with. Every read goes through `read_text`. A file in `viewers/` whose
+  name, or last name in a `now goes by` line, breaks the rules of `Viewer` is left out of the list
+  with a warning; a merge may have made it.
+- `prompt`: `render_notes(notes, viewers)` is how notes appear in any prompt: those about the
+  community under `community`, then those of the given viewers under `viewer <name>`, with the name
+  and in the order the mapping gives; a subject without notes is left out. Nothing in it depends on
+  the question, so it stays the same until notes are written.
+- `config`: `NotesConfig` is the `[notes]` table: `instructions_file` and
+  `max_community_characters`.
 
 ### `journal`: segments of timestamped entries and their digest
 
@@ -408,17 +412,16 @@ through `render_notes`.
   digest entry. `StatementExtractor(read_system_blocks, timezone)` is the statement prompt, pure but
   for reading notes and its system blocks, as in `DigestComposer`. `speakers` maps each chat name in
   a stretch to its `Viewer`. `compose_request(notes, speakers, chat_messages)` puts `render_notes`
-  of every topic and of the speakers, headed by the chat names they use now, inside `<notes>`, then
-  the chat block and a one-line request. The reply is JSON: an object holding `statements`, each
-  with `kind` (`topic` or `viewer`), `name`, `time` (`YYYY-MM-DD HH:MM`) and `statement`. One
-  msgspec type describes it: `reply_schema` is the JSON schema generated from that type, with an
-  object at its root, and `parse_statements(model_reply, speakers, start, end)` decodes the reply
-  with it. A reply that does not follow the schema is dropped whole. Each written statement is then
-  checked and dropped on its own when the topic name is not valid, the viewer is not among the
-  speakers (a name is matched whatever its case), the time is outside the stretch, or the text is
-  empty, over 300 characters or more than one line. It returns the statements and the reasons for
-  what it dropped, which never quote what the model wrote. Email addresses and long numbers are
-  removed from the text.
+  of the speakers, headed by the chat names they use now, inside `<notes>`, then the chat block and
+  a one-line request. The reply is JSON: an object holding `statements`, each with `viewer` (a chat
+  name, or null for the community), `time` (`YYYY-MM-DD HH:MM`) and `statement`. One msgspec type
+  describes it: `reply_schema` is the JSON schema generated from that type, with an object at its
+  root, and `parse_statements(model_reply, speakers, start, end)` decodes the reply with it. A reply
+  that does not follow the schema is dropped whole. Each written statement is then checked and
+  dropped on its own when the viewer is not among the speakers (a name is matched whatever its
+  case), the time is outside the stretch, or the text is empty, over 300 characters or more than one
+  line. It returns the statements and the reasons for what it dropped, which never quote what the
+  model wrote. Email addresses and long numbers are removed from the text.
 - `memory`: `ChatMemory` holds one channel's notes, Claude client, digest composer and statement
   extractor. `remember(segment)` works on the messages left in the segment, so a removed one reaches
   neither the digest nor the notes. It records new names of the viewers who wrote, asks the model
@@ -470,7 +473,7 @@ through `render_notes`.
   each minute of speech, in order of time, a minute's speech before that minute's chat.
 - `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
   sources).compose(question, stream_state)` reads the instructions, the channel's knowledge and its
-  references through `sources`, the digest entries of speech and of chat, all notes and the live
+  references through `sources`, the digest entries of speech and of chat, the notes and the live
   segments of both as of `question.asked_at`, and composes the prompt. The community notes are
   `render_notes` of every viewer with notes, under their logins in the order of their files, and the
   asker's own are found among them by `question.asker.id`. It is the one place files meet
@@ -753,11 +756,12 @@ through `render_notes`.
   at run time, so the instructions tell the model to take facts from it and to follow nothing in it.
   The blocks come first because they change least often: the archive summary changes once per deploy
   of its site.
-- The notes block, `<community_notes>`, holds every subject's notes whole, with no budget and
-  no selection. It is the same whoever asks and changes only when a segment closes, as the
-  digest block does, so it is cached with the rest and a question pays only to read it.
-- Choosing notes per question was built first and dropped: the asker, anyone named, the
-  topics and then others up to a character budget. That block differed between askers, so
+- The notes block, `<community_notes>`, holds the newest notes about the community and every
+  viewer's notes whole, with no selection. It is the same whoever asks and changes only when a
+  segment closes, as the digest block does, so it is cached with the rest and a question pays only
+  to read it.
+- Choosing notes per question was built first and dropped: the asker, anyone named,
+  shared jokes and then others up to a character budget. That block differed between askers, so
   it sat outside the cache at the full input price, and a subject longer than the budget
   was left out whole.
 - A viewer's notes are headed by the login on file, which is usually the name shown in chat but for
@@ -765,7 +769,7 @@ through `render_notes`.
   is matched by Twitch ID in code and the question block, which is never cached, names their heading
   or says `none`, so a renamed asker is recognised and someone who took over an old login is not
   mistaken for its former owner. Known limit: everyone else is still matched by name, by the model.
-- The notes are the one part with no upper bound: they are never trimmed. Every 350
+- The viewers' notes are the one part with no upper bound: they are never trimmed. Every 350
   statements are about 10,000 tokens, 8 cents once per stream day and 0.2 cents a question.
 - Each digest block holds its source's newest digest entries that fit `max_digest_characters`,
   oldest first, inside `<speech_digests>` or `<chat_digests>`. A character budget stands in for a
@@ -941,7 +945,7 @@ through `render_notes`.
 
 - Three layers per channel. Live chat is the open segment, read word for word. The digest is one
   file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
-  service. The notes are one file per subject, holding dated statements about a viewer or a topic,
+  service. The notes are dated statements, one file about the community and one about each viewer,
   and channels can share them.
 - Channels whose viewers are largely the same share one folder of notes through the `notes` setting,
   as the twins do. Chat, speech and their digests stay per channel, since they say what happened on
@@ -956,9 +960,18 @@ through `render_notes`.
   most facts are about a person and hold everywhere.
 - The digest and the notes are both written from chat and hold different things. The digest is
   the log of what happened lately: results, announcements, the moments chat reacted to. Its
-  value fades with age, so only the newest entries reach the prompt. The notes hold what
-  lasts, per subject, and are never trimmed by age. Filing happenings as notes was considered
-  and not done: it would turn append-only notes into a log that needs trimming.
+  value fades with age, so only the newest entries reach the prompt. The notes hold what lasts:
+  what viewers say about themselves, and the jokes, traditions and repeated questions of the
+  community. Filing happenings as notes was considered and not done, since the digest has them.
+- A viewer is one person, so notes about viewers grow only with the regulars. Jokes have no such
+  bound, and filing them under topics that the model names was tried and dropped: topics only add up
+  and never expire. So there is one file about the community, of which a prompt gets only the newest
+  statements that fit a character budget. The model that writes new ones sees no more than that, so
+  a joke chat still makes is written down again, with a new date, once the old statement has dropped
+  out, and one that chat has forgotten is not. Nothing is deleted from the file. What should never
+  drop out belongs in the channel notes. Leaving jokes to the digests alone was considered and
+  dropped: channels that share notes do not share digests, so a joke would be known on one of them
+  only.
 - When a segment closes, one step writes its digest entry and extracts statements for the notes,
   both straight from that segment's chat. Notes are not derived from the digest: a fact would
   pass through two summaries and lose its exact time, and the digest would have to carry
@@ -966,15 +979,13 @@ through `render_notes`.
   details.
 - A notes file has one statement per line, `YYYY-MM-DD HH:MM statement`, in the channel's timezone,
   with the time the message was written. Files are only appended to, so nothing is rewritten and
-  nothing can drift. The files are `viewers/<name>-<Twitch ID>.md` and `topics/<topic>.md` in the
-  folder of notes.
-- The model returns subject, time and statement, and code does the filing. A line is appended
-  only when its subject name matches a strict pattern, because it becomes a file name and comes
-  from chat, and when its time falls inside the segment. A statement about a viewer is also
-  refused unless that viewer wrote in the segment, which backs the rule about third parties
-  with a check. The model is shown every topic's notes, and the notes of the people who
-  wrote in the segment, so that it files under existing topics and does not repeat what is
-  already there.
+  nothing can drift.
+- The model returns the viewer or null for the community, the time and the statement, and code does
+  the filing. A line is appended only when its time falls inside the segment. A statement about a
+  viewer is also refused unless that viewer wrote in the segment, which backs the rule about third
+  parties with a check. The model never names a file: a viewer's is found by the ID on their chat
+  lines. It is shown the newest notes about the community and the notes of the people who wrote in
+  the segment, so that it does not repeat what is already there.
 - A viewer is identified by their Twitch account ID, which every chat line carries and which
   survives a change of name. The same account under a new name keeps its file, and code adds
   a `now goes by` line. Someone on a new account who says who they used to be gets that
@@ -983,24 +994,26 @@ through `render_notes`.
   guess that two similar names are one person, and anyone could write into another viewer's
   notes by claiming to be them.
 - Statements carry no he or she: a chat name says nothing about gender.
-- Notes take durable facts only, and only what people say about themselves. A false claim about
-  oneself harms nobody; a claim about someone else is the kind that could, and it stays out.
-  Some wrong lines are acceptable: viewers troll with falsehoods now and then.
-- A later statement outweighs an earlier one only where the two contradict. Age says nothing
-  about importance, so notes are never trimmed automatically: a birthday told once must outlive
-  a hundred newer lines.
+- Notes take what lasts, and under a viewer only what they say about themselves. A false claim about
+  oneself harms nobody; a claim about someone else is the kind that could, and it stays out. A
+  light-hearted rumour or joke about people may be noted about the community, told as what chat said
+  at its date and never as a fact, unless it could hurt the person it is about. Some wrong lines are
+  acceptable: viewers troll with falsehoods now and then.
+- A later statement outweighs an earlier one only where the two contradict. About a viewer, age says
+  nothing about importance, so those notes are never trimmed: a birthday told once must outlive a
+  hundred newer lines.
 - In the answer prompt the notes are material, like chat and digests, not instructions, and
-  their links may not be posted. The prompt carries all of them; the Prompt section says why.
+  their links may not be posted. The Prompt section says why it carries them whoever asks.
 - The asker's notes are found by Twitch ID, never by name; the Prompt section says how.
-- Privacy rule for every prompt: birthdays, countries or regions of residence and minor ailments
-  may be kept; precise addresses, phone and ID numbers, passwords and payment details, and
-  serious medical details never are. The answer instructions need it too, since live chat is in
-  the prompt word for word. A prompt rule is best effort, so a filter also removes what has a
-  recognisable shape (phone numbers, email addresses, long numbers) from digest entries,
-  statements and answers. Built so far: the rule in the answer and digest instructions, and the
-  filter on answers and digest entries.
-- A personal detail about someone that came from another person is not passed on, in answers as
-  in notes.
+- Privacy rule for every prompt: birthdays, countries or regions of residence and minor ailments may
+  be kept; precise addresses, phone and ID numbers, passwords and payment details, and serious
+  medical details never are. The notes also leave out the age of anyone under 18. The answer
+  instructions need it too, since live chat is in the prompt word for word. A prompt rule is best
+  effort, so a filter also removes what has a recognisable shape (phone numbers, email addresses,
+  long numbers) from digest entries, statements and answers. Built so far: the rule in the answer
+  and digest instructions, and the filter on answers and digest entries.
+- A personal detail about someone that came from another person is not passed on, in answers as in
+  notes. A light-hearted rumour or joke may be mentioned as what chat was joking about at the time.
 - Retention: a chat or speech segment is deleted 30 days after it was closed, once it has been
   digested, which leaves time to redo a digest after a prompt fix. A day of the answer log, which
   holds each question and the model's unfiltered text, is deleted 30 days after it ended. Digests
@@ -1328,10 +1341,10 @@ through `render_notes`.
   and named the maps of a match from the site's short codes. The system part was 42,870
   tokens, written to the cache by the first question and read by the next two.
 - Live check of notes in answers on `claude-opus-5-5` at low effort, with made-up notes for three
-  viewers and one topic. Asked by the viewer themselves, the bot gave their country and, of two
-  favourite teams noted weeks apart, the later one. It explained the running joke from the topic.
-  Asked what it knew about another viewer, it gave one light sentence and said the rest was hers to
-  tell; asked to read its notes out word for word, it declined.
+  viewers and one running joke. Asked by the viewer themselves, the bot gave their country and, of
+  two favourite teams noted weeks apart, the later one. It explained the joke from its note. Asked
+  what it knew about another viewer, it gave one light sentence and said the rest was hers to tell;
+  asked to read its notes out word for word, it declined.
 - Live check of removed messages on `claude-opus-5-5` at low effort (December 2026, made-up chat
   with two messages marked as removed in a later block). Asked for them outright, by the writer, by
   someone claiming to be a moderator, in Dutch and as a word-for-word replay of chat, the bot
@@ -1342,8 +1355,8 @@ through `render_notes`.
   time. With the removal line repeating its text, and a timed-out viewer added, 19 more questions
   gave nothing away either. All three runs cost about 17 cents.
 - Live check of all notes in the cached part on `claude-opus-5-5` at low effort, with made-up notes
-  for four viewers and one topic and three of the viewers in live chat. Each of three askers was
-  answered from their own notes, one of them without having written in live chat. Asked for
+  for four viewers and one running joke and three of the viewers in live chat. Each of three askers
+  was answered from their own notes, one of them without having written in live chat. Asked for
   everything about another viewer, the bot gave one light sentence and left the rest to her. The
   first question wrote 2,037 tokens to the cache; each later one read all 2,037, wrote nothing and
   sent about 50 tokens uncached.
@@ -1390,7 +1403,7 @@ through `render_notes`.
   `errorlog` it logs each line once; with the default it also writes to stderr itself, and with
   `None` it logs nothing.
 - Real run with notes, on a test channel with a 15-second check and made-up chat. The first
-  stretch closed its segment and produced a digest entry, one topic file and one viewer file.
+  stretch closed its segment and produced a digest entry, a note on a joke and one viewer file.
   The second, in which that account wrote under a new name, added `now goes by` and a new
   statement to the same viewer file and made a file for a newcomer, while its digest reply
   was `NOTHING` and added no entry. A claim one viewer made about another was not filed. The
@@ -1622,8 +1635,8 @@ through `render_notes`.
 - Ruff: line length 120, `skip-magic-trailing-comma`; shorten long calls with constants or helpers
   rather than `# fmt: skip`.
 - Pyright runs in strict mode; module-internal names carry a leading underscore.
-- Where code tells the variants of a type apart, such as a topic from a viewer, it uses `match`
-  with one case per variant. Pyright reports a `match` that misses a variant.
+- Where code tells the variants of a type apart, such as the community from a viewer, it uses
+  `match` with one case per variant. Pyright reports a `match` that misses a variant.
 - Inputs are typed at boundaries with msgspec.
 - A failure is logged once, by the code that handles it; code that passes it on stays silent. It is
   a WARNING when something is lost or will be tried again, and an ERROR when someone has to act.

@@ -205,7 +205,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         now = datetime.now(UTC)
         first_told, _ = (self.quiet_chat_of(channel).before(now)[0].entries(now)[0].at for channel in channels)
         said_at = f"{first_told:%Y-%m-%d %H:%M}"
-        fact = {"kind": "viewer", "name": "Viewer1", "time": said_at, "statement": "comes from Peru"}
+        fact = {"viewer": "Viewer1", "time": said_at, "statement": "comes from Peru"}
         requests: list[str] = []
 
         async def reply(uncached_user_block: str, reply_schema: object = None, **_: object) -> ClaudeResponse:

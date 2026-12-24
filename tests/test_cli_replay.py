@@ -62,11 +62,11 @@ class ReplayTests(unittest.TestCase):
         self.assertIn(f"{speech_digests}=== context 2/2\n{chat_and_speech}\n", output)
 
     def test_prints_the_notes_as_a_context_block_before_the_chat(self) -> None:
-        notes = self.state.file_of("notes/alice/topics")
-        notes.mkdir(parents=True)
-        (notes / "running-jokes.md").write_text("2026-12-19 20:00 gg after every round\n", "utf-8")
+        notes = self.state.file_of("notes/alice/community.md")
+        notes.parent.mkdir(parents=True)
+        notes.write_text("2026-12-19 20:00 chat says gg after every round\n", "utf-8")
         output = self.replay("--at", "2026-12-19T20:10").output
-        statements = "topic running-jokes\n2026-12-19 20:00 gg after every round"
+        statements = "community\n2026-12-19 20:00 chat says gg after every round"
         notes_block = f"=== context 1/2\n<community_notes>\n{statements}\n</community_notes>\n"
         self.assertIn(f"{notes_block}=== context 2/2\n<chat_and_speech", output)
 

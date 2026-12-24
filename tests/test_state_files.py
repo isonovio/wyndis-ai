@@ -22,9 +22,9 @@ class FilesTests(unittest.TestCase):
         self.assertEqual(list(self.folder.iterdir()), [file])
 
     def test_writing_creates_the_folder(self) -> None:
-        file = self.folder / "notes" / "topics" / "schedule.md"
-        write_in_one_rename(file, b"2026-12-01 12:00 streams on Sundays\n")
-        self.assertEqual(file.read_bytes(), b"2026-12-01 12:00 streams on Sundays\n")
+        file = self.folder / "notes" / "alice" / "community.md"
+        write_in_one_rename(file, b"2026-12-01 12:00 chat asks for Sunday streams\n")
+        self.assertEqual(file.read_bytes(), b"2026-12-01 12:00 chat asks for Sunday streams\n")
 
     def test_reads_a_file_s_text_and_nothing_for_a_missing_file(self) -> None:
         file = self.folder / "notes.md"

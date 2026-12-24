@@ -8,16 +8,8 @@ from wyndis_ai.client.twitch import Stream
 from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry, join_by_minute
+from wyndis_ai.utils.budget import newest_within
 from wyndis_ai.utils.escaping import escape_tags
-
-
-def _newest_within(texts: list[str], max_characters: int) -> list[str]:
-    kept: list[str] = []
-    for text in reversed(texts):
-        if sum(map(len, kept)) + len(text) > max_characters:
-            break
-        kept.insert(0, text)
-    return kept
 
 
 def _split_at[Item](items: list[Item], ends: list[int]) -> list[list[Item]]:
@@ -123,7 +115,7 @@ class PromptComposer:
             </chat_digests>
             ---
             <community_notes>
-            topic {topic}
+            community
             {YYYY-MM-DD HH:MM} {statement}
             …
 
@@ -173,7 +165,7 @@ class PromptComposer:
 
     def _render_digest_blocks(self, tag: str, digests: list[str]) -> list[str]:
         stripped = [digest.strip() for digest in digests]
-        kept = [escape_tags(digest) for digest in _newest_within(stripped, self.max_digest_characters)]
+        kept = [escape_tags(digest) for digest in newest_within(stripped, self.max_digest_characters)]
         return ["\n".join([f"<{tag}>", "\n\n".join(kept), f"</{tag}>"])] if kept else []
 
     def _render_notes_blocks(self, community_notes: str) -> list[str]:

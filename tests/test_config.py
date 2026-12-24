@@ -100,6 +100,7 @@ quiet_minutes = 10
 
 [notes]
 instructions_file = "prompts/notes.md"
+max_community_characters = 2000
 
 [answer]
 instructions_file = "prompts/instructions.md"
@@ -119,7 +120,7 @@ minutes_between_refreshes = 1440
         config = self.load(tables + _ALICE)
         self.assertEqual(config.chat, JournalConfig("prompts/chat-digest.md", 30, 2.5))
         self.assertEqual(config.speech, JournalConfig("prompts/speech-digest.md", 15, 10))
-        self.assertEqual(config.notes, NotesConfig("prompts/notes.md"))
+        self.assertEqual(config.notes, NotesConfig("prompts/notes.md", 2000))
         self.assertEqual(config.answer, AnswerConfig("prompts/instructions.md", 5000, 20))
         self.assertEqual(config.server, ServerConfig(9000))
         self.assertEqual(config.claude, ClaudeConfig("claude-haiku-5-5", "medium"))
@@ -161,6 +162,7 @@ minutes_between_refreshes = 1440
             ("[chat]", "quiet_minutes = -1"),
             ("[speech]", "minutes_between_checks = 0"),
             ("[speech]", "quiet_minutes = -1"),
+            ("[notes]", "max_community_characters = 0"),
             ("[answer]", "max_digest_characters = 0"),
             ("[answer]", "max_answers_per_day = -1"),
         ):

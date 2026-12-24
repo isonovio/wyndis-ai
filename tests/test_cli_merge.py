@@ -9,7 +9,7 @@ from wyndis_ai.cli.app import app
 from wyndis_ai.state.changes.comparison import fingerprint_of
 
 _VIEWER_NOTES = "notes/alice/viewers/viewer_one-1001.md"
-_TOPIC_NOTES = "notes/alice/topics/schedule.md"
+_COMMUNITY_NOTES = "notes/alice/community.md"
 _DIGEST = "speech/alice/digest.md"
 
 
@@ -21,7 +21,7 @@ class MergeTests(unittest.TestCase):
         self.state_root = folder / "state"
         self.changes = folder / "changes"
         self.write(_VIEWER_NOTES, b"2026-12-01 10:00 likes tea\n")
-        self.write(_TOPIC_NOTES, b"2026-12-01 10:00 streams on Sundays\n")
+        self.write(_COMMUNITY_NOTES, b"2026-12-01 10:00 chat asks for Sunday streams\n")
 
     def write(self, path: str, content: bytes) -> None:
         file = self.state_root / path
@@ -41,12 +41,12 @@ class MergeTests(unittest.TestCase):
         return CliRunner().invoke(app, ["merge", str(self.state_root), str(self.changes)])
 
     def test_prints_each_file_it_replaced_created_or_deleted(self) -> None:
-        self.changes_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes green tea\n", _TOPIC_NOTES: None, _DIGEST: b"x\n"})
+        self.changes_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes green tea\n", _COMMUNITY_NOTES: None, _DIGEST: b"x\n"})
         result = self.merge()
         self.assertEqual(result.exit_code, 0, result.output)
-        expected = f"replaced {_VIEWER_NOTES}\ncreated {_DIGEST}\ndeleted {_TOPIC_NOTES}\n"
+        expected = f"replaced {_VIEWER_NOTES}\ncreated {_DIGEST}\ndeleted {_COMMUNITY_NOTES}\n"
         self.assertEqual(result.output, expected)
-        self.assertFalse((self.state_root / _TOPIC_NOTES).exists())
+        self.assertFalse((self.state_root / _COMMUNITY_NOTES).exists())
 
     def test_says_so_when_nothing_changes(self) -> None:
         self.changes_of({_VIEWER_NOTES: b"2026-12-01 10:00 likes tea\n"})

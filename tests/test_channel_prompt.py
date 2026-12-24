@@ -10,7 +10,7 @@ from wyndis_ai.answer.prompt import Prompt, Question
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.notes.statements import Statement, Topic, Viewer
+from wyndis_ai.notes.statements import Community, Statement, Viewer
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatEntry, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
@@ -34,7 +34,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         )
         self.segments = Segments(state.folder("chat"), parse_chat_line)
         self.speech_segments = Segments(state.folder("speech"), SpeechEntry.parse)
-        self.notes = Notes(state.folder("notes"), channel.zone_info)
+        self.notes = Notes(state.folder("notes"), channel.zone_info, 1000)
         self.web_mirror = WebMirror(state.folder("web-mirror"))
         self.composer = ChannelPromptComposer(
             config=AnswerConfig("instructions.md"),
@@ -189,7 +189,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
             [
                 Statement(Viewer("200000001", "viewer1"), at, "comes from Germany"),
                 Statement(Viewer("300000009", "someone_else"), at, "comes from Peru"),
-                Statement(Topic("running-jokes"), at, "gg after every round"),
+                Statement(Community(), at, "chat says gg after every round"),
             ]
         )
 
@@ -200,7 +200,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
         digests, notes, chat = self.compose_at(5).context_blocks
         expected = (
             "<community_notes>\n"
-            "topic running-jokes\n2026-12-19 10:00 gg after every round\n\n"
+            "community\n2026-12-19 10:00 chat says gg after every round\n\n"
             "viewer someone_else\n2026-12-19 10:00 comes from Peru\n\n"
             "viewer viewer1\n2026-12-19 10:00 comes from Germany\n"
             "</community_notes>"

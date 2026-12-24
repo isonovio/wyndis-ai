@@ -2,18 +2,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from itertools import groupby
-from typing import Annotated, Literal
+from typing import Annotated
 
 import msgspec
 
 from wyndis_ai.notes.prompt import render_notes
-from wyndis_ai.notes.statements import Statement, Subject, Topic, Viewer
+from wyndis_ai.notes.statements import Community, Statement, Viewer
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.utils.escaping import escape_tags
 from wyndis_ai.utils.redaction import remove_emails_and_long_numbers
-
-type _Kind = Literal["topic", "viewer"]
 
 _DIGEST_REQUEST = "Write the digest of the chat above."
 _STATEMENTS_REQUEST = "Write the new statements for the notes."
@@ -23,8 +21,7 @@ _LONGEST_STATEMENT = 300
 
 
 class _WrittenStatement(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
-    kind: _Kind
-    name: str
+    viewer: str | None
     time: Annotated[str, msgspec.Meta(pattern=_TIME_PATTERN)]
     statement: str
 
@@ -61,26 +58,11 @@ def digest_request(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
     return f"{render_chat_block(chat_messages, timezone)}\n{_DIGEST_REQUEST}"
 
 
-def _topic_named(name: str) -> Topic:
-    try:
-        return Topic(name)
-    except ValueError:
-        raise ValueError("a statement names a topic in a form that cannot be a file name") from None
-
-
 def _speaker_named(name: str, speakers: dict[str, Viewer]) -> Viewer:
     speakers_by_folded_name = {chat_name.casefold(): viewer for chat_name, viewer in speakers.items()}
     if name.casefold() not in speakers_by_folded_name:
         raise ValueError("a statement is about an unknown viewer")
     return speakers_by_folded_name[name.casefold()]
-
-
-def _subject_of(written: _WrittenStatement, speakers: dict[str, Viewer]) -> Subject:
-    match written.kind:
-        case "topic":
-            return _topic_named(written.name)
-        case "viewer":
-            return _speaker_named(written.name, speakers)
 
 
 @dataclass(frozen=True)
@@ -95,7 +77,7 @@ class StatementExtractor:
     def compose_request(self, notes: Notes, speakers: dict[str, Viewer], chat_messages: list[ChatMessage]) -> str:
         """
         <notes>
-        topic {topic}
+        community
         {YYYY-MM-DD HH:MM} {statement}
         …
 
@@ -134,7 +116,7 @@ class StatementExtractor:
     def _checked(
         self, written: _WrittenStatement, speakers: dict[str, Viewer], start: datetime, end: datetime
     ) -> Statement:
-        subject = _subject_of(written, speakers)
+        subject = Community() if written.viewer is None else _speaker_named(written.viewer, speakers)
         at = self._local_time(written.time)
         if not start.replace(second=0, microsecond=0) <= at <= end:
             raise ValueError("a statement is timed outside this stretch")

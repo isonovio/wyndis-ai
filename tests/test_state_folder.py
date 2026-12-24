@@ -48,8 +48,8 @@ class StateTests(unittest.TestCase):
     def test_a_folder_names_its_files_relative_to_itself(self) -> None:
         folder = self.state.folder("notes/alice")
         self.assertEqual(folder.root, self.root / "notes/alice")
-        self.assertEqual(folder.file("topics/schedule.md"), self.root / "notes/alice/topics/schedule.md")
-        for name in ("../bob/topics/schedule.md", "/etc/hosts", "topics/.schedule.md", ""):
+        self.assertEqual(folder.file("viewers/bob-1002.md"), self.root / "notes/alice/viewers/bob-1002.md")
+        for name in ("../bob/community.md", "/etc/hosts", "viewers/.bob-1002.md", ""):
             with self.subTest(name), self.assertRaises(ValueError):
                 folder.file(name)
         with self.assertRaises(ValueError):

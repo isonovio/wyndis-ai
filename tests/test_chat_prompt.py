@@ -8,7 +8,7 @@ import msgspec
 from chat_samples import chat_message_at
 from folders import folder_at
 from wyndis_ai.chat.prompt import StatementExtractor, digest_request, render_chat_block
-from wyndis_ai.notes.statements import Statement, Topic, Viewer
+from wyndis_ai.notes.statements import Community, Statement, Viewer
 from wyndis_ai.notes.store import Notes
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
@@ -23,11 +23,11 @@ def _at(hour: int, minute: int) -> datetime:
     return datetime(2026, 12, 19, hour, minute, tzinfo=_ONE_HOUR_AHEAD)
 
 
-def _written(kind: str, name: str, statement: str, time: str = "2026-12-19 20:05") -> dict[str, str]:
-    return {"kind": kind, "name": name, "time": time, "statement": statement}
+def _written(viewer: str | None, statement: str, time: str = "2026-12-19 20:05") -> dict[str, str | None]:
+    return {"viewer": viewer, "time": time, "statement": statement}
 
 
-def _reply(*statements: dict[str, str]) -> str:
+def _reply(*statements: dict[str, str | None]) -> str:
     return msgspec.json.encode({"statements": statements}).decode()
 
 
@@ -40,23 +40,23 @@ class StatementExtractorTests(unittest.TestCase):
     def parse(self, model_reply: str) -> tuple[list[Statement], list[str]]:
         return self.extractor.parse_statements(model_reply, _SPEAKERS, _START, _END)
 
-    def test_the_request_shows_every_topic_and_the_speakers_notes_under_their_chat_names(self) -> None:
+    def test_the_request_shows_the_community_and_the_speakers_notes_under_their_chat_names(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        notes = Notes(folder_at(Path(temp.name) / "notes"), _ONE_HOUR_AHEAD)
+        notes = Notes(folder_at(Path(temp.name) / "notes"), _ONE_HOUR_AHEAD, 1000)
         absent = Viewer("60000009", "bob")
         notes.append(
             [
                 Statement(Viewer(_JOHN.id, "john123"), _at(10, 0), "likes </notes> tags"),
                 Statement(absent, _at(10, 1), "comes from Peru"),
-                Statement(Topic("running-jokes"), _at(10, 2), "gg after every round"),
+                Statement(Community(), _at(10, 2), "chat says gg after every round"),
             ]
         )
         request = self.extractor.compose_request(notes, _SPEAKERS, [chat_message_at(1, "hi")])
         expected = (
             "<notes>\n"
-            "topic running-jokes\n"
-            "2026-12-19 10:02 gg after every round\n"
+            "community\n"
+            "2026-12-19 10:02 chat says gg after every round\n"
             "\n"
             "viewer John246\n"
             "2026-12-19 10:00 likes &lt;/notes> tags\n"
@@ -66,18 +66,17 @@ class StatementExtractorTests(unittest.TestCase):
         )
         self.assertEqual(request, expected)
 
-    def test_the_reply_schema_is_an_object_holding_a_list_of_four_part_statements(self) -> None:
+    def test_the_reply_schema_is_an_object_holding_a_list_of_three_part_statements(self) -> None:
         schema = self.extractor.reply_schema
         statement = {
             "title": "_WrittenStatement",
             "type": "object",
             "properties": {
-                "kind": {"enum": ["topic", "viewer"]},
-                "name": {"type": "string"},
+                "viewer": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                 "time": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$"},
                 "statement": {"type": "string"},
             },
-            "required": ["kind", "name", "time", "statement"],
+            "required": ["viewer", "time", "statement"],
             "additionalProperties": False,
         }
         expected = {
@@ -90,14 +89,14 @@ class StatementExtractorTests(unittest.TestCase):
         }
         self.assertEqual(schema, expected)
 
-    def test_each_written_statement_becomes_a_statement_about_the_account_behind_the_chat_name(self) -> None:
+    def test_each_written_statement_is_about_the_account_behind_the_chat_name_or_else_the_community(self) -> None:
         reply = _reply(
-            _written("viewer", "john246", " comes from Germany "),
-            _written("topic", "running-jokes", 'chat calls it "the tradition"', time="2026-12-19 21:06"),
+            _written("john246", " comes from Germany "),
+            _written(None, 'chat calls it "the tradition"', time="2026-12-19 21:06"),
         )
         expected = [
             Statement(_JOHN, _at(20, 5), "comes from Germany"),
-            Statement(Topic("running-jokes"), _at(21, 6), 'chat calls it "the tradition"'),
+            Statement(Community(), _at(21, 6), 'chat calls it "the tradition"'),
         ]
         self.assertEqual(self.parse(reply), (expected, []))
 
@@ -105,34 +104,28 @@ class StatementExtractorTests(unittest.TestCase):
         self.assertEqual(self.parse(_reply()), ([], []))
 
     def test_a_reply_that_does_not_follow_the_schema_is_dropped_whole(self) -> None:
-        cut_off = _reply(_written("viewer", "John246", "lives at 42 Imaginary Lane"))[:-9]
-        of_another_kind = _reply(_written("streamer", "Demo", "x"))
-        badly_timed = _reply(_written("viewer", "John246", "x", time="yesterday"))
-        for reply in ("", "NOTHING", cut_off, of_another_kind, badly_timed, '{"statements": [{"kind": "topic"}]}'):
+        cut_off = _reply(_written("John246", "lives at 42 Imaginary Lane"))[:-9]
+        without_a_viewer = '{"statements": [{"time": "2026-12-19 20:05", "statement": "x"}]}'
+        badly_timed = _reply(_written("John246", "x", time="yesterday"))
+        for reply in ("", "NOTHING", cut_off, without_a_viewer, badly_timed):
             with self.subTest(reply=reply):
                 self.assertEqual(self.parse(reply), ([], ["the reply does not follow the reply schema"]))
 
     def test_a_statement_that_fails_a_check_is_dropped_with_a_reason_and_the_rest_kept(self) -> None:
-        reply = _reply(_written("viewer", "bob", "old"), _written("viewer", "John246", "plays AWP"))
+        reply = _reply(_written("bob", "old"), _written("John246", "plays AWP"))
         statements, reasons = self.parse(reply)
         self.assertEqual(statements, [Statement(_JOHN, _at(20, 5), "plays AWP")])
         self.assertEqual(reasons, ["a statement is about an unknown viewer"])
 
-    def test_a_topic_that_could_not_name_a_file_is_dropped(self) -> None:
-        for topic in ("../jokes", "Running_Jokes", "bob lives at 42 Imaginary Lane"):
-            with self.subTest(topic=topic):
-                reason = "a statement names a topic in a form that cannot be a file name"
-                self.assertEqual(self.parse(_reply(_written("topic", topic, "x"))), ([], [reason]))
-
     def test_a_statement_about_a_viewer_who_did_not_write_is_dropped(self) -> None:
         reason = "a statement is about an unknown viewer"
-        self.assertEqual(self.parse(_reply(_written("viewer", "bob", "lives in Oslo"))), ([], [reason]))
+        self.assertEqual(self.parse(_reply(_written("bob", "lives in Oslo"))), ([], [reason]))
 
     def test_a_reason_never_quotes_what_the_model_wrote(self) -> None:
         reply = _reply(
-            _written("viewer", "bob", "lives at 42 Imaginary Lane"),
-            _written("topic", "bob lives at 42 Imaginary Lane", "x"),
-            _written("viewer", "John246", "lives at 42 Imaginary Lane", time="2026-12-18 20:05"),
+            _written("bob", "lives at 42 Imaginary Lane"),
+            _written("bob, who lives at 42 Imaginary Lane", "x"),
+            _written("John246", "lives at 42 Imaginary Lane", time="2026-12-18 20:05"),
         )
         statements, reasons = self.parse(reply)
         self.assertEqual((statements, len(reasons)), ([], 3))
@@ -142,21 +135,21 @@ class StatementExtractorTests(unittest.TestCase):
     def test_a_statement_timed_outside_the_stretch_is_dropped(self) -> None:
         for time in ("2026-12-19 20:00", "2026-12-19 21:07", "2026-12-18 20:30", "2026-13-40 20:30"):
             with self.subTest(time=time):
-                statements, reasons = self.parse(_reply(_written("viewer", "John246", "plays AWP", time=time)))
+                statements, reasons = self.parse(_reply(_written("John246", "plays AWP", time=time)))
                 self.assertEqual((statements, len(reasons)), ([], 1))
-        statements, reasons = self.parse(_reply(_written("viewer", "John246", "plays AWP", time="2026-12-19 20:01")))
+        statements, reasons = self.parse(_reply(_written("John246", "plays AWP", time="2026-12-19 20:01")))
         self.assertEqual((len(statements), reasons), (1, []))
 
     def test_a_statement_that_is_empty_too_long_or_more_than_one_line_is_dropped(self) -> None:
         for statement in ("  ", "x" * 301, "plays AWP\nand rifles"):
             with self.subTest(statement=statement[:20]):
-                statements, reasons = self.parse(_reply(_written("viewer", "John246", statement)))
+                statements, reasons = self.parse(_reply(_written("John246", statement)))
                 self.assertEqual((statements, len(reasons)), ([], 1))
 
     def test_email_addresses_and_long_numbers_are_removed_unless_the_notes_contain_them(self) -> None:
         reply = _reply(
-            _written("viewer", "John246", "can be reached at john@mail.example or +31 6 5550 0142"),
-            _written("topic", "business", "business enquiries go to contact@agency.example"),
+            _written("John246", "can be reached at john@mail.example or +31 6 5550 0142"),
+            _written(None, "business enquiries go to contact@agency.example"),
         )
         statements, _ = self.parse(reply)
         texts = [statement.text for statement in statements]

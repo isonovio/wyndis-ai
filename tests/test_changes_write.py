@@ -9,8 +9,8 @@ from wyndis_ai.state.changes.write import write_changes
 from wyndis_ai.state.folder import State
 
 _VIEWER = "notes/alice/viewers/viewer_one-1001.md"
-_TOPIC = "notes/alice/topics/schedule.md"
-_NEW_TOPIC = "notes/alice/topics/maps.md"
+_COMMUNITY = "notes/alice/community.md"
+_NEW_VIEWER = "notes/alice/viewers/viewer_two-1002.md"
 _DIGEST = "chat/alice/digest.md"
 
 
@@ -33,20 +33,20 @@ class WriteChangesTests(unittest.TestCase):
             self.write(root, _DIGEST, b"2026-12-01 20:00 to 23:00\nplayed ranked\n")
         self.write(self.before, _VIEWER, b"2026-12-01 10:00 likes tea\n")
         self.write(self.after, _VIEWER, b"2026-12-01 10:00 likes green tea\n")
-        self.write(self.before, _TOPIC, b"2026-12-01 10:00 streams on Sundays\n")
-        self.write(self.after, _NEW_TOPIC, b"2026-12-01 10:00 plays Mirage\n")
+        self.write(self.before, _COMMUNITY, b"2026-12-01 10:00 chat asks for Sunday streams\n")
+        self.write(self.after, _NEW_VIEWER, b"2026-12-01 10:00 plays Mirage\n")
 
     def test_lists_only_the_paths_whose_files_differ(self) -> None:
         self.edit_every_way()
         write_changes(self.before, self.after, self.changes_folder)
         expected = Changes(
             fingerprints_before={
-                _NEW_TOPIC: None,
-                _TOPIC: fingerprint_of(self.before / _TOPIC),
+                _NEW_VIEWER: None,
+                _COMMUNITY: fingerprint_of(self.before / _COMMUNITY),
                 _VIEWER: fingerprint_of(self.before / _VIEWER),
             },
             contents_after={
-                _NEW_TOPIC: b"2026-12-01 10:00 plays Mirage\n",
+                _NEW_VIEWER: b"2026-12-01 10:00 plays Mirage\n",
                 _VIEWER: b"2026-12-01 10:00 likes green tea\n",
             },
         )

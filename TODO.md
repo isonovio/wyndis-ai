@@ -8,8 +8,7 @@ Steps in order; each is one reviewable change with its own check.
 
 ## Private data, public code
 
-- [ ] Move the twins' prompts to `prompts/twins/` in `ai-data`, by their paths in `config.toml`
-- [ ] `prompts/twins/people.md` in `ai-data`: the regulars and moderators, how their names are spelled and misheard; the speech digest keeps personal details of the twins only
+- [ ] Fill in `prompts/channels/twins.md` in `ai-data`: who the moderators and regulars are, and how speech mishears their names
 - [ ] Backfill of digests and notes from the streams since 23 October, oldest first; redo the two streams in `data/backfill/` before the rest
 - [ ] Publish this repository as a new one, without the config and the prompts in its history
 

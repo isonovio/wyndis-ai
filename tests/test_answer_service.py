@@ -91,7 +91,8 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.ask()
         assert self.send_message.await_args
         sent = self.send_message.await_args.kwargs
-        self.assertEqual(sent["system_blocks"], ["INSTRUCTIONS", "Sister streams at twitch.tv/bob."])
+        this_channel = "This is the channel twitch.tv/alice_tv. Its local time is UTC."
+        self.assertEqual(sent["system_blocks"], ["INSTRUCTIONS", "Sister streams at twitch.tv/bob.", this_channel])
         self.assertIn("Viewer1: gl today", sent["cached_user_blocks"][0])
         self.assertIn("Viewer9: what map is this?", sent["uncached_user_block"])
         self.post_chat_message.assert_awaited_once_with(_RESPONSE_URL, "me says: they are on Mirage, see")

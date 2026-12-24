@@ -278,8 +278,11 @@ assembly makes the mirror's refreshes a job of their own.
 
 - `reader`: `Sources(state, web_mirror)` reads the files a prompt is given. `read(sources)` maps
   each source to its text, a path read from the state and a web address from its copy in the mirror,
-  and `texts(sources)` is those texts in order. A page not mirrored yet, or any empty text, is left
-  out; a missing file raises.
+  and `texts(sources)` is those texts in order. `system_blocks(instructions_file, channel)` is what
+  every prompt starts with: the instructions, the channel's knowledge and one line with the
+  channel's address and timezone. That line is written here because a knowledge file can be shared
+  by several channels, and so cannot say which one it is. A page not mirrored yet, or any empty
+  text, is left out; a missing file raises.
 - `web_mirror`: `WebMirror(folder)` is one folder of local copies of web pages, a file per address,
   the whole address percent-encoded so it is always one path component. `save(url, text)` writes the
   text without the blank lines around it, in one rename and without the lock, since only the mirror
@@ -344,7 +347,7 @@ through `render_notes`.
   `Segment.entries(until)` reads complete lines only and skips an unreadable line with a
   warning.
 - `digest`: `DigestComposer(read_system_blocks, timezone)` is pure but for `read_system_blocks()`, a
-  function the assembly hands in: the digest instructions followed by the channel's knowledge.
+  function the assembly hands in: `Sources.system_blocks` with the digest instructions.
   `compose_digest(entries, model_reply)` returns the local period of the entries on the first line
   and the reply after it, or an empty text when the reply is empty or `NOTHING`. That text is one
   digest entry. Email addresses and long numbers are removed from the reply unless the instructions
@@ -542,12 +545,12 @@ through `render_notes`.
     without one it is `None`. A new kind of file joins by its `finished_files` and its place in that
     list.
   - `sources`: `sources(config)` on the state and the web mirror, `system_blocks_reader(config,
-    channel, instructions_file)`, which reads the instructions and the channel's knowledge as they
-    are at each call, so an edited prompt or a refreshed page reaches the next request,
-    `web_pages(channels)`, every web address among the channels' sources, each once,
-    `web_mirror_service(config, channels)`, an async context manager with the `WebMirrorService` of
-    those channels' pages on an HTTP client that stays open until the block ends, for `replay` too,
-    and `keep_mirroring_web_pages(config)`, the job that keeps every channel's pages refreshed.
+    channel, instructions_file)`, which reads `Sources.system_blocks` as they are at each call, so
+    an edited prompt or a refreshed page reaches the next request, `web_pages(channels)`, every web
+    address among the channels' sources, each once, `web_mirror_service(config, channels)`, an async
+    context manager with the `WebMirrorService` of those channels' pages on an HTTP client that
+    stays open until the block ends, for `replay` too, and `keep_mirroring_web_pages(config)`, the
+    job that keeps every channel's pages refreshed.
   - `speech`: `transcriber()`, an async context manager that builds the transcriber from the
     environment on an HTTP client that waits up to 60 s and stays open until the block ends, the one
     place where the provider is chosen; `speech_capture` with 30-second chunks and an audio stream
@@ -732,11 +735,11 @@ through `render_notes`.
 ### Prompt
 
 - Order, static to volatile. `system_blocks`: instructions, then one block per knowledge source in
-  listed order, the channel notes written by the people who run the channel. `context_blocks`: one
-  block per reference source, the speech digests, the chat digests, the notes, then the blocks of
-  live chat and speech; all are data for the model, and all but the references derive from untrusted
-  chat or speech. Last and uncached: the current time, the stream line and the question, which
-  change on every request or need no cache.
+  listed order, the channel notes written by the people who run the channel, then the line that says
+  which channel it is. `context_blocks`: one block per reference source, the speech digests, the
+  chat digests, the notes, then the blocks of live chat and speech; all are data for the model, and
+  all but the references derive from untrusted chat or speech. Last and uncached: the current time,
+  the stream line and the question, which change on every request or need no cache.
 - The stream line, `Stream: live since 2026-12-19 20:02, category Counter-Strike, title "road to
   level 10"`, is what the channel's watch knows when the question is asked: only the present,
   without earlier titles. It stands in the question block because a title changed during a stream

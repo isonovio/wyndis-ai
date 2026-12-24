@@ -259,7 +259,9 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(alice.digest_entries()[0].splitlines()[1:], ["Said good night."])
         self.assertEqual(bob.digest_entries(), [])
         send_message.assert_awaited_once()
-        self.assertEqual(send_message.await_args_list[0].kwargs["system_blocks"], ["speech-digest.md", "alice.md"])
+        this_channel = "This is the channel twitch.tv/alice_tv. Its local time is UTC."
+        system_blocks = send_message.await_args_list[0].kwargs["system_blocks"]
+        self.assertEqual(system_blocks, ["speech-digest.md", "alice.md", this_channel])
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
 

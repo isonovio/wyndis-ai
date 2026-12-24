@@ -62,7 +62,8 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.append_chat(current, 61, "early")
         self.append_chat(current, 90, "late")
         prompt = self.compose_at(70)
-        self.assertEqual(prompt.system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES"])
+        this_channel = "This is the channel twitch.tv/alice_tv. Its local time is Europe/Amsterdam."
+        self.assertEqual(prompt.system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES", this_channel])
         digests, chat = prompt.context_blocks
         self.assertIn("SUMMARY", digests)
         self.assertIn("21:01:00 Viewer1: early", chat)

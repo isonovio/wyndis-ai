@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from wyndis_ai.core.channel import is_web_address
+from wyndis_ai.core.channel import Channel, is_web_address
 from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.folder import State
 
@@ -19,6 +19,21 @@ class Sources:
 
     def texts(self, sources: list[str]) -> list[str]:
         return list(self.read(sources).values())
+
+    def system_blocks(self, instructions_file: str, channel: Channel) -> list[str]:
+        """
+        {instructions}
+        ---
+        {knowledge text}
+        ---
+        …
+        ---
+        This is the channel twitch.tv/{login}. Its local time is {timezone}.
+        """
+        return [
+            *self.texts([instructions_file, *channel.knowledge_files]),
+            f"This is the channel twitch.tv/{channel.twitch_login}. Its local time is {channel.timezone}.",
+        ]
 
     def _read(self, source: str) -> str:
         if is_web_address(source):

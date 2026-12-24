@@ -99,6 +99,8 @@ class PromptComposer:
             {knowledge text}
             ---
             …
+            ---
+            {which channel this is}
         context_blocks:
             <reference source="{source}">
             {text}

@@ -17,6 +17,8 @@ from wyndis_ai.state.folder import State
 
 _ARCHIVE = "https://archive.example/summary.txt"
 
+_THIS_CHANNEL = "This is the channel twitch.tv/alice_tv. Its local time is Europe/Amsterdam."
+
 
 class ReplayTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -38,8 +40,9 @@ class ReplayTests(unittest.TestCase):
         result = self.replay("--at", "2026-12-19T20:10:00", "--asker", "Viewer9")
         self.assertEqual(result.exit_code, 0, result.output)
         expected = (
-            "=== system 1/2\nINSTRUCTIONS\n"
-            "=== system 2/2\nKNOWLEDGE\n"
+            "=== system 1/3\nINSTRUCTIONS\n"
+            "=== system 2/3\nKNOWLEDGE\n"
+            f"=== system 3/3\n{_THIS_CHANNEL}\n"
             '=== context 1/1\n<chat_and_speech date="2026-12-19">\n20:01:00 Viewer1: early\n</chat_and_speech>\n'
             "=== question\nCurrent time: 2026-12-19 20:10:00 CET\nStream: unknown\n"
             "Community notes about the asker: none\n"
@@ -118,7 +121,7 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(result.output.endswith(expected), result.output)
         assert send_message.await_args
         sent = send_message.await_args.kwargs
-        self.assertEqual(sent["system_blocks"], ["INSTRUCTIONS", "KNOWLEDGE"])
+        self.assertEqual(sent["system_blocks"], ["INSTRUCTIONS", "KNOWLEDGE", _THIS_CHANNEL])
         self.assertEqual(len(sent["cached_user_blocks"]), 1)
         self.assertIn("<question>", sent["uncached_user_block"])
 

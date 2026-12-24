@@ -19,9 +19,8 @@ def sources(config: Config) -> Sources:
 
 
 def system_blocks_reader(config: Config, channel: Channel, instructions_file: str) -> Callable[[], list[str]]:
-    """Reads the instructions and then the channel's knowledge, a block each, as they are at each call, so an edited
-    prompt or a refreshed web page reaches the next request."""
-    return partial(sources(config).texts, [instructions_file, *channel.knowledge_files])
+    """Reads them as they are at each call, so an edited prompt or a refreshed web page reaches the next request."""
+    return partial(sources(config).system_blocks, instructions_file, channel)
 
 
 def web_pages(channels: list[Channel]) -> list[str]:

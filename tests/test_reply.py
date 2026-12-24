@@ -2,7 +2,7 @@ import unittest
 
 from wyndis_ai.answer.reply import sanitise_for_chat
 
-_NOTES = ["Nayomy streams at twitch.tv/nayomy_cs.", "Discord: https://www.discord.gg/twins (members only)"]
+_NOTES = ["Bob streams at twitch.tv/bob_tv.", "Discord: https://www.discord.gg/friends (members only)"]
 
 
 def _sanitised(model_text: str) -> str:
@@ -10,10 +10,10 @@ def _sanitised(model_text: str) -> str:
 
 
 class SanitiseForChatTests(unittest.TestCase):
-    def test_real_answers_pass_through_unchanged(self) -> None:
+    def test_ordinary_answers_pass_through_unchanged(self) -> None:
         answers = [
-            "@Viewer9 Qiyarah's twin sister Nayomy streams over at twitch.tv/nayomy_cs, so you can double up.",
-            "@Viewer9 Type !elo for Qiyarah's live FACEIT level, Elo and ranking. My numbers update roughly never.",
+            "@Viewer9 Alice's friend Bob streams over at twitch.tv/bob_tv, so you can double up.",
+            "@Viewer9 Type !elo for Alice's live FACEIT level, Elo and ranking. My numbers update roughly never.",
             "@Viewer9 Typ !age, die weet het precies. Ik ben maar een bot, ik hou geen verjaardagen bij.",
             "@Viewer9 Per chat it's Mirage, game 3 of the day (Mod_Sam confirmed at 20:58). I only see chat.",
         ]
@@ -38,17 +38,12 @@ class SanitiseForChatTests(unittest.TestCase):
                 self.assertEqual(_sanitised(f"go to {link} now"), "go to now")
 
     def test_links_that_the_given_texts_contain_are_kept_in_any_spelling(self) -> None:
-        for link in (
-            "twitch.tv/nayomy_cs",
-            "https://www.twitch.tv/nayomy_cs",
-            "Twitch.tv/Nayomy_CS",
-            "discord.gg/twins",
-        ):
+        for link in ("twitch.tv/bob_tv", "https://www.twitch.tv/bob_tv", "Twitch.tv/Bob_TV", "discord.gg/friends"):
             with self.subTest(link=link):
                 self.assertEqual(_sanitised(f"it's {link}, enjoy"), f"it's {link}, enjoy")
 
     def test_part_of_an_allowed_link_is_not_allowed(self) -> None:
-        for link in ("twitch.tv/nayomy", "twitch.tv/nayomy_cs/videos", "twitch.tv"):
+        for link in ("twitch.tv/bob", "twitch.tv/bob_tv/videos", "twitch.tv"):
             with self.subTest(link=link):
                 self.assertEqual(_sanitised(f"see {link} later"), "see later")
 

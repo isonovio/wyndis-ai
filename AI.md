@@ -44,7 +44,7 @@ code.
 - `mise trust && mise install`, then `uv sync`.
 - `mise run test`: unittest, Ruff lint, Ruff format check, pyright and the layer contract
   (`lint-imports`). Keep all five clean.
-- `uv run wyndis-ai replay --config ../ai-data/state/config.toml --channel qiyarah [--at <moment>]
+- `uv run wyndis-ai replay --config ../ai-data/state/config.toml --channel <name> [--at <moment>]
   [--asker <name>] [--asker-id <Twitch ID>] "<question>"` prints the prompt that question would
   produce, from the state the file is in. `--at` is ISO 8601, read in the channel's timezone when it
   has no offset, and defaults to now. `python -m wyndis_ai` also works.
@@ -919,7 +919,7 @@ through `render_notes`.
   is the one way a deletion reaches the bucket, and always an explicit act of the code that deletes.
 - The configuration and the prompts are part of the state, so changing them needs no deploy: every
   prompt is read when it is used, and only a changed `config.toml` needs a restart, which the push
-  of `ai-data` does. They are private, and the code is meant to be public.
+  of `ai-data` does. They are private, and the code is public.
 - The disk is the only source of truth and the bucket is a pure backup: a change made in the
   bucket never reaches the service. Taking hand edits from the bucket was considered and
   dropped, since it needed a periodic listing and conflict rules for something done a few

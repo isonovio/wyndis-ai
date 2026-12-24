@@ -21,6 +21,7 @@ class Channel:
     knowledge_files: Annotated[list[_Source], msgspec.Meta(min_length=1)]
     timezone: str = "UTC"
     reference_files: list[_Source] = field(default_factory=list[str])
+    notes: _Name | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -35,6 +36,11 @@ class Channel:
     @property
     def twitch_login(self) -> str:
         return self.url.rsplit("/", 1)[-1].casefold()
+
+    @property
+    def notes_name(self) -> str:
+        """What its notes are kept under; channels that set the same `notes` share them."""
+        return self.notes or self.name
 
     @property
     def sources(self) -> list[str]:

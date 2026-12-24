@@ -24,6 +24,12 @@ class ChannelTests(unittest.TestCase):
     def test_knows_its_lower_case_twitch_login(self) -> None:
         self.assertEqual(_channel().twitch_login, "alice_tv")
 
+    def test_keeps_its_notes_under_its_own_name_unless_it_shares_them(self) -> None:
+        self.assertEqual(_channel().notes_name, "alice")
+        self.assertEqual(_channel(notes="twins").notes_name, "twins")
+        with self.assertRaises(ValueError):
+            _channel(notes="../twins")
+
     def test_rejects_a_source_that_is_empty_or_an_address_that_is_not_one_https_address(self) -> None:
         for source in ("http://archive.example/summary.txt", "https://a.example/a b", 'https://a.example/"x"', ""):
             for fields in ({"knowledge_files": ["prompts/alice.md", source]}, {"reference_files": [source]}):

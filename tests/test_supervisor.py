@@ -198,6 +198,41 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
 
+    async def test_a_fact_told_in_two_channels_that_share_notes_is_shown_to_the_second_one(self) -> None:
+        channels = [replace(channel, notes="friends") for channel in self.config.channels]
+        chat = replace(self.config.chat, minutes_between_checks=0.0001)
+        self.config = replace(self.config, channels=channels, chat=chat)
+        now = datetime.now(UTC)
+        first_told, _ = (self.quiet_chat_of(channel).before(now)[0].entries(now)[0].at for channel in channels)
+        said_at = f"{first_told:%Y-%m-%d %H:%M}"
+        fact = {"kind": "viewer", "name": "Viewer1", "time": said_at, "statement": "comes from Peru"}
+        requests: list[str] = []
+
+        async def reply(uncached_user_block: str, reply_schema: object = None, **_: object) -> ClaudeResponse:
+            await asyncio.sleep(0.01)
+            if reply_schema is None:
+                return ClaudeResponse("NOTHING", "stand-in", "end_turn", 0, 0, 0, 0)
+            requests.append(uncached_user_block)
+            statements = [] if "comes from Peru" in uncached_user_block else [fact]
+            text = msgspec.json.encode({"statements": statements}).decode()
+            return ClaudeResponse(text, "stand-in", "end_turn", 0, 0, 0, 0)
+
+        def claude_that_replies(config: ClaudeConfig) -> SimpleNamespace:
+            return SimpleNamespace(config=config, send_message=reply)
+
+        self.replace("wyndis_ai.client.claude.Claude.from_environment", claude_that_replies)
+        self.replace("wyndis_ai.journal.consolidation.Consolidator.keep_consolidating", _KEEP_CONSOLIDATING)
+        service = await self.start()
+        async with asyncio.timeout(10):
+            while len(requests) < 2:
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        (path,) = [path for path in self.paths() if path.startswith("notes/")]
+        self.assertTrue(path.startswith("notes/friends/viewers/viewer1-"), path)
+        self.assertEqual(self.state.file_of(path).read_text("utf-8"), f"{said_at} comes from Peru\n")
+        service.cancel()
+        await asyncio.gather(service, return_exceptions=True)
+
     def quiet_speech_of(self, channel: Channel) -> Segments[SpeechEntry]:
         segments = Segments(self.state.folder(f"speech/{channel.name}"), SpeechEntry.parse)
         entry = SpeechEntry(datetime.now(UTC) - timedelta(hours=1), "That was the last game, good night.")

@@ -173,6 +173,13 @@ minutes_between_refreshes = 1440
             with self.subTest(table=table), self.assertRaises(ValueError):
                 self.load(table + _ONE_CHANNEL)
 
+    def test_channels_may_share_notes_when_their_timezones_are_the_same(self) -> None:
+        alice, bob = f'{_ALICE}notes = "twins"\n', f'{_BOB}notes = "twins"\n'
+        config = self.load(_LAYERS + alice + bob)
+        self.assertEqual([channel.notes_name for channel in config.channels], ["twins", "twins"])
+        with self.assertRaisesRegex(ValueError, "Channels that share notes must have the same timezone: twins"):
+            self.load(f'{_LAYERS}{alice}{bob}timezone = "Europe/Amsterdam"\n')
+
     def test_rejects_channel_names_that_differ_only_by_case(self) -> None:
         with self.assertRaisesRegex(ValueError, "Channel names must be unique"):
             self.load(_ONE_CHANNEL + _BOB.replace('"bob"', '"Alice"'))

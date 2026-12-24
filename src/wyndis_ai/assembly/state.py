@@ -25,7 +25,7 @@ def speech_segments(config: Config, channel: Channel) -> Segments[SpeechEntry]:
 
 
 def notes(config: Config, channel: Channel) -> Notes:
-    return Notes(config.state.folder(f"notes/{channel.name}"), channel.zone_info)
+    return Notes(config.state.folder(f"notes/{channel.notes_name}"), channel.zone_info)
 
 
 def web_mirror(config: Config) -> WebMirror:

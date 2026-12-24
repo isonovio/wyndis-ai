@@ -42,6 +42,10 @@ class Config:
         twitch_logins = [channel.twitch_login for channel in self.channels]
         if len(set(twitch_logins)) != len(twitch_logins):
             raise ValueError("Channel URLs must be unique")
+        timezones: dict[str, str] = {}
+        for channel in self.channels:
+            if timezones.setdefault(channel.notes_name, channel.timezone) != channel.timezone:
+                raise ValueError(f"Channels that share notes must have the same timezone: {channel.notes_name}")
 
     def channel(self, name: str) -> Channel:
         matches = [channel for channel in self.channels if channel.name == name]

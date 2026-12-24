@@ -1,7 +1,8 @@
+import asyncio
 import logging
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, tzinfo
 from pathlib import Path
 
@@ -41,8 +42,12 @@ def _unless_badly_named[S: Subject](file: Path, subject_in: Callable[[Path], S])
 
 @dataclass(frozen=True)
 class Notes:
+    """Whoever decides what to add by reading the notes holds `update_lock` until it is added, so that nobody else adds
+    the same meanwhile. Channels that share notes must be given the same `Notes`, since the lock is its own."""
+
     folder: Folder
     timezone: tzinfo
+    update_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
 
     @property
     def root(self) -> Path:

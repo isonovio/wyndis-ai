@@ -15,6 +15,7 @@ from wyndis_ai.client.twitch import Twitch
 from wyndis_ai.config import Config
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.consolidation import Consolidator
+from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.speech.capture import SpeechCapture
@@ -46,6 +47,7 @@ class ChannelService:
 def channel_service(
     config: Config,
     channel: Channel,
+    notes: Notes,
     claude: Claude,
     speech_transcriber: Transcriber,
     nightbot: Nightbot,
@@ -61,7 +63,7 @@ def channel_service(
         stream_watch=stream_watch,
         chat_capture=chat,
         speech_capture=speech,
-        chat_consolidator=chat_consolidator(config, channel, chat, stream_watch, claude),
+        chat_consolidator=chat_consolidator(config, channel, chat, notes, stream_watch, claude),
         speech_consolidator=speech_consolidator(config, channel, speech, stream_watch, claude),
         cache_keeper=cache_keeper,
         answer_service=answer_service(config, channel, stream_watch, claude, cache_keeper, nightbot),

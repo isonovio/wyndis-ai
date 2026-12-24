@@ -1,5 +1,5 @@
 from wyndis_ai.assembly.sources import system_blocks_reader
-from wyndis_ai.assembly.state import chat_segments, notes
+from wyndis_ai.assembly.state import chat_segments
 from wyndis_ai.assembly.stream import closing_rule
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.memory import ChatMemory
@@ -10,6 +10,7 @@ from wyndis_ai.config import Config
 from wyndis_ai.core.channel import Channel
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.digest import DigestComposer
+from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatEntry
 
 _SECONDS_BEFORE_RESTARTING_A_CHAT_DOWNLOAD = 15
@@ -20,22 +21,22 @@ def chat_capture(config: Config, channel: Channel) -> ChatCapture:
 
 
 def chat_consolidator(
-    config: Config, channel: Channel, capture: ChatCapture, stream_watch: StreamWatch, claude: Claude
+    config: Config, channel: Channel, capture: ChatCapture, notes: Notes, stream_watch: StreamWatch, claude: Claude
 ) -> Consolidator[ChatEntry]:
     return Consolidator(
         segments=capture.segments,
         closing_rule=closing_rule(config.chat, stream_watch),
         capture=capture,
-        memory=_chat_memory(config, channel, claude),
+        memory=_chat_memory(config, channel, notes, claude),
         seconds_between_checks=config.chat.minutes_between_checks * 60,
     )
 
 
-def _chat_memory(config: Config, channel: Channel, claude: Claude) -> ChatMemory:
+def _chat_memory(config: Config, channel: Channel, notes: Notes, claude: Claude) -> ChatMemory:
     read_digest_prompt = system_blocks_reader(config, channel, config.chat.digest_instructions_file)
     read_notes_prompt = system_blocks_reader(config, channel, config.notes.instructions_file)
     return ChatMemory(
-        notes=notes(config, channel),
+        notes=notes,
         claude=claude,
         digest_composer=DigestComposer(read_digest_prompt, channel.zone_info),
         statement_extractor=StatementExtractor(read_notes_prompt, channel.zone_info),

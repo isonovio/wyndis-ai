@@ -32,7 +32,8 @@ class ChatMemory:
         speakers = viewers_by_chat_name(chat_messages)
         self.notes.record_names(speakers.values(), chat_messages[0].at)
         digest_entry = await self._digest(segment.file, chat_messages)
-        self.notes.append(await self._extract_statements(segment.file, chat_messages, speakers))
+        async with self.notes.update_lock:
+            self.notes.append(await self._extract_statements(segment.file, chat_messages, speakers))
         return digest_entry
 
     async def _digest(self, segment_file: Path, chat_messages: list[ChatMessage]) -> str:

@@ -90,12 +90,13 @@ owns the config class for its own table; `journal` owns the one that `[chat]` an
 
 - `channel`: `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
   (`https://www.twitch.tv/<login>`), `knowledge_files` (at least one source, for every prompt),
-  `reference_files` (sources for the answer prompt only) and `timezone` (IANA name). A source is a
-  path in the state, or the `https://` address of a web page without spaces, quotes or angle
-  brackets; a source with any other `://` is refused, and `is_web_address(source)` is whether it
-  starts with `https://`. `zone_info` is the `ZoneInfo`, `twitch_login` the lower-case login from
-  the URL and `sources` both lists in order. Reading a source is not done here but by
-  `sources.reader`.
+  `reference_files` (sources for the answer prompt only), `timezone` (IANA name) and `notes`,
+  optional: channels that set the same name share their notes. `notes_name` is that name, or the
+  channel's own without one. A source is a path in the state, or the `https://` address of a web
+  page without spaces, quotes or angle brackets; a source with any other `://` is refused, and
+  `is_web_address(source)` is whether it starts with `https://`. `zone_info` is the `ZoneInfo`,
+  `twitch_login` the lower-case login from the URL and `sources` both lists in order. Reading a
+  source is not done here but by `sources.reader`.
 - `twitch_user`: `TwitchUser` is an account: `id`, which stays the same when it is renamed, `name`,
   the login, and `display_name`, the name shown in chat. It is the author of a chat message and the
   asker of a question, and `wyndis-api` sends the same three fields. A `Viewer` in the notes is not
@@ -303,17 +304,18 @@ through `render_notes`.
   file name: a topic is up to eight lower-case words joined by hyphens, at most 40 characters;
   an ID is digits and a login is `[a-z0-9_]`, at most 25 characters.
   `Statement(subject, at, text)` renders as `YYYY-MM-DD HH:MM text` in a given timezone.
-- `store`: `Notes(folder, timezone)` is one channel's notes folder. A topic's file is
-  `topics/<name>.md`. A viewer's file is `viewers/<login>-<id>.md`, found by its ID and named with
-  the login the account had when the file was made, so it is never renamed. `append(statements)`
-  adds each statement as a line at the end of its subject's file, rewriting the file whole in one
-  rename and holding the state's lock from the read to the rename. `record_names(viewers, at)`
-  appends `now goes by <login>` for each viewer who has notes under no such name yet.
-  `read(subject)` returns one file's text, `topics()` lists the topics by name and `viewers()` lists
-  the viewers with notes, in the order of their file names, under the name each was last seen with.
-  Every read goes through `read_text`. A file in `topics/` or `viewers/` whose name, or last name in
-  a `now goes by` line, breaks the rules of `Topic` or `Viewer` is left out of its list with a
-  warning; a merge may have made it.
+- `store`: `Notes(folder, timezone)` is one folder of notes, of one channel or shared by several. A
+  topic's file is `topics/<name>.md`. A viewer's file is `viewers/<login>-<id>.md`, found by its ID
+  and named with the login the account had when the file was made, so it is never renamed.
+  `append(statements)` adds each statement as a line at the end of its subject's file, rewriting the
+  file whole in one rename and holding the state's lock from the read to the rename.
+  `record_names(viewers, at)` appends `now goes by <login>` for each viewer who has notes under no
+  such name yet. `update_lock` is held by whoever decides what to add by reading the notes, until it
+  is added. `read(subject)` returns one file's text, `topics()` lists the topics by name and
+  `viewers()` lists the viewers with notes, in the order of their file names, under the name each
+  was last seen with. Every read goes through `read_text`. A file in `topics/` or `viewers/` whose
+  name, or last name in a `now goes by` line, breaks the rules of `Topic` or `Viewer` is left out of
+  its list with a warning; a merge may have made it.
 - `prompt`: `render_notes(notes, viewers)` is how notes appear in any prompt: every topic's notes
   under `topic <name>`, by name, then the notes of the given viewers under `viewer <name>`, with
   the name and in the order the mapping gives; a subject without notes is left out. Nothing in it
@@ -418,11 +420,12 @@ through `render_notes`.
   extractor. `remember(segment)` works on the messages left in the segment, so a removed one reaches
   neither the digest nor the notes. It records new names of the viewers who wrote, asks the model
   for the digest entry as text with `digest_request`, and then for the statements under the
-  extractor's reply schema. Only when both replies are in does it file the statements; it returns
-  the digest entry for the consolidator to file. A segment without chat returns an empty entry
-  without asking the model. A Claude failure is raised as `NotRememberedYet`, with nothing filed. A
-  reply that did not end normally is used as it is. That and each statement not filed are warnings
-  that name the segment's file.
+  extractor's reply schema, holding the notes' `update_lock` from reading the notes for that request
+  until the statements are filed. Only when both replies are in does it file the statements; it
+  returns the digest entry for the consolidator to file. A segment without chat returns an empty
+  entry without asking the model. A Claude failure is raised as `NotRememberedYet`, with nothing
+  filed. A reply that did not end normally is used as it is. That and each statement not filed are
+  warnings that name the segment's file.
 
 ### `speech`: what was said on stream, stored and digested
 
@@ -517,8 +520,9 @@ through `render_notes`.
   the response has been sent. The body is the route's own record, apart from the answer's
   `Question`: it is the wire shape of this one endpoint.
 - `config`: `Config` is the whole file, checked by msgspec: one table for each part that has
-  settings, and `[[channels]]`, whose names and URLs must be unique ignoring case. A setting's
-  default is in the class of its table and nowhere else. Its `state` is not a setting:
+  settings, and `[[channels]]`, whose names and URLs must be unique ignoring case. Channels that
+  share notes must have the same timezone, since a note's time is written in it. A setting's default
+  is in the class of its table and nowhere else. Its `state` is not a setting:
   `load_config(config_file)` sets it to `state_of(config_file)`, the folder the file is in, so a
   file named by a setting is a path in the state. `named_files()` lists those files, and
   `load_config` raises `FileNotFoundError` when one is missing and `ValueError` for a path outside
@@ -529,13 +533,14 @@ through `render_notes`.
   service. Each keeps its own timeouts and intervals.
   - `state`: the layout of `config.state`, in one place so two folders never meet. Every owner of
     files gets its folder in it: `chat_segments` in `chat/<channel>`, `speech_segments` in
-    `speech/<channel>`, `notes` in `notes/<channel>`, `answer_log` in `answers` and `web_mirror` in
-    `web-mirror`. `backup_service(state, config)` is the `BackupService` of a `[backup]` table on
-    storage from the environment, its manifest in `backup-manifest.json` beside the state. It takes
-    the state itself, since a restore may have to come before the configuration can be read.
-    `retention_service(config)` is, with a `[retention]` table, the `RetentionService` over every
-    channel's chat and speech segments and the answer log; without one it is `None`. A new kind of
-    file joins by its `finished_files` and its place in that list.
+    `speech/<channel>`, `notes` in `notes/<notes name>`, the one folder channels can share,
+    `answer_log` in `answers` and `web_mirror` in `web-mirror`. `backup_service(state, config)` is
+    the `BackupService` of a `[backup]` table on storage from the environment, its manifest in
+    `backup-manifest.json` beside the state. It takes the state itself, since a restore may have to
+    come before the configuration can be read. `retention_service(config)` is, with a `[retention]`
+    table, the `RetentionService` over every channel's chat and speech segments and the answer log;
+    without one it is `None`. A new kind of file joins by its `finished_files` and its place in that
+    list.
   - `sources`: `sources(config)` on the state and the web mirror, `system_blocks_reader(config,
     channel, instructions_file)`, which reads the instructions and the channel's knowledge as they
     are at each call, so an edited prompt or a refreshed page reaches the next request,
@@ -562,8 +567,8 @@ through `render_notes`.
     captures, the consolidator of each, its cache keeper and its `AnswerService`. `jobs()` are the
     watch's `keep_watching`, the captures' `keep_downloading` and `keep_capturing`, both
     `keep_consolidating` and the cache keeper's `keep_refreshing`. `channel_service(config, channel,
-    claude, speech_transcriber, nightbot, twitch)` builds it, with the cache keeper wanting the last
-    prompt cached while the stream watch says the channel is live.
+    notes, claude, speech_transcriber, nightbot, twitch)` builds it, with the cache keeper wanting
+    the last prompt cached while the stream watch says the channel is live.
   - `job`: `Job` is a function that returns a coroutine which runs until cancelled.
   - `alerts`: `alert_service(config)`, an async context manager: with an `[alerts]` table the
     `AlertService` on Discord's webhook from the environment, listening until the block ends, else
@@ -572,10 +577,11 @@ through `render_notes`.
     and its `backup`. It builds the `ChannelService` of each channel; the jobs are theirs, then the
     one that takes questions, given their answer services, and, when there are web pages, the
     mirroring job, with a `[retention]` table the one that deletes old files and, with an `[alerts]`
-    table, the one that posts the alerts. The channels share one `Claude`, one `transcriber()`, one
-    `nightbot()` and one `twitch()`, which `assemble` keeps open while the service runs; without the
-    variables of one of them it raises before anything is built. The alerts are opened first and
-    closed last, so they report a refusal to start, a crash and what the last upload logs.
+    table, the one that posts the alerts. Channels that share notes are handed the same `Notes`, for
+    its lock. All channels share one `Claude`, one `transcriber()`, one `nightbot()` and one
+    `twitch()`, which `assemble` keeps open while the service runs; without the variables of one of
+    them it raises before anything is built. The alerts are opened first and closed last, so they
+    report a refusal to start, a crash and what the last upload logs.
 - `supervisor`: `load_or_restore_config(config_file)` loads the configuration and, when it or a file
   it names is not on the disk, first has the backup restore the state it belongs to. A restore that
   broke off may have brought the configuration without the prompts, which is why a missing prompt
@@ -660,15 +666,20 @@ through `render_notes`.
   `tests/chat_samples.py` builds the chat messages and JSONL lines the tests share,
   `tests/folders.py` gives a test that builds one owner of files a folder in a state of its own, and
   `tests/fixtures/chat.jsonl` holds real ChatDownloader line shapes with names, IDs and text
-  replaced. ## Design ### Scope of v1
+  replaced.
+
+## Design
+
+### Scope of v1
+
 - Chat only: no audio and no transcripts.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
 - Files on the volume are the only state kept across restarts: in `/app/data/state`, the
   configuration, the prompts, chat segments and the digest under `chat/<channel>`, speech segments
-  under `speech/<channel>`, the notes under `notes/<channel>`, and the answer log under `answers`.
-  No database. With `[backup]` they are mirrored to a bucket. Chat block ends live in memory, so a
-  restart costs one cache miss.
+  under `speech/<channel>`, the notes under `notes/<notes name>`, and the answer log under
+  `answers`. No database. With `[backup]` they are mirrored to a bucket. Chat block ends live in
+  memory, so a restart costs one cache miss.
 
 ### Request path
 
@@ -927,8 +938,19 @@ through `render_notes`.
 
 - Three layers per channel. Live chat is the open segment, read word for word. The digest is one
   file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
-  service. The notes are one file per subject, holding dated statements about a viewer or a
-  topic.
+  service. The notes are one file per subject, holding dated statements about a viewer or a topic,
+  and channels can share them.
+- Channels whose viewers are largely the same share one folder of notes through the `notes` setting,
+  as the twins do. Chat, speech and their digests stay per channel, since they say what happened on
+  that stream. A viewer has the same Twitch ID everywhere, so both channels write to the same file.
+- Two channels that share notes never update them at the same moment: each would be shown the notes
+  without what the other is about to add, and write the same fact twice. The one that comes second
+  waits for the lock of the notes and then reads what the first has added. Nothing else of a
+  consolidation waits, so each channel keeps its own loop. The answers read without the lock, since
+  a file is replaced in one rename.
+- In shared notes "the channel" says nothing, so the notes prompt has a statement name whose
+  channel, streamer or chat it is about. Nothing else in a statement records where it came from:
+  most facts are about a person and hold everywhere.
 - The digest and the notes are both written from chat and hold different things. The digest is
   the log of what happened lately: results, announcements, the moments chat reacted to. Its
   value fades with age, so only the newest entries reach the prompt. The notes hold what
@@ -939,10 +961,10 @@ through `render_notes`.
   pass through two summaries and lose its exact time, and the digest would have to carry
   personal trivia. The digest keeps its rule of calling people "a viewer" and holding no personal
   details.
-- A notes file has one statement per line, `YYYY-MM-DD HH:MM statement`, in the channel's
-  timezone, with the time the message was written. Files are only appended to, so nothing is
-  rewritten and nothing can drift. Planned layout: `notes/<channel>/viewers/<name>.md` and
-  `notes/<channel>/topics/<topic>.md`.
+- A notes file has one statement per line, `YYYY-MM-DD HH:MM statement`, in the channel's timezone,
+  with the time the message was written. Files are only appended to, so nothing is rewritten and
+  nothing can drift. The files are `viewers/<name>-<Twitch ID>.md` and `topics/<topic>.md` in the
+  folder of notes.
 - The model returns subject, time and statement, and code does the filing. A line is appended
   only when its subject name matches a strict pattern, because it becomes a file name and comes
   from chat, and when its time falls inside the segment. A statement about a viewer is also

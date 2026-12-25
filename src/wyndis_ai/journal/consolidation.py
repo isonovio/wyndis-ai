@@ -1,10 +1,10 @@
 import asyncio
 import logging
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import NoReturn, Protocol
 
+from wyndis_ai.journal.closing import AfterStreamClosingRule
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 
 _LOG = logging.getLogger(__name__)
@@ -12,12 +12,6 @@ _LOG = logging.getLogger(__name__)
 
 class NotRememberedYet(Exception):
     """Raised by a memory that cannot remember a segment now; the segment is tried again at a later check."""
-
-
-class ClosingRule[Entry: Timestamped](Protocol):
-    async def allows_closing(self, entries: Sequence[Entry], now: datetime, /) -> bool:
-        """Whether the newest segment may be closed now; `entries` are its own, and there is at least one."""
-        ...
 
 
 class Capture(Protocol):
@@ -34,7 +28,7 @@ class Memory[Entry: Timestamped](Protocol):
 @dataclass(frozen=True)
 class Consolidator[Entry: Timestamped]:
     segments: Segments[Entry]
-    closing_rule: ClosingRule[Entry]
+    closing_rule: AfterStreamClosingRule
     capture: Capture
     memory: Memory[Entry]
     seconds_between_checks: float
@@ -45,15 +39,15 @@ class Consolidator[Entry: Timestamped]:
             await self.consolidate_once()
 
     async def consolidate_once(self) -> None:
-        if await self._newest_segment_can_be_closed():
+        if self._newest_segment_can_be_closed():
             await self.capture.switch_to_new_segment()
         await self._remember_closed_segments_in_order()
 
-    async def _newest_segment_can_be_closed(self) -> bool:
+    def _newest_segment_can_be_closed(self) -> bool:
         now = datetime.now(UTC)
         newest = self.segments.before(now)[-1:]
         entries = [entry for segment in newest for entry in segment.entries(now)]
-        return bool(entries) and await self.closing_rule.allows_closing(entries, now)
+        return bool(entries) and self.closing_rule.allows_closing(entries, now)
 
     async def _remember_closed_segments_in_order(self) -> None:
         for segment in self.segments.closed_segments_awaiting_digest(datetime.now(UTC)):

@@ -40,6 +40,8 @@ one layer never import each other. The contract is in `pyproject.toml`. Lowest f
   speech-to-text and names no provider; `cloudflare_whisper` is the one in use, chosen in
   `assembly.speech` alone.
 - `state`: the state folder, its lock, its backup, its retention, and merges into it.
+- `streams`: what Twitch last said about each channel's stream. The closing rules, the cache and the
+  answers all ask the one `CommunityStreams` of their community.
 - `journal`: segments of timestamped entries, the digest of each, and the loop that closes and
   digests them, the same for chat and speech. `records`: the line format of each. `notes`: dated
   statements. `sources`: the files and web pages a prompt is given.

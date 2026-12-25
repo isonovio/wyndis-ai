@@ -7,7 +7,6 @@ from chat_samples import VIEWER1, VIEWER9, chat_line, chat_message_at, deletion_
 from wyndis_ai.answer.community_prompt import ChannelSegments, CommunityPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import Prompt, Question
-from wyndis_ai.client.stream_watch import StreamState
 from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.journal.segments import Segment, Segments
@@ -18,11 +17,12 @@ from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.reader import Sources
 from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.folder import State
+from wyndis_ai.streams.watch import StreamState
 
 _ARCHIVE = "https://archive.example/summary.txt"
 _ALICE = Channel("alice", "https://www.twitch.tv/alice_tv")
 _BOB = Channel("bob", "https://www.twitch.tv/bob_tv")
-_STREAM_STATES: dict[str, StreamState] = {"alice_tv": "offline", "bob_tv": "offline"}
+_STREAM_STATES: dict[str, StreamState] = {"alice": "offline", "bob": "offline"}
 
 
 class CommunityPromptComposerTests(unittest.TestCase):

@@ -14,17 +14,18 @@ from wyndis_ai.answer.prompt import (
     Question,
     render_timeline,
 )
-from wyndis_ai.client.stream_watch import StreamState
 from wyndis_ai.client.twitch import Stream
 from wyndis_ai.core.community import Channel
 from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry
+from wyndis_ai.streams.watch import StreamState
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
 _ARCHIVE = "https://archive.example/summary.txt"
 _RULES = "prompts/rules.md"
 _ALICE = Channel("alice", "https://www.twitch.tv/Alice_TV")
 _BOB = Channel("bob", "https://www.twitch.tv/bob_tv")
+_MATCH = Stream("road to level 10", "Counter-Strike", minute_after_start(2))
 _SPEECH_DIGESTS = '<speech_digests channel="twitch.tv/alice_tv">'
 _CHAT_DIGESTS = '<chat_digests channel="twitch.tv/alice_tv">'
 
@@ -51,7 +52,7 @@ class PromptComposerTests(unittest.TestCase):
         """The prompt of a community of one channel."""
         composer = PromptComposer(["INSTRUCTIONS", "CHANNEL NOTES"], _ONE_HOUR_AHEAD, max_digest_characters)
         alice = ChannelContext(
-            _ALICE, list(speech_digests), list(chat_digests), list(chat_entries), list(speech_entries)
+            _ALICE, stream_state, list(speech_digests), list(chat_digests), list(chat_entries), list(speech_entries)
         )
         return composer.compose(
             reference_texts=reference_texts or {},
@@ -59,27 +60,24 @@ class PromptComposerTests(unittest.TestCase):
             community_notes=community_notes,
             block_ends=[{"alice": counts} for counts in block_ends],
             question=Question(_ALICE, VIEWER9, question, minute_after_start(30)),
-            stream_states={"alice_tv": stream_state},
             asker_in_notes=asker_in_notes,
         )
 
     def compose_for_two(
         self, alice: ChannelContext, bob: ChannelContext, asked_in: Channel, block_ends: Sequence[BlockEnd] = ()
     ) -> Prompt:
-        stream = Stream("road to level 10", "Counter-Strike", minute_after_start(2))
         return PromptComposer(["INSTRUCTIONS"], _ONE_HOUR_AHEAD, 1000).compose(
             reference_texts={},
             channels=[alice, bob],
             community_notes="",
             block_ends=list(block_ends),
             question=Question(asked_in, VIEWER9, "what did Bob just say?", minute_after_start(30)),
-            stream_states={"bob_tv": stream, "alice_tv": "offline"},
             asker_in_notes=None,
         )
 
     def test_each_channel_s_digests_chat_and_speech_are_marked_with_its_address(self) -> None:
-        alice = ChannelContext(_ALICE, ["A STREAM"], ["A CHAT"], [chat_message_at(2, "gl")], [])
-        bob = ChannelContext(_BOB, ["B STREAM"], ["B CHAT"], [], [_said(1, "Hello chat.")])
+        alice = ChannelContext(_ALICE, "offline", ["A STREAM"], ["A CHAT"], [chat_message_at(2, "gl")], [])
+        bob = ChannelContext(_BOB, _MATCH, ["B STREAM"], ["B CHAT"], [], [_said(1, "Hello chat.")])
         *digests, chat_and_speech = self.compose_for_two(alice, bob, asked_in=_ALICE).context_blocks
         self.assertEqual(
             digests,
@@ -95,8 +93,8 @@ class PromptComposerTests(unittest.TestCase):
         self.assertEqual(chat_and_speech, f"{of_alice}\n{of_bob}")
 
     def test_only_the_question_block_depends_on_the_channel_it_was_asked_in(self) -> None:
-        alice = ChannelContext(_ALICE, ["A STREAM"], [], [chat_message_at(2, "gl")], [])
-        bob = ChannelContext(_BOB, [], [], [], [_said(1, "Hello chat.")])
+        alice = ChannelContext(_ALICE, "offline", ["A STREAM"], [], [chat_message_at(2, "gl")], [])
+        bob = ChannelContext(_BOB, _MATCH, [], [], [], [_said(1, "Hello chat.")])
         in_alice, in_bob = (self.compose_for_two(alice, bob, asked_in=channel) for channel in (_ALICE, _BOB))
         self.assertEqual(replace(in_bob, question_block=in_alice.question_block), in_alice)
         asked_in, stream_of_alice, stream_of_bob = in_bob.question_block.splitlines()[1:4]
@@ -106,8 +104,10 @@ class PromptComposerTests(unittest.TestCase):
         self.assertIn("\nAsked in: twitch.tv/alice_tv\n", in_alice.question_block)
 
     def test_a_block_ends_for_every_channel_at_once(self) -> None:
-        alice = ChannelContext(_ALICE, [], [], [chat_message_at(1, "one")], [])
-        bob = ChannelContext(_BOB, [], [], [chat_message_at(2, "two"), chat_message_at(6, "six")], [_said(7, "Seven.")])
+        alice = ChannelContext(_ALICE, "offline", [], [], [chat_message_at(1, "one")], [])
+        bob = ChannelContext(
+            _BOB, _MATCH, [], [], [chat_message_at(2, "two"), chat_message_at(6, "six")], [_said(7, "Seven.")]
+        )
         end = {"alice": EntryCounts(1, 0), "bob": EntryCounts(1, 0)}
         before, new = self.compose_for_two(alice, bob, _ALICE, block_ends=[end]).context_blocks
         of_bob = _block("2026-12-19", "20:02:00 Viewer1: two", channel="bob_tv")

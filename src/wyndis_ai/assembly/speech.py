@@ -1,22 +1,23 @@
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 import httpx2
 
 from wyndis_ai.assembly.sources import system_blocks_reader
 from wyndis_ai.assembly.state import speech_segments
-from wyndis_ai.assembly.stream import closing_rule
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.cloudflare_whisper import CloudflareWhisper
-from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.client.transcription import Transcriber
 from wyndis_ai.config import Config
 from wyndis_ai.core.community import Channel, Community
+from wyndis_ai.journal.closing import AfterStreamClosingRule
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.speech.capture import SpeechCapture
 from wyndis_ai.speech.memory import SpeechMemory
+from wyndis_ai.streams.community import CommunityStreams
 
 _SECONDS_OF_AUDIO_PER_CHUNK = 30
 _SECONDS_BEFORE_REOPENING_AN_AUDIO_STREAM = 15
@@ -44,16 +45,11 @@ def speech_capture(
 
 
 def speech_consolidator(
-    config: Config,
-    community: Community,
-    channel: Channel,
-    capture: SpeechCapture,
-    stream_watch: StreamWatch,
-    community_is_offline: Callable[[], bool],
+    config: Config, community: Community, channel: Channel, capture: SpeechCapture, streams: CommunityStreams
 ) -> Consolidator[SpeechEntry]:
     return Consolidator(
         segments=capture.segments,
-        closing_rule=closing_rule(config.speech, stream_watch, community_is_offline),
+        closing_rule=AfterStreamClosingRule(timedelta(minutes=config.speech.quiet_minutes), channel, streams),
         capture=capture,
         memory=_speech_memory(config, community, channel),
         seconds_between_checks=config.speech.minutes_between_checks * 60,

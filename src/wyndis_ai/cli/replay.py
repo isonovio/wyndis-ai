@@ -10,10 +10,10 @@ from wyndis_ai.assembly.sources import web_mirror_service
 from wyndis_ai.cli.failures import a_failure_ends_the_command
 from wyndis_ai.cli.options import ConfigFile
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
-from wyndis_ai.client.stream_watch import StreamState
 from wyndis_ai.config import Config, load_config
 from wyndis_ai.core.community import Community
 from wyndis_ai.core.twitch_user import TwitchUser
+from wyndis_ai.streams.watch import StreamState
 
 
 def replay(
@@ -32,7 +32,7 @@ def replay(
         user = TwitchUser(asker_id, asker.lower(), asker)
         asked = Question(channel, user, question, _parse_moment(at, community.zone_info))
         asyncio.run(_fetch_missing_web_pages(config, community))
-        stream_states: dict[str, StreamState] = {one.twitch_login: "unknown" for one in community.channels}
+        stream_states: dict[str, StreamState] = {one.name: "unknown" for one in community.channels}
         prompt = community_prompt_composer(config, community).compose(asked, stream_states)
         typer.echo(_format_prompt(prompt))
         if send:

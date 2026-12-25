@@ -3,12 +3,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from itertools import groupby, pairwise
 
-from wyndis_ai.client.stream_watch import StreamState
 from wyndis_ai.client.twitch import Stream
 from wyndis_ai.core.community import Channel
 from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry, join_by_minute
+from wyndis_ai.streams.watch import StreamState
 from wyndis_ai.utils.budget import newest_within
 from wyndis_ai.utils.escaping import escape_tags
 
@@ -56,9 +56,10 @@ type BlockEnd = dict[str, EntryCounts]
 
 @dataclass(frozen=True)
 class ChannelContext:
-    """What a prompt holds of one channel: its digests, and its live chat and speech."""
+    """What a prompt holds of one channel: the state of its stream, its digests, and its live chat and speech."""
 
     channel: Channel
+    stream_state: StreamState
     speech_digests: list[str]
     chat_digests: list[str]
     chat_entries: list[ChatEntry]
@@ -98,7 +99,6 @@ class PromptComposer:
         community_notes: str,
         block_ends: list[BlockEnd],
         question: Question,
-        stream_states: dict[str, StreamState],
         asker_in_notes: str | None,
     ) -> Prompt:
         """
@@ -174,7 +174,7 @@ class PromptComposer:
         return Prompt(
             system_blocks=self.system_blocks,
             context_blocks=[*reference_blocks, *digest_blocks, *notes_blocks, *timeline_blocks],
-            question_block=self._render_question_block(question, channels, stream_states, asker_in_notes),
+            question_block=self._render_question_block(question, channels, asker_in_notes),
             trusted_texts=[*self.system_blocks, *reference_texts.values()],
         )
 
@@ -205,8 +205,8 @@ class PromptComposer:
         both_by_block = zip(chat, speech, strict=True)
         return [render_timeline(context.channel, *both, self.timezone) for both in both_by_block]
 
-    def _render_stream(self, channel: Channel, stream_states: dict[str, StreamState]) -> str:
-        return f"Stream of {channel.address}: {self._render_stream_state(stream_states[channel.twitch_login])}"
+    def _render_stream(self, context: ChannelContext) -> str:
+        return f"Stream of {context.channel.address}: {self._render_stream_state(context.stream_state)}"
 
     def _render_stream_state(self, stream_state: StreamState) -> str:
         match stream_state:
@@ -217,16 +217,12 @@ class PromptComposer:
                 return stream_state
 
     def _render_question_block(
-        self,
-        question: Question,
-        channels: list[ChannelContext],
-        stream_states: dict[str, StreamState],
-        asker_in_notes: str | None,
+        self, question: Question, channels: list[ChannelContext], asker_in_notes: str | None
     ) -> str:
         asked_at = question.asked_at.astimezone(self.timezone)
         notes_heading = f"viewer {asker_in_notes}" if asker_in_notes else "none"
         asked = escape_tags(f"{question.asker.display_name}: {question.text}")
-        streams = "\n".join(self._render_stream(context.channel, stream_states) for context in channels)
+        streams = "\n".join(self._render_stream(context) for context in channels)
         return (
             f"Current time: {asked_at:%Y-%m-%d %H:%M:%S %Z}\n"
             f"Asked in: {question.channel.address}\n"

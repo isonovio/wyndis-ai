@@ -4,7 +4,6 @@ from pathlib import Path
 
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import BlockEnd, ChannelContext, Prompt, PromptComposer, Question
-from wyndis_ai.client.stream_watch import StreamState
 from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 from wyndis_ai.notes.prompt import render_notes
@@ -12,6 +11,7 @@ from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.reader import Sources
+from wyndis_ai.streams.watch import StreamState
 
 
 def _entries_of[Entry: Timestamped](segments: list[Segment[Entry]], until: datetime) -> list[Entry]:
@@ -38,7 +38,7 @@ class CommunityPromptComposer:
     _block_ends: list[BlockEnd] = field(default_factory=list[BlockEnd], init=False, repr=False)
 
     def compose(self, question: Question, stream_states: dict[str, StreamState]) -> Prompt:
-        """`stream_states` has the state of every channel of the community by its Twitch login."""
+        """`stream_states` has the state of every channel of the community by its name."""
         channels: list[ChannelContext] = []
         first_live_files: list[Path] = []
         for segments in self.channel_segments:
@@ -48,6 +48,7 @@ class CommunityPromptComposer:
             channels.append(
                 ChannelContext(
                     channel=segments.channel,
+                    stream_state=stream_states[segments.channel.name],
                     speech_digests=segments.speech.digest_entries(),
                     chat_digests=segments.chat.digest_entries(),
                     chat_entries=_entries_of(live_chat, question.asked_at),
@@ -63,7 +64,6 @@ class CommunityPromptComposer:
             community_notes=render_notes(self.notes, viewers),
             block_ends=self._block_ends,
             question=question,
-            stream_states=stream_states,
             asker_in_notes=asker_in_notes,
         )
         self._end_block_at({context.channel.name: context.entry_counts for context in channels})

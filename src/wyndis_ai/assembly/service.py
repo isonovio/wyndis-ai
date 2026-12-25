@@ -10,7 +10,7 @@ from wyndis_ai.assembly.job import Job
 from wyndis_ai.assembly.sources import keep_mirroring_web_pages, web_pages
 from wyndis_ai.assembly.speech import transcriber
 from wyndis_ai.assembly.state import backup_service, retention_service
-from wyndis_ai.assembly.stream import twitch
+from wyndis_ai.assembly.streams import twitch
 from wyndis_ai.config import Config
 from wyndis_ai.state.backup.service import BackupService
 

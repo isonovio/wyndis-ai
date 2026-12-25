@@ -5,11 +5,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from chat_samples import VIEWER1, chat_line
 from folders import folder_at
-from wyndis_ai.journal.consolidation import Capture, ClosingRule, Consolidator, Memory, NotRememberedYet
+from wyndis_ai.journal.closing import AfterStreamClosingRule
+from wyndis_ai.journal.consolidation import Capture, Consolidator, Memory, NotRememberedYet
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.records.chat import ChatEntry, ChatMessage, parse_chat_line
 
@@ -34,7 +35,7 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         self.segments = Segments(folder_at(Path(temp.name) / "alice"), parse_chat_line)
         self.remembered: list[Segment[ChatEntry]] = []
         self.remember = AsyncMock(side_effect=self.remember_with_an_entry)
-        self.allows_closing = AsyncMock(return_value=False)
+        self.allows_closing = Mock(return_value=False)
         self.switch_to_new_segment = AsyncMock(side_effect=self.start_segment_now)
 
     async def remember_with_an_entry(self, segment: Segment[ChatEntry]) -> str:
@@ -47,7 +48,7 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
     def consolidator(self, seconds_between_checks: float = 3600) -> Consolidator[ChatEntry]:
         return Consolidator(
             segments=self.segments,
-            closing_rule=cast(ClosingRule[ChatEntry], SimpleNamespace(allows_closing=self.allows_closing)),
+            closing_rule=cast(AfterStreamClosingRule, SimpleNamespace(allows_closing=self.allows_closing)),
             capture=cast(Capture, SimpleNamespace(switch_to_new_segment=self.switch_to_new_segment)),
             memory=cast(Memory[ChatEntry], SimpleNamespace(remember=self.remember)),
             seconds_between_checks=seconds_between_checks,
@@ -75,8 +76,8 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         earlier, later = _message_from(30), _message_from(10)
         self.segments.start_segment(_minutes_ago(60)).file.write_bytes(chat_line(earlier) + chat_line(later))
         await self.consolidator().consolidate_once()
-        assert self.allows_closing.await_args
-        entries, now = self.allows_closing.await_args.args
+        assert self.allows_closing.call_args
+        entries, now = self.allows_closing.call_args.args
         self.assertEqual(entries, [earlier, later])
         self.assertLess(datetime.now(UTC) - now, timedelta(minutes=1))
 
@@ -91,7 +92,7 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         empty = self.segment(60)
         await self.consolidator().consolidate_once()
         self.assertEqual(self.all_segments(), [empty])
-        self.allows_closing.assert_not_awaited()
+        self.allows_closing.assert_not_called()
 
     async def test_remembers_every_closed_segment_awaiting_a_digest_oldest_first(self) -> None:
         self.segments.record_digest_of(self.segment(180, 170), "EARLIER")

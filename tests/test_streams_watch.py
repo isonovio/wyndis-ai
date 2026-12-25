@@ -5,10 +5,12 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, patch
 
-from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.client.twitch import Stream, Twitch, TwitchError
+from wyndis_ai.core.community import Channel
+from wyndis_ai.streams.watch import StreamWatch
 
-_LOGGER = "wyndis_ai.client.stream_watch"
+_LOGGER = "wyndis_ai.streams.watch"
+_ALICE = Channel("alice", "https://www.twitch.tv/alice_tv")
 _STARTED_AT = datetime(2026, 12, 19, 19, 2, tzinfo=UTC)
 _MATCH = Stream("road to level 10", "Counter-Strike", _STARTED_AT)
 _CHAT = Stream("winding down", "Just Chatting", _STARTED_AT)
@@ -17,7 +19,7 @@ _CHAT = Stream("winding down", "Just Chatting", _STARTED_AT)
 class StreamWatchTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.live_stream = AsyncMock()
-        self.watch = StreamWatch("alice_tv", cast(Twitch, SimpleNamespace(live_stream=self.live_stream)))
+        self.watch = StreamWatch(_ALICE, cast(Twitch, SimpleNamespace(live_stream=self.live_stream)))
 
     async def check(self, *answers: Stream | TwitchError | None) -> None:
         self.live_stream.side_effect = answers
@@ -49,7 +51,7 @@ class StreamWatchTests(unittest.IsolatedAsyncioTestCase):
             await self.check(answer)
             with self.subTest(answer=answer), self.assertLogs(_LOGGER, "WARNING") as logs:
                 await self.check(TwitchError("503: try later"))
-            warning = "alice_tv: could not check whether the channel is live: 503: try later"
+            warning = "alice: could not check whether the channel is live: 503: try later"
             self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{warning}"])
             self.assert_is(live=answer is not None, offline=answer is None)
 
@@ -67,7 +69,7 @@ class StreamWatchTests(unittest.IsolatedAsyncioTestCase):
     async def test_logs_only_the_first_answer_and_each_change_between_live_and_offline(self) -> None:
         with self.assertLogs(_LOGGER, "INFO") as logs:
             await self.check(None, None, _MATCH, _CHAT, None, None)
-        self.assertEqual(logs.output, [f"INFO:{_LOGGER}:alice_tv: {state}" for state in ("offline", "live", "offline")])
+        self.assertEqual(logs.output, [f"INFO:{_LOGGER}:alice: {state}" for state in ("offline", "live", "offline")])
 
     async def test_asks_at_once_and_then_again_and_again(self) -> None:
         self.live_stream.return_value = None

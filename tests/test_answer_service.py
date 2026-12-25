@@ -17,7 +17,6 @@ from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
-from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.client.twitch import Stream, Twitch
 from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.journal.segments import Segments
@@ -27,6 +26,8 @@ from wyndis_ai.records.speech import SpeechEntry
 from wyndis_ai.sources.reader import Sources
 from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.folder import State
+from wyndis_ai.streams.community import CommunityStreams
+from wyndis_ai.streams.watch import StreamWatch
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
@@ -62,10 +63,10 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.log = AnswerLog(state.folder("answers"))
         claude = cast(Claude, SimpleNamespace(send_message=self.send_message))
         self.cache_keeper = Mock(spec=CacheKeeper)
-        self.stream_watch = StreamWatch("alice_tv", cast(Twitch, SimpleNamespace()))
+        self.stream_watch = StreamWatch(self.alice, cast(Twitch, SimpleNamespace()))
         self.service = AnswerService(
             community=community,
-            stream_watches=[self.stream_watch],
+            streams=CommunityStreams([self.stream_watch]),
             prompt_composer=prompt_composer,
             claude=claude,
             cache_keeper=self.cache_keeper,

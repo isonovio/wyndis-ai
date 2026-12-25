@@ -10,11 +10,11 @@ from wyndis_ai.assembly.state import answer_log, chat_segments, notes, speech_se
 from wyndis_ai.client.claude import Claude
 from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot
-from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.config import Config
 from wyndis_ai.core.community import Community
 from wyndis_ai.server.ask import ask_route
 from wyndis_ai.server.http import create_app, keep_serving
+from wyndis_ai.streams.community import CommunityStreams
 
 _SECONDS_TO_WAIT_FOR_NIGHTBOT = 10
 
@@ -44,14 +44,14 @@ def community_prompt_composer(config: Config, community: Community) -> Community
 def answer_service(
     config: Config,
     community: Community,
-    stream_watches: list[StreamWatch],
+    streams: CommunityStreams,
     claude: Claude,
     cache_keeper: CacheKeeper,
     nightbot: Nightbot,
 ) -> AnswerService:
     return AnswerService(
         community=community,
-        stream_watches=stream_watches,
+        streams=streams,
         prompt_composer=community_prompt_composer(config, community),
         claude=claude,
         cache_keeper=cache_keeper,

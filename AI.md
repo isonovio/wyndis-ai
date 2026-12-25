@@ -48,9 +48,9 @@ one layer never import each other. The contract is in `pyproject.toml`. Lowest f
   and `alerts` posts warnings to Discord.
 - `server`: the HTTP endpoint. `config`: the whole configuration file. `assembly`: builds everything
   from it. `supervisor`: runs the jobs. `cli`: one module for each command.
-- `assembly.clients` alone opens the services on the network and chooses the speech-to-text provider.
-  It builds each on first use, so a command needs the credentials only of what it uses, and a missing
-  one is met after the alerts have started.
+- `assembly.clients` alone opens the services on the network and chooses the speech-to-text
+  provider. It builds each on first use, so a command needs the credentials only of what it uses,
+  and a missing one is met after the alerts have started.
 
 The class for a table of the configuration is in the package that uses it, defaults included.
 
@@ -234,10 +234,10 @@ The docstring of `PromptComposer.compose` shows the whole shape. What it is buil
   instructions ask for: no line breaks or control characters, no leading `/`, `.` or `!` that would
   make it a command, and no `$(` that Nightbot might expand.
 - A link, an email address or a long number survives only when a trusted text contains it: the
-  instructions, the knowledge and the references, never chat, speech, digests or notes. References
-  are among them because the archive has team names shaped like links, such as `VP.Angels`.
-- Known flaw: words joined by a dot count as a link, so `Skin.Club` or a sentence without a space
-  after its full stop loses words.
+  instructions, the knowledge and the references, never chat, speech, digests or notes.
+- Words joined by a dot are a link only with `http`, `www`, a slash or one of a short list of
+  endings. Counting them all cost names such as `Skin.Club` and words around a full stop without a
+  space. The price is that a bare address with an ending outside the list, such as `.club`, passes.
 - The response URL lets anyone who has it post in the chat, so the client posts only to Nightbot's
   own address and no error names the URL.
 

@@ -58,7 +58,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
             notes=Notes(state.folder("notes"), UTC, 1000),
             sources=Sources(state, self.web_mirror),
         )
-        self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example  "))
+        self.send_message = AsyncMock(return_value=_response("  /me says:\nthey are on Mirage, see evil.example/x  "))
         self.post_chat_message = AsyncMock()
         self.log = AnswerLog(state.folder("answers"))
         claude = cast(Claude, SimpleNamespace(send_message=self.send_message))
@@ -112,19 +112,19 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.ask()
         self.post_chat_message.assert_awaited_once_with(_RESPONSE_URL, "She is at twitch.tv/bob right now.")
 
-    async def test_a_name_shaped_like_a_link_is_kept_when_a_reference_contains_it(self) -> None:
-        self.send_message.return_value = _response("They beat VP.Angels 2-1.")
+    async def test_a_link_is_kept_when_a_reference_contains_it(self) -> None:
+        self.send_message.return_value = _response("Results: stats.example/alpha today.")
         await self.ask()
-        self.web_mirror.save(_ARCHIVE, "2023-09-28 Alpha 2-1 VP.Angels")
+        self.web_mirror.save(_ARCHIVE, "2023-09-28 Alpha 2-1 Beta stats.example/alpha")
         await self.ask()
         posted = [call.args[1] for call in self.post_chat_message.await_args_list]
-        self.assertEqual(posted, ["They beat 2-1.", "They beat VP.Angels 2-1."])
+        self.assertEqual(posted, ["Results: today.", "Results: stats.example/alpha today."])
 
     async def test_records_the_question_the_response_and_what_was_posted(self) -> None:
         await self.ask()
         (record,) = self.records()
         self.assertEqual((record.channel, record.asker, record.question), ("alice", VIEWER9, "what map is this?"))
-        text = "  /me says:\nthey are on Mirage, see evil.example  "
+        text = "  /me says:\nthey are on Mirage, see evil.example/x  "
         self.assertEqual(record.response, ModelResponse(text, "claude-opus-5-5", "end_turn", 40, 900, 0, 25))
         self.assertEqual((record.chat_message, record.error), ("me says: they are on Mirage, see", None))
 
@@ -138,7 +138,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(second), 2)
 
     async def test_an_answer_with_nothing_left_after_sanitising_is_not_posted(self) -> None:
-        self.send_message.return_value = _response(" / evil.example ")
+        self.send_message.return_value = _response(" / evil.example/x ")
         await self.ask()
         self.post_chat_message.assert_not_awaited()
         self.assertEqual([(record.chat_message, record.error) for record in self.records()], [("", None)])

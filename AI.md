@@ -507,12 +507,13 @@ through `render_notes`.
 - `service`: `AlertService(webhook, time_between_repeats)` is a handler for `logging` that takes
   every record from WARNING up, a library's too, and posts its level, its logger and the first line
   of its message, so no traceback leaves the log. What one place in the code logs is posted at most
-  once in `time_between_repeats`, as its latest line and how often it came; the place, and not the
-  text, tells kinds apart, so two channels with the same failure are one kind and the line names the
-  last. `listening()` is an async context manager that takes what any logger logs until its block
-  ends; then it posts what is due and, when an error ended the block, `stopped by` with that error.
-  `keep_posting()` posts `started` and what is due at once, and then what is due every minute. A
-  failed post is a warning too, and what it held is posted at a later check.
+  once in `time_between_repeats`, as its latest line with its time in UTC, since the post can come
+  that much later, and how often it came; the place, and not the text, tells kinds apart, so two
+  channels with the same failure are one kind and the line names the last. `listening()` is an async
+  context manager that takes what any logger logs until its block ends; then it posts what is due
+  and, when an error ended the block, `stopped by` with that error. `keep_posting()` posts `started`
+  and what is due at once, and then what is due every minute. A failed post is a warning too, and
+  what it held is posted at a later check, counted together with what came since.
 - `config`: `AlertsConfig` is the `[alerts]` table: `minutes_between_repeats`. The table being there
   is what turns the alerts on.
 
@@ -1206,7 +1207,7 @@ through `render_notes`.
   line without a user; both shapes come from running its parser on raw Twitch events, not from a
   live chat. Replies have not been observed.
 - Discord webhook (real run of `AlertService`, December 2026): three warnings from one place arrived
-  as one post marked `(3 times)`, sent in 0.8 s with the connection. An address with a wrong token
+  as one post with their count, sent in 0.8 s with the connection. An address with a wrong token
   is refused with 401. The real `run` command with an `[alerts]` table posted `started`, and stopped
   cleanly on SIGTERM; with a `[backup]` table and no bucket variables it posted `stopped by
   ValueError(...)` with their names and exited with 1. On a Mac with an `ant` profile it also posts

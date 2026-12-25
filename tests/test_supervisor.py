@@ -364,9 +364,9 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         os.kill(os.getpid(), signal.SIGTERM)
         async with asyncio.timeout(10):
             await service
-        self.assertEqual(
-            [call.args[0] for call in post.await_args_list], ["started", "WARNING a_library connection lost"]
-        )
+        started, warning = [call.args[0] for call in post.await_args_list]
+        self.assertTrue(started.startswith("started ("), started)
+        self.assertTrue(warning.startswith("WARNING a_library connection lost ("), warning)
 
     async def test_with_alerts_a_refusal_to_start_is_posted(self) -> None:
         self.back_up_every(minutes=60)

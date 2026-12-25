@@ -2,9 +2,9 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import NoReturn
+from typing import NoReturn, Self
 
 from wyndis_ai.client.discord import DiscordError, DiscordWebhook
 
@@ -18,15 +18,20 @@ type _Kind = _PlaceInCode | str
 @dataclass(frozen=True)
 class _Alert:
     text: str
-    count: int
+    logged_at: datetime
+    count: int = 1
 
     def render(self) -> str:
-        return self.text if self.count == 1 else f"{self.text} ({self.count} times)"
+        time = f"{self.logged_at:%H:%M} UTC"
+        return f"{self.text} ({time})" if self.count == 1 else f"{self.text} ({self.count} times, last at {time})"
+
+    def count_earlier(self, earlier: Self | None) -> Self:
+        return self if earlier is None else replace(self, count=self.count + earlier.count)
 
 
 class AlertService(logging.Handler):
     """Posts what is logged from WARNING up. What one place in the code logs is posted at most once in the time
-    between repeats, as its latest line and how often it came."""
+    between repeats, as its latest line with its time and how often it came."""
 
     def __init__(self, webhook: DiscordWebhook, time_between_repeats: timedelta) -> None:
         super().__init__(logging.WARNING)
@@ -41,7 +46,8 @@ class AlertService(logging.Handler):
         except Exception:
             self.handleError(record)
             return
-        self._add((record.pathname, record.lineno), f"{record.levelname} {record.name} {first_line}")
+        logged_at = datetime.fromtimestamp(record.created, UTC)
+        self._add((record.pathname, record.lineno), _Alert(f"{record.levelname} {record.name} {first_line}", logged_at))
 
     @asynccontextmanager
     async def listening(self) -> AsyncGenerator[None]:
@@ -51,7 +57,7 @@ class AlertService(logging.Handler):
         try:
             yield
         except Exception as error:
-            self._add("stopped", f"stopped by {error!r}")
+            self._add("stopped", _Alert(f"stopped by {error!r}", datetime.now(UTC)))
             raise
         finally:
             logging.root.removeHandler(self)
@@ -59,7 +65,7 @@ class AlertService(logging.Handler):
 
     async def keep_posting(self) -> NoReturn:
         """Posts first that the service started."""
-        self._add("started", "started")
+        self._add("started", _Alert("started", datetime.now(UTC)))
         while True:
             await self.post_due(datetime.now(UTC))
             await asyncio.sleep(_SECONDS_BETWEEN_CHECKS)
@@ -70,14 +76,14 @@ class AlertService(logging.Handler):
             try:
                 await self._webhook.post(alert.render())
             except DiscordError as error:
-                self._waiting.setdefault(kind, alert)
+                newer = self._waiting.get(kind)
+                self._waiting[kind] = alert if newer is None else newer.count_earlier(alert)
                 _LOG.warning("alerts not posted yet and will be retried: %s", error)
                 return
             self._posted_at[kind] = now
 
-    def _add(self, kind: _Kind, text: str) -> None:
-        count = self._waiting[kind].count + 1 if kind in self._waiting else 1
-        self._waiting[kind] = _Alert(text, count)
+    def _add(self, kind: _Kind, alert: _Alert) -> None:
+        self._waiting[kind] = alert.count_earlier(self._waiting.get(kind))
 
     def _is_due(self, kind: _Kind, now: datetime) -> bool:
         return kind not in self._posted_at or now - self._posted_at[kind] >= self._time_between_repeats

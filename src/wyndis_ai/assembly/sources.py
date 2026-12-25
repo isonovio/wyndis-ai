@@ -22,7 +22,7 @@ def system_blocks_reader(
     config: Config, community: Community, channel: Channel, instructions_file: str
 ) -> Callable[[], list[str]]:
     """Reads them as they are at each call, so an edited prompt or a refreshed web page reaches the next request."""
-    return partial(sources(config).system_blocks, instructions_file, community, channel)
+    return partial(sources(config).system_blocks_of_channel, instructions_file, community, channel)
 
 
 def web_pages(communities: list[Community]) -> list[str]:

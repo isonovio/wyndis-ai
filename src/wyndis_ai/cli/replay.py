@@ -5,11 +5,12 @@ from typing import Annotated
 import typer
 
 from wyndis_ai.answer.prompt import Prompt, Question
-from wyndis_ai.assembly.answer import channel_prompt_composer
+from wyndis_ai.assembly.answer import community_prompt_composer
 from wyndis_ai.assembly.sources import web_mirror_service
 from wyndis_ai.cli.failures import a_failure_ends_the_command
 from wyndis_ai.cli.options import ConfigFile
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
+from wyndis_ai.client.stream_watch import StreamState
 from wyndis_ai.config import Config, load_config
 from wyndis_ai.core.community import Community
 from wyndis_ai.core.twitch_user import TwitchUser
@@ -29,9 +30,10 @@ def replay(
         config = load_config(config_file)
         community, channel = config.channel(channel_name)
         user = TwitchUser(asker_id, asker.lower(), asker)
-        asked = Question(user, question, _parse_moment(at, community.zone_info))
+        asked = Question(channel, user, question, _parse_moment(at, community.zone_info))
         asyncio.run(_fetch_missing_web_pages(config, community))
-        prompt = channel_prompt_composer(config, community, channel).compose(asked, stream_state="unknown")
+        stream_states: dict[str, StreamState] = {one.twitch_login: "unknown" for one in community.channels}
+        prompt = community_prompt_composer(config, community).compose(asked, stream_states)
         typer.echo(_format_prompt(prompt))
         if send:
             typer.echo(_format_claude_response(_send_to_claude(config, prompt)))

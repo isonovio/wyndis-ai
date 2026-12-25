@@ -4,9 +4,10 @@ from datetime import timedelta
 from pathlib import Path
 
 from chat_samples import VIEWER1, VIEWER9, chat_line, chat_message_at, deletion_at, deletion_line, minute_after_start
-from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
+from wyndis_ai.answer.community_prompt import ChannelSegments, CommunityPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import Prompt, Question
+from wyndis_ai.client.stream_watch import StreamState
 from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.journal.segments import Segment, Segments
@@ -19,9 +20,12 @@ from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.folder import State
 
 _ARCHIVE = "https://archive.example/summary.txt"
+_ALICE = Channel("alice", "https://www.twitch.tv/alice_tv")
+_BOB = Channel("bob", "https://www.twitch.tv/bob_tv")
+_STREAM_STATES: dict[str, StreamState] = {"alice_tv": "offline", "bob_tv": "offline"}
 
 
-class ChannelPromptComposerTests(unittest.TestCase):
+class CommunityPromptComposerTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -29,24 +33,27 @@ class ChannelPromptComposerTests(unittest.TestCase):
         (state.root / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (state.root / "shared.md").write_text("SHARED NOTES\n", "utf-8")
         (state.root / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
-        channel = Channel("alice", "https://www.twitch.tv/alice_tv")
-        community = Community("friends", [channel], ["shared.md", "alice.md"], "Europe/Amsterdam", [_ARCHIVE])
+        community = Community("friends", [_ALICE, _BOB], ["shared.md", "alice.md"], "Europe/Amsterdam", [_ARCHIVE])
         self.segments = Segments(state.folder("chat"), parse_chat_line)
         self.speech_segments = Segments(state.folder("speech"), SpeechEntry.parse)
+        self.segments_of_bob = Segments(state.folder("chat-of-bob"), parse_chat_line)
+        speech_of_bob = Segments(state.folder("speech-of-bob"), SpeechEntry.parse)
         self.notes = Notes(state.folder("notes"), community.zone_info, 1000)
         self.web_mirror = WebMirror(state.folder("web-mirror"))
-        self.composer = ChannelPromptComposer(
+        self.composer = CommunityPromptComposer(
             config=AnswerConfig("instructions.md"),
             community=community,
-            channel=channel,
-            chat_segments=self.segments,
-            speech_segments=self.speech_segments,
+            channel_segments=[
+                ChannelSegments(_ALICE, self.segments, self.speech_segments),
+                ChannelSegments(_BOB, self.segments_of_bob, speech_of_bob),
+            ],
             notes=self.notes,
             sources=Sources(state, self.web_mirror),
         )
 
-    def compose_at(self, minute: int) -> Prompt:
-        return self.composer.compose(Question(VIEWER9, "what map is this?", minute_after_start(minute)), "offline")
+    def compose_at(self, minute: int, channel: Channel = _ALICE) -> Prompt:
+        question = Question(channel, VIEWER9, "what map is this?", minute_after_start(minute))
+        return self.composer.compose(question, _STREAM_STATES)
 
     def append_chat(self, segment: Segment[ChatEntry], minute: int, text: str) -> None:
         with segment.file.open("ab") as chat:
@@ -56,14 +63,14 @@ class ChannelPromptComposerTests(unittest.TestCase):
         with segment.file.open("ab") as speech:
             speech.write(SpeechEntry(minute_after_start(minute) + timedelta(seconds=30), text).to_line())
 
-    def test_reads_the_channel_files_and_chat_up_to_the_time_of_the_question(self) -> None:
+    def test_reads_the_community_s_files_and_chat_up_to_the_time_of_the_question(self) -> None:
         self.segments.record_digest_of(self.segments.start_segment(minute_after_start(0)), "SUMMARY")
         current = self.segments.start_segment(minute_after_start(60))
         self.append_chat(current, 61, "early")
         self.append_chat(current, 90, "late")
         prompt = self.compose_at(70)
-        this_channel = "This is the channel twitch.tv/alice_tv. Its local time is Europe/Amsterdam."
-        self.assertEqual(prompt.system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES", this_channel])
+        its_channels = "Channels: twitch.tv/alice_tv, twitch.tv/bob_tv. Local time: Europe/Amsterdam."
+        self.assertEqual(prompt.system_blocks, ["INSTRUCTIONS", "SHARED NOTES", "CHANNEL NOTES", its_channels])
         digests, chat = prompt.context_blocks
         self.assertIn("SUMMARY", digests)
         self.assertIn("21:01:00 Viewer1: early", chat)
@@ -78,11 +85,36 @@ class ChannelPromptComposerTests(unittest.TestCase):
         self.append_speech(current, 61, "Hello chat.")
         self.append_speech(current, 90, "Good night.")
         speech_digests, chat_digests, chat_and_speech = self.compose_at(70).context_blocks
-        self.assertEqual(speech_digests, "<speech_digests>\nSTREAM\n</speech_digests>")
-        self.assertEqual(chat_digests, "<chat_digests>\nSUMMARY\n</chat_digests>")
+        self.assertEqual(speech_digests, '<speech_digests channel="twitch.tv/alice_tv">\nSTREAM\n</speech_digests>')
+        self.assertEqual(chat_digests, '<chat_digests channel="twitch.tv/alice_tv">\nSUMMARY\n</chat_digests>')
         lines = ["21:01 [speech] Hello chat.", "21:02:00 Viewer1: hi"]
-        expected = "\n".join(['<chat_and_speech date="2026-12-19">', *lines, "</chat_and_speech>"])
-        self.assertEqual(chat_and_speech, expected)
+        self.assertEqual(chat_and_speech.splitlines()[1:-1], lines)
+
+    def test_a_question_in_one_channel_sees_the_chat_of_every_channel(self) -> None:
+        self.append_chat(self.segments.start_segment(minute_after_start(0)), 1, "one")
+        self.append_chat(self.segments_of_bob.start_segment(minute_after_start(0)), 2, "two")
+        in_alice, in_bob = self.compose_at(5, _ALICE), self.compose_at(5, _BOB)
+        (chat,) = in_alice.context_blocks
+        opening = '<chat_and_speech channel="twitch.tv/{}" date="2026-12-19">'
+        of_alice = [opening.format("alice_tv"), "20:01:00 Viewer1: one", "</chat_and_speech>"]
+        of_bob = [opening.format("bob_tv"), "20:02:00 Viewer1: two", "</chat_and_speech>"]
+        self.assertEqual(chat.splitlines(), [*of_alice, *of_bob])
+        self.assertEqual(
+            (in_bob.system_blocks, in_bob.context_blocks), (in_alice.system_blocks, in_alice.context_blocks)
+        )
+
+    def test_a_question_in_one_channel_builds_on_the_blocks_of_a_question_in_another(self) -> None:
+        of_alice = self.segments.start_segment(minute_after_start(0))
+        of_bob = self.segments_of_bob.start_segment(minute_after_start(0))
+        self.append_chat(of_alice, 1, "one")
+        first = self.compose_at(5, _ALICE)
+        self.append_chat(of_bob, 6, "two")
+        second = self.compose_at(10, _BOB)
+        self.append_chat(of_alice, 11, "three")
+        third = self.compose_at(15, _ALICE)
+        self.assertEqual(second.context_blocks[:1], first.context_blocks)
+        self.assertEqual(third.context_blocks[:2], second.context_blocks)
+        self.assertEqual([len(prompt.context_blocks) for prompt in (first, second, third)], [1, 2, 3])
 
     def test_speech_and_chat_that_arrive_between_questions_form_one_new_block(self) -> None:
         chat = self.segments.start_segment(minute_after_start(0))
@@ -206,7 +238,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
             "</community_notes>"
         )
         self.assertEqual(notes, expected)
-        self.assertTrue(digests.startswith("<chat_digests>") and chat.startswith("<chat_and_speech"))
+        self.assertTrue(digests.startswith("<chat_digests") and chat.startswith("<chat_and_speech"))
 
     def test_the_asker_is_matched_to_their_notes_by_id_and_never_by_name(self) -> None:
         self.write_notes()
@@ -216,17 +248,16 @@ class ChannelPromptComposerTests(unittest.TestCase):
         )
         for asker, heading in ((renamed, "viewer viewer1"), (under_an_old_login, "none")):
             with self.subTest(asker=asker):
-                question = Question(asker, "where am I from?", minute_after_start(5))
-                lines = self.composer.compose(question, "offline").question_block.split("\n")
-                self.assertEqual(lines[2], f"Community notes about the asker: {heading}")
+                question = Question(_ALICE, asker, "where am I from?", minute_after_start(5))
+                lines = self.composer.compose(question, _STREAM_STATES).question_block.split("\n")
+                self.assertEqual(lines[4], f"Community notes about the asker: {heading}")
 
     def test_the_context_is_the_same_whoever_asks(self) -> None:
         self.append_chat(self.segments.start_segment(minute_after_start(0)), 1, "hi")
         self.write_notes()
         asked_at = minute_after_start(5)
-        by_one = self.composer.compose(Question(VIEWER1, "where am I from?", asked_at), "offline")
-        by_another = self.composer.compose(
-            Question(TwitchUser("200000008", "viewer8", "Viewer8"), "what map is this?", asked_at), "offline"
-        )
+        by_one = self.composer.compose(Question(_ALICE, VIEWER1, "where am I from?", asked_at), _STREAM_STATES)
+        viewer8 = TwitchUser("200000008", "viewer8", "Viewer8")
+        by_another = self.composer.compose(Question(_ALICE, viewer8, "what map is this?", asked_at), _STREAM_STATES)
         self.assertEqual(by_another.context_blocks, by_one.context_blocks)
         self.assertEqual(len(by_one.context_blocks), 2)

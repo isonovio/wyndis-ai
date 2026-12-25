@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 import httpx2
 
-from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
+from wyndis_ai.answer.community_prompt import ChannelSegments, CommunityPromptComposer
 from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.assembly.sources import sources
 from wyndis_ai.assembly.state import answer_log, chat_segments, notes, speech_segments
@@ -12,7 +12,7 @@ from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot
 from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.config import Config
-from wyndis_ai.core.community import Channel, Community
+from wyndis_ai.core.community import Community
 from wyndis_ai.server.ask import ask_route
 from wyndis_ai.server.http import create_app, keep_serving
 
@@ -26,13 +26,16 @@ async def nightbot() -> AsyncGenerator[Nightbot]:
         yield Nightbot(http)
 
 
-def channel_prompt_composer(config: Config, community: Community, channel: Channel) -> ChannelPromptComposer:
-    return ChannelPromptComposer(
+def community_prompt_composer(config: Config, community: Community) -> CommunityPromptComposer:
+    return CommunityPromptComposer(
         config=config.answer,
         community=community,
-        channel=channel,
-        chat_segments=chat_segments(config, community, channel),
-        speech_segments=speech_segments(config, community, channel),
+        channel_segments=[
+            ChannelSegments(
+                channel, chat_segments(config, community, channel), speech_segments(config, community, channel)
+            )
+            for channel in community.channels
+        ],
         notes=notes(config, community),
         sources=sources(config),
     )
@@ -41,16 +44,15 @@ def channel_prompt_composer(config: Config, community: Community, channel: Chann
 def answer_service(
     config: Config,
     community: Community,
-    channel: Channel,
-    stream_watch: StreamWatch,
+    stream_watches: list[StreamWatch],
     claude: Claude,
     cache_keeper: CacheKeeper,
     nightbot: Nightbot,
 ) -> AnswerService:
     return AnswerService(
-        channel=channel,
-        stream_watch=stream_watch,
-        prompt_composer=channel_prompt_composer(config, community, channel),
+        community=community,
+        stream_watches=stream_watches,
+        prompt_composer=community_prompt_composer(config, community),
         claude=claude,
         cache_keeper=cache_keeper,
         nightbot=nightbot,

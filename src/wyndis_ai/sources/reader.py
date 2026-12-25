@@ -20,7 +20,7 @@ class Sources:
     def texts(self, sources: list[str]) -> list[str]:
         return list(self.read(sources).values())
 
-    def system_blocks(self, instructions_file: str, community: Community, channel: Channel) -> list[str]:
+    def system_blocks_of_channel(self, instructions_file: str, community: Community, channel: Channel) -> list[str]:
         """
         {instructions}
         ---
@@ -30,10 +30,22 @@ class Sources:
         ---
         This is the channel twitch.tv/{login}. Its local time is {timezone}.
         """
-        return [
-            *self.texts([instructions_file, *community.knowledge_files]),
-            f"This is the channel twitch.tv/{channel.twitch_login}. Its local time is {community.timezone}.",
-        ]
+        this_channel = f"This is the channel {channel.address}. Its local time is {community.timezone}."
+        return [*self.texts([instructions_file, *community.knowledge_files]), this_channel]
+
+    def system_blocks_of_community(self, instructions_file: str, community: Community) -> list[str]:
+        """
+        {instructions}
+        ---
+        {knowledge text}
+        ---
+        …
+        ---
+        Channels: twitch.tv/{login}, …. Local time: {timezone}.
+        """
+        addresses = ", ".join(channel.address for channel in community.channels)
+        its_channels = f"Channels: {addresses}. Local time: {community.timezone}."
+        return [*self.texts([instructions_file, *community.knowledge_files]), its_channels]
 
     def _read(self, source: str) -> str:
         if is_web_address(source):

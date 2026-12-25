@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import msgspec
 
 from chat_samples import VIEWER1, VIEWER9, chat_line
-from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
+from wyndis_ai.answer.community_prompt import ChannelSegments, CommunityPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.log import AnswerLog, AnswerRecord, ModelResponse
 from wyndis_ai.answer.service import AnswerService
@@ -44,16 +44,16 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         state = State(Path(temp.name))
         (state.root / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (state.root / "alice.md").write_text("Sister streams at twitch.tv/bob.", "utf-8")
-        channel = Channel("alice", "https://www.twitch.tv/alice_tv")
+        self.alice = Channel("alice", "https://www.twitch.tv/alice_tv")
+        community = Community("friends", [self.alice], ["alice.md"], reference_files=[_ARCHIVE])
         segments = Segments(state.folder("chat"), parse_chat_line)
         self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).file
         self.web_mirror = WebMirror(state.folder("web-mirror"))
-        prompt_composer = ChannelPromptComposer(
+        speech_segments = Segments(state.folder("speech"), SpeechEntry.parse)
+        prompt_composer = CommunityPromptComposer(
             config=AnswerConfig("instructions.md"),
-            community=Community("friends", [channel], ["alice.md"], reference_files=[_ARCHIVE]),
-            channel=channel,
-            chat_segments=segments,
-            speech_segments=Segments(state.folder("speech"), SpeechEntry.parse),
+            community=community,
+            channel_segments=[ChannelSegments(self.alice, segments, speech_segments)],
             notes=Notes(state.folder("notes"), UTC, 1000),
             sources=Sources(state, self.web_mirror),
         )
@@ -64,8 +64,8 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.cache_keeper = Mock(spec=CacheKeeper)
         self.stream_watch = StreamWatch("alice_tv", cast(Twitch, SimpleNamespace()))
         self.service = AnswerService(
-            channel=channel,
-            stream_watch=self.stream_watch,
+            community=community,
+            stream_watches=[self.stream_watch],
             prompt_composer=prompt_composer,
             claude=claude,
             cache_keeper=self.cache_keeper,
@@ -80,7 +80,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
             chat.write(chat_line(ChatMessage(microseconds, VIEWER1, text, text)))
 
     async def ask(self) -> None:
-        await self.service.answer(VIEWER9, "what map is this?", _RESPONSE_URL)
+        await self.service.answer(self.alice, VIEWER9, "what map is this?", _RESPONSE_URL)
 
     def records(self) -> list[AnswerRecord]:
         files = sorted(self.log.root.glob("*.jsonl")) if self.log.root.exists() else []
@@ -92,8 +92,8 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.ask()
         assert self.send_message.await_args
         sent = self.send_message.await_args.kwargs
-        this_channel = "This is the channel twitch.tv/alice_tv. Its local time is UTC."
-        self.assertEqual(sent["system_blocks"], ["INSTRUCTIONS", "Sister streams at twitch.tv/bob.", this_channel])
+        its_channels = "Channels: twitch.tv/alice_tv. Local time: UTC."
+        self.assertEqual(sent["system_blocks"], ["INSTRUCTIONS", "Sister streams at twitch.tv/bob.", its_channels])
         self.assertIn("Viewer1: gl today", sent["cached_user_blocks"][0])
         self.assertIn("Viewer9: what map is this?", sent["uncached_user_block"])
         self.post_chat_message.assert_awaited_once_with(_RESPONSE_URL, "me says: they are on Mirage, see")
@@ -103,7 +103,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.stream_watch.state = Stream("road to level 10", "Counter-Strike", datetime.now(UTC))
         await self.ask()
         before, after = [call.kwargs["uncached_user_block"] for call in self.send_message.await_args_list]
-        self.assertIn("Stream: unknown\n", before)
+        self.assertIn("Stream of twitch.tv/alice_tv: unknown\n", before)
         self.assertIn('category Counter-Strike, title "road to level 10"\n', after)
 
     async def test_links_from_the_system_blocks_may_be_posted(self) -> None:
@@ -176,11 +176,12 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.send_message.await_count, 3)
         self.assertEqual(len(self.records()), 3)
 
-    async def test_the_daily_limit_is_shared_with_the_services_of_other_channels(self) -> None:
+    async def test_the_daily_limit_is_shared_with_the_services_of_other_communities(self) -> None:
         for _ in range(3):
             await self.ask()
         bob = Channel("bob", "https://www.twitch.tv/bob_tv")
-        service_of_bob = replace(self.service, channel=bob, answer_log=AnswerLog(self.log.folder))
+        others = Community("others", [bob], ["bob.md"])
+        service_of_bob = replace(self.service, community=others, answer_log=AnswerLog(self.log.folder))
         with self.assertLogs("wyndis_ai.answer.service", "WARNING"):
-            await service_of_bob.answer(VIEWER9, "what map is this?", _RESPONSE_URL)
+            await service_of_bob.answer(bob, VIEWER9, "what map is this?", _RESPONSE_URL)
         self.assertEqual(self.send_message.await_count, 3)

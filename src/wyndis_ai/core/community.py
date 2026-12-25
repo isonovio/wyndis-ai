@@ -23,6 +23,11 @@ class Channel:
     def twitch_login(self) -> str:
         return self.url.rsplit("/", 1)[-1].casefold()
 
+    @property
+    def address(self) -> str:
+        """How a prompt names it."""
+        return f"twitch.tv/{self.twitch_login}"
+
 
 @dataclass(frozen=True)
 class Community:

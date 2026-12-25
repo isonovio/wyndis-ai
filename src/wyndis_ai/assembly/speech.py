@@ -1,4 +1,4 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
 import httpx2
@@ -44,11 +44,16 @@ def speech_capture(
 
 
 def speech_consolidator(
-    config: Config, community: Community, channel: Channel, capture: SpeechCapture, stream_watch: StreamWatch
+    config: Config,
+    community: Community,
+    channel: Channel,
+    capture: SpeechCapture,
+    stream_watch: StreamWatch,
+    community_is_offline: Callable[[], bool],
 ) -> Consolidator[SpeechEntry]:
     return Consolidator(
         segments=capture.segments,
-        closing_rule=closing_rule(config.speech, stream_watch),
+        closing_rule=closing_rule(config.speech, stream_watch, community_is_offline),
         capture=capture,
         memory=_speech_memory(config, community, channel),
         seconds_between_checks=config.speech.minutes_between_checks * 60,

@@ -39,8 +39,7 @@ async def assemble(config: Config) -> AsyncGenerator[Service]:
             for community in config.communities
         ]
         jobs = [job for community in communities for job in community.jobs()]
-        answer_services = [channel.answer_service for community in communities for channel in community.channels]
-        jobs.append(partial(keep_serving_answers, config, answer_services))
+        jobs.append(partial(keep_serving_answers, config, [community.answer_service for community in communities]))
         if web_pages(config.communities):
             jobs.append(partial(keep_mirroring_web_pages, config))
         if retention := retention_service(config):

@@ -6,8 +6,7 @@ from typing import cast
 from unittest.mock import patch
 
 from config_samples import CONFIG, write_config
-from wyndis_ai.assembly.channel import ChannelService, channel_service
-from wyndis_ai.assembly.state import notes
+from wyndis_ai.assembly.community import CommunityService, community_service
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.client.claude import ClaudeConfig
 from wyndis_ai.client.nightbot import Nightbot
@@ -34,30 +33,23 @@ effort = "max"
 """
 
 
-class ChannelServiceTests(unittest.TestCase):
+class CommunityServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.state_root = Path(temp.name)
 
-    def service_of(self, config_text: str) -> ChannelService:
+    def service_of(self, config_text: str) -> CommunityService:
         config = load_config(write_config(self.state_root, config_text))
-        community, channel = config.channel("alice")
+        (community,) = config.communities
         transcriber, nightbot = cast(Transcriber, SimpleNamespace()), cast(Nightbot, SimpleNamespace())
         with patch.dict("os.environ", {"HOME": str(self.state_root)}, clear=True):
-            return channel_service(
-                config,
-                community,
-                channel,
-                notes(config, community),
-                transcriber,
-                nightbot,
-                cast(Twitch, SimpleNamespace()),
-            )
+            return community_service(config, community, transcriber, nightbot, cast(Twitch, SimpleNamespace()))
 
     def test_each_service_asks_claude_with_the_settings_of_its_own_table(self) -> None:
         service = self.service_of(CONFIG + _CLAUDE_TABLES)
-        chat_memory, speech_memory = service.chat_consolidator.memory, service.speech_consolidator.memory
+        (channel,) = service.channels
+        chat_memory, speech_memory = channel.chat_consolidator.memory, channel.speech_consolidator.memory
         assert isinstance(chat_memory, ChatMemory)
         assert isinstance(speech_memory, SpeechMemory)
         self.assertEqual(chat_memory.claude_for_digests.config, ClaudeConfig("for-chat", "low"))

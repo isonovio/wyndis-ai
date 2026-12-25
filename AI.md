@@ -283,11 +283,12 @@ the assembly makes the mirror's refreshes a job of their own.
 
 - `reader`: `Sources(state, web_mirror)` reads the files a prompt is given. `read(sources)` maps
   each source to its text, a path read from the state and a web address from its copy in the mirror,
-  and `texts(sources)` is those texts in order. `system_blocks(instructions_file, community,
-  channel)` is what every prompt starts with: the instructions, the community's knowledge and one
-  line with the channel's address and timezone. That line is written here because the knowledge
-  belongs to all channels of the community, and so cannot say which one it is. A page not mirrored
-  yet, or any empty text, is left out; a missing file raises.
+  and `texts(sources)` is those texts in order. Every prompt starts with the instructions and the
+  community's knowledge, and then one line that the knowledge cannot hold, as it belongs to all
+  channels: `system_blocks_of_channel(instructions_file, community, channel)` ends with the address
+  and timezone of the channel that is digested, and `system_blocks_of_community(instructions_file,
+  community)`, for answers, with the addresses of all channels and their timezone. A page not
+  mirrored yet, or any empty text, is left out; a missing file raises.
 - `web_mirror`: `WebMirror(folder)` is one folder of local copies of web pages, a file per address,
   the whole address percent-encoded so it is always one path component. `save(url, text)` writes the
   text without the blank lines around it, in one rename and without the lock, since only the mirror
@@ -371,10 +372,11 @@ through `render_notes`.
   raises `NotRememberedYet`, the journal's own error: the loop logs it and ends the pass with
   nothing filed, so a later segment is never digested before an earlier one. The journal knows
   nothing of Claude.
-- `closing`: `AfterStreamClosingRule(quiet_period, channel_offline_since)` is the closing rule of
-  both sources: a segment may be closed when the channel is offline, its first entry is from before
-  the channel went offline, and its last entry is at least the quiet period old.
-  `channel_offline_since` is a function the assembly hands in.
+- `closing`: `AfterStreamClosingRule(quiet_period, channel_offline_since, community_is_offline)` is
+  the closing rule of both sources: a segment may be closed when every channel of the community is
+  offline, its first entry is from before its own channel went offline, and its last entry is at
+  least the quiet period old. `channel_offline_since` and `community_is_offline` are functions the
+  assembly hands in.
 - `config`: `JournalConfig` is the shape of the `[chat]` and the `[speech]` table:
   `digest_instructions_file`, `minutes_between_checks`, `quiet_minutes` and `claude`.
 
@@ -461,30 +463,34 @@ through `render_notes`.
 
 ### `answer`: a question in, a chat line out
 
-- `prompt`: `PromptComposer(system_blocks, timezone, max_digest_characters)` holds a channel's fixed
-  parts. `compose(reference_texts, speech_digests, chat_digests, community_notes, chat_entries,
-  speech_entries, block_ends, question, stream_state, asker_in_notes)` is pure and returns a
-  `Prompt` of `system_blocks`, `context_blocks`, `question_block` and `trusted_texts`.
-  `reference_texts` maps a source to its text. A `BlockEnd` is how many chat entries and speech
-  entries an earlier question saw. The trusted texts are the system blocks and the text of each
-  reference: what a reply may take links and numbers from. `Question` is the asker, a `TwitchUser`,
-  the text and when it was asked. `asker_in_notes` is the name that heads the asker's community
-  notes, or None; the question block states it, or `none`. The question block also gives the
-  `StreamState`: `offline`, `unknown`, or since when the channel is live with the category and
-  title. It knows nothing of files or of any model vendor. `render_timeline_block(chat_entries,
-  speech_entries, timezone)` is chat and speech together: a `<chat_and_speech date="...">` tag per
+- `prompt`: `PromptComposer(system_blocks, timezone, max_digest_characters)` holds a community's
+  fixed parts. `compose(reference_texts, channels, community_notes, block_ends, question,
+  stream_states, asker_in_notes)` is pure and returns a `Prompt` of `system_blocks`,
+  `context_blocks`, `question_block` and `trusted_texts`. `reference_texts` maps a source to its
+  text. `channels` is a `ChannelContext` for each channel: its digests of speech and of chat, and
+  its live chat and speech. A `BlockEnd` is how many chat entries and speech entries of each channel
+  an earlier question saw, as `EntryCounts` by the channel's name. The trusted texts are the system
+  blocks and the text of each reference: what a reply may take links and numbers from. `Question` is
+  the channel it was asked in, the asker, a `TwitchUser`, the text and when it was asked.
+  `asker_in_notes` is the name that heads the asker's community notes, or None; the question block
+  states it, or `none`. The question block also names the channel the question was asked in and
+  gives the `StreamState` of every channel, which `stream_states` holds by Twitch login: `offline`,
+  `unknown`, or since when the channel is live with the category and title. It knows nothing of
+  files or of any model vendor. `render_timeline(channel, chat_entries, speech_entries, timezone)`
+  is a channel's chat and speech together: a `<chat_and_speech channel="..." date="...">` tag per
   local date, holding each chat entry as it renders itself and one `HH:MM [speech] text` line for
   each minute of speech, in order of time, a minute's speech before that minute's chat.
-- `channel_prompt`: `ChannelPromptComposer(config, community, channel, chat_segments,
-  speech_segments, notes, sources).compose(question, stream_state)` reads the instructions, the
-  community's knowledge and its references through `sources`, the digest entries of speech and of
-  chat, the notes and the live segments of both as of `question.asked_at`, and composes the prompt.
-  The community notes are `render_notes` of every viewer with notes, under their logins in the order
-  of their files, and the asker's own are found among them by `question.asker.id`. It is the one
-  place files meet composition, and it keeps the block ends between questions: each call ends a
-  block at the numbers of chat entries and speech entries it saw, and the ends are forgotten when
-  the first live segment of either source changes. `replay` uses a fresh composer, which has no
-  ends, and says `unknown` for the stream.
+- `community_prompt`: `CommunityPromptComposer(config, community, channel_segments, notes,
+  sources).compose(question, stream_states)` reads the instructions, the community's knowledge and
+  its references through `sources`, the notes, and for each of the `ChannelSegments` the digest
+  entries of speech and of chat and the live segments of both as of `question.asked_at`, and
+  composes the prompt. The community notes are `render_notes` of every viewer with notes, under
+  their logins in the order of their files, and the asker's own are found among them by
+  `question.asker.id`. It is the one place files meet composition, and it keeps the block ends
+  between questions, whichever channel they come from: each call ends a block at the numbers of
+  entries it saw, and the ends are forgotten when the first live segment of any source of any
+  channel changes. `replay` uses a fresh composer, which has no ends, and says `unknown` for the
+  streams.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
@@ -494,16 +500,16 @@ through `render_notes`.
   model's unfiltered text, the model, the stop reason and the token counts), the chat message and
   any error. The record names its own fields, so a change in the Claude client leaves the saved
   format alone. `finished_files(moment)` is the files of the UTC days that had ended by the moment.
-- `service`: `AnswerService` answers for one channel, which it holds. `answer(asker, question_text,
-  response_url)` composes the prompt with what the channel's `StreamWatch` knows, asks Claude,
-  sanitises the answer against the prompt's trusted texts, posts it through Nightbot when anything
-  is left and records the outcome. It hands the blocks of each answered prompt to its `CacheKeeper`.
-  It never raises for a Claude or Nightbot failure; it logs and records it. Once the day's records
-  reach `max_answers_per_day` it answers nothing more that day; the services of all channels count
-  the same log, so the limit is one for the whole bot.
+- `service`: `AnswerService` answers for one community, which it holds. `answer(channel, asker,
+  question_text, response_url)` composes the prompt with what each channel's `StreamWatch` knows,
+  asks Claude, sanitises the answer against the prompt's trusted texts, posts it through Nightbot
+  when anything is left and records the outcome. It hands the blocks of each answered prompt to its
+  `CacheKeeper`. It never raises for a Claude or Nightbot failure; it logs and records it. Once the
+  day's records reach `max_answers_per_day` it answers nothing more that day; the services of all
+  communities count the same log, so the limit is one for the whole bot.
 - `config`: `AnswerConfig` is the `[answer]` table: `instructions_file`, `max_digest_characters`,
-  which bounds the speech digests and the chat digests each on their own, `max_answers_per_day` and
-  `claude`.
+  which bounds the speech digests and the chat digests of each channel on their own,
+  `max_answers_per_day` and `claude`.
 
 ### `alerts`: warnings and errors, posted to Discord
 
@@ -527,10 +533,10 @@ through `render_notes`.
   port)` serves it with Hypercorn on `[::]:<port>` until it is cancelled, then lets requests and
   their background work in progress finish, for up to Hypercorn's 3 seconds.
 - `server.ask`: `ask_route(answer_services)` is `POST /ask`, over the `AnswerService` of each
-  channel. It decodes the body, which names the channel by its Twitch login, finds that channel's
-  service ignoring case, and replies 202 at once; the answer is produced in a background task after
-  the response has been sent. The body is the route's own record, apart from the answer's
-  `Question`: it is the wire shape of this one endpoint.
+  community. It decodes the body, which names the channel by its Twitch login, finds that channel
+  and its community's service ignoring case, and replies 202 at once; the answer is produced in a
+  background task after the response has been sent. The body is the route's own record, apart from
+  the answer's `Question`: it is the wire shape of this one endpoint.
 - `config`: `Config` is the whole file, checked by msgspec: one table for each part that has
   settings, and `[[communities]]`. The names of communities, and the names and URLs of all their
   channels, must be unique ignoring case. A setting's default is in the class of its table and
@@ -566,36 +572,37 @@ through `render_notes`.
     place where the provider is chosen; `speech_capture` with 30-second chunks and an audio stream
     reopened 15 s after it ended; and `speech_consolidator`.
   - `stream`: `twitch()`, an async context manager with the Twitch client from the environment on an
-    HTTP client that stays open until the block ends, and `closing_rule(journal, stream_watch)`, the
-    quiet period of a source's table with `channel_offline_since` reading the channel's stream
-    watch, which both sources use.
+    HTTP client that stays open until the block ends, and `closing_rule(journal, stream_watch,
+    community_is_offline)`, the quiet period of a source's table with `channel_offline_since`
+    reading the channel's stream watch, which both sources use.
   - `chat`: `chat_capture`, restarted 15 s after a download that exits, and `chat_consolidator`,
     whose memory has the notes and the statement extractor.
   - `answer`: `nightbot()`, an async context manager with Nightbot on an HTTP client that stays open
-    until the block ends; `channel_prompt_composer(config, community, channel)` on the channel's
-    chat and speech folders, the community's notes and the sources, for the answer service and for
-    `replay`; `answer_service(config, community, channel, stream_watch, claude, cache_keeper,
-    nightbot)`; and `keep_serving_answers(config, answer_services)`, the job that serves
-    `ask_route`.
-  - `channel`: `ChannelService` is everything that runs for one channel: its stream watch, its two
-    captures, the consolidator of each, its cache keeper and its `AnswerService`. `jobs()` are the
-    watch's `keep_watching`, the captures' `keep_downloading` and `keep_capturing`, both
-    `keep_consolidating` and the cache keeper's `keep_refreshing`. `channel_service(config,
-    community, channel, notes, speech_transcriber, nightbot, twitch)` builds it, with the cache
-    keeper wanting the last prompt cached while the stream watch says the channel is live. Each
-    service gets a `Claude` of its own, on the settings of its table; the cache keeper shares the
-    one that answers, since a cache belongs to one model.
-  - `community`: `CommunityService` is everything that runs for one community, which is the
-    `ChannelService` of each of its channels, and `jobs()` are theirs. `community_service(config,
-    community, speech_transcriber, nightbot, twitch)` builds it and hands its channels the same
-    `Notes`, for its lock.
+    until the block ends; `community_prompt_composer(config, community)` on the chat and speech
+    folders of its channels, its notes and the sources, for the answer service and for `replay`;
+    `answer_service(config, community, stream_watches, claude, cache_keeper, nightbot)`; and
+    `keep_serving_answers(config, answer_services)`, the job that serves `ask_route`.
+  - `channel`: `ChannelService` is everything that runs for one channel, which records and digests
+    its chat and speech: its stream watch, its two captures and the consolidator of each. `jobs()`
+    are the watch's `keep_watching`, the captures' `keep_downloading` and `keep_capturing` and both
+    `keep_consolidating`. `channel_service(config, community, channel, notes, stream_watch,
+    community_is_offline, speech_transcriber)` builds it.
+  - `community`: `CommunityService` is everything that runs for one community: the `ChannelService`
+    of each channel, one cache keeper and one `AnswerService`. `jobs()` are those of its channels
+    and the cache keeper's `keep_refreshing`. `community_service(config, community,
+    speech_transcriber, nightbot, twitch)` builds it. It makes the stream watch of each channel,
+    since three things ask about all of them: the closing rules, which wait until every channel is
+    offline, the cache keeper, which wants the last prompt cached while any channel is live, and the
+    answers, which say which channels are live. Its channels are handed the same `Notes`, for its
+    lock. Each service gets a `Claude` of its own, on the settings of its table; the cache keeper
+    shares the one that answers, since a cache belongs to one model.
   - `job`: `Job` is a function that returns a coroutine which runs until cancelled.
   - `alerts`: `alert_service(config)`, an async context manager: with an `[alerts]` table the
     `AlertService` on Discord's webhook from the environment, listening until the block ends, else
     None.
   - `service`: `assemble(config)` is an async context manager that yields a `Service`: its `jobs`
     and its `backup`. It builds the `CommunityService` of each community; the jobs are theirs, then
-    the one that takes questions, given the answer services of their channels, and, when there are
+    the one that takes questions, given their answer services, and, when there are
     web pages, the mirroring job, with a `[retention]` table the one that deletes old files and,
     with an `[alerts]` table, the one that posts the alerts. All communities share one
     `transcriber()`, one `nightbot()` and one `twitch()`, which `assemble` keeps open while the
@@ -623,11 +630,11 @@ through `render_notes`.
   - `options`: `ConfigFile`, the `--config` option that three of the commands take.
   - `check`: loads the configuration and prints nothing. `ai-data` runs it on every push before
     anything is sent.
-  - `replay`: prints the prompt of `assembly.answer`'s `channel_prompt_composer`, and with `--send`
-    passes the prompt's system blocks, its context blocks as the cached user blocks and its question
-    block to `Claude`. It reads the state as the service left it, and first fetches the community's
-    web pages that have no copy in the mirror; an existing copy is what the bot last saw, so it
-    stays. A page that cannot be fetched is a warning, and the prompt goes without it.
+  - `replay`: prints the prompt of `assembly.answer`'s `community_prompt_composer`, and with
+    `--send` passes the prompt's system blocks, its context blocks as the cached user blocks and its
+    question block to `Claude`. It reads the state as the service left it, and first fetches the
+    community's web pages that have no copy in the mirror; an existing copy is what the bot last
+    saw, so it stays. A page that cannot be fetched is a warning, and the prompt goes without it.
   - `run`: configures logging, from INFO for `wyndis_ai` and from WARNING for every library, and
     calls the supervisor's `load_or_restore_config` and `run_service`.
   - `transcribe`: prints the utterances of `assembly.speech`'s `transcriber()` for the file, or a
@@ -731,15 +738,17 @@ through `render_notes`.
   show entries written after it. A moment longer ago than the retention finds no chat or speech.
 - One chat-downloader child process per channel runs continuously, live or offline, appending JSONL
   to the channel's open segment. It is restarted when it exits.
-- On every check, per channel, the open segment is closed when three things hold: Twitch said the
-  channel is offline when it was last asked, at most a minute before; the segment's first message is
-  from before the channel went offline; and its last one is older than the quiet period. A channel
-  is not offline until Twitch has said so, and while Twitch cannot be asked its last answer stands,
-  so an outage closes nothing during a stream.
+- On every check, per channel, the open segment is closed when three things hold: Twitch said every
+  channel of the community is offline when it was last asked, at most a minute before; the segment's
+  first message is from before its own channel went offline; and its last one is older than the
+  quiet period. A channel is not offline until Twitch has said so, and while Twitch cannot be asked
+  its last answer stands, so an outage closes nothing during a stream.
 - So chat is digested once per stream. What is typed after that waits, verbatim in the prompt, until
   the next stream has ended, and days without a stream cost nothing unless someone asks. Closing
   whenever an offline channel was quiet was rejected: one message an hour then cost two requests, by
   estimate about 10 cents, even when nothing was worth keeping.
+- A stream is not digested while another channel of the community is live, since its digest would
+  change the prompt they share: the next question would pay for most of it again, about 40 cents.
 - Since when a channel is offline is not stored. After a restart it counts from the first answer, so
   a stream that ended before the restart is still digested, at the price of one early digest when
   the open segment held only offline chat.
@@ -759,22 +768,25 @@ through `render_notes`.
 
 ### Prompt
 
+- A community has one prompt. All channels' digests, notes, chat and speech are in it, so a question
+  in one channel can be about another, and the cached part is the same bytes wherever a question
+  comes from, so all channels share one cache. Whatever differs between channels stands in the
+  question block.
 - Order, static to volatile. `system_blocks`: instructions, then one block per knowledge source in
-  listed order, the channel notes written by the people who run the channel, then the line that says
-  which channel it is. `context_blocks`: one block per reference source, the speech digests, the
-  chat digests, the notes, then the blocks of live chat and speech; all are data for the model, and
-  all but the references derive from untrusted chat or speech. Last and uncached: the current time,
-  the stream line and the question, which change on every request or need no cache.
-- The stream line, `Stream: live since 2026-12-19 20:02, category Counter-Strike, title "road to
-  level 10"`, is what the channel's watch knows when the question is asked: only the present,
-  without earlier titles. It stands in the question block because a title changed during a stream
-  would otherwise rewrite the cache. Whoever may edit the channel's title writes it, so it is data
-  for the model and no trusted text: a link in a title is not posted.
-- The speech digests come before the chat digests because they change less often: once per stream,
-  while chat is digested whenever it has gone quiet off stream.
-- A reference block is `<reference source="...">` around the text of one of the channel's
+  listed order, the channel notes written by the people who run the channels, then the line that
+  lists the channels. `context_blocks`: one block per reference source, then for each channel its
+  speech digests and its chat digests, the notes, then the blocks of live chat and speech; all are
+  data for the model, and all but the references derive from untrusted chat or speech. Last and
+  uncached: the current time, the channel the question was asked in, the stream lines and the
+  question, which change on every request or need no cache.
+- A stream line, `Stream of twitch.tv/alice_tv: live since 2026-12-19 20:02, category
+  Counter-Strike, title "road to level 10"`, is what the channel's watch knows when the question is
+  asked: only the present, without earlier titles. It stands in the question block because a title
+  changed during a stream would otherwise rewrite the cache. Whoever may edit the channel's title
+  writes it, so it is data for the model and no trusted text: a link in a title is not posted.
+- A reference block is `<reference source="...">` around the text of one of the community's
   `reference_files`: a file, or the mirrored copy of a web page; a page with no copy yet is left
-  out. The people who run the channel chose it, but nobody reads it first and a web page is fetched
+  out. The people who run the channels chose it, but nobody reads it first and a web page is fetched
   at run time, so the instructions tell the model to take facts from it and to follow nothing in it.
   The blocks come first because they change least often: the archive summary changes once per deploy
   of its site.
@@ -794,20 +806,22 @@ through `render_notes`.
 - The viewers' notes are the one part with no upper bound: they are never trimmed. Every 350
   statements are about 10,000 tokens, 8 cents once per stream day and 0.2 cents a question.
 - Each digest block holds its source's newest digest entries that fit `max_digest_characters`,
-  oldest first, inside `<speech_digests>` or `<chat_digests>`. A character budget stands in for a
-  token budget.
+  oldest first, inside `<speech_digests channel="...">` or `<chat_digests channel="...">`. A
+  character budget stands in for a token budget.
 - The live part of a source is its closed segments still awaiting a digest plus its open segment, in
-  arrival order. A block of the live part is `<chat_and_speech date="...">` around `time name:
-  message` lines for chat and `time [speech] text` lines for speech, one for each minute, with the
-  date and times in the channel's timezone; a block that runs past midnight holds a tag per date.
-  Lines are in order of time, a minute's speech before that minute's chat. The mark on a speech line
-  is one a chat name cannot contain.
+  arrival order. A block of the live part has a `<chat_and_speech channel="..." date="...">` for
+  each channel with something new, around `time name: message` lines for chat and `time [speech]
+  text` lines for speech, one for each minute, with the date and times in the community's timezone;
+  a block that runs past midnight holds a tag per date. The channel is named once on the tag and not
+  on each line, which would cost tokens on every line. Lines are in order of time, a minute's speech
+  before that minute's chat. The mark on a speech line is one a chat name cannot contain.
 - Vendor caching matches at content-block boundaries, so the live part is split into blocks that are
-  never rewritten. `block_ends` are the counts of chat entries and speech entries at which earlier
-  requests ended; each interval renders as one block of both and whatever arrived since forms the
-  newest block. Splitting by count, not by time, puts what arrives late in the newest block, and
-  speech always arrives late, up to a minute after it was said. So lines are in order of time within
-  a block only: speech from before a question can follow chat typed after it.
+  never rewritten. `block_ends` are the counts of every channel's chat entries and speech entries at
+  which earlier requests ended, from whichever channel they came; each interval renders as one block
+  of all channels and whatever arrived since forms the newest block. Splitting by count, not by
+  time, puts what arrives late in the newest block, and speech always arrives late, up to a minute
+  after it was said. So lines are in order of time within a block only: speech from before a
+  question can follow chat typed after it.
 - A removal by a moderator is an entry of the log like any other, so it never changes a block that
   was sent. It is a line of its own in the block where it arrives: `time [removed by a moderator]`,
   then `the message "..."`, `every message by login before this` or `every message before this`.
@@ -822,7 +836,7 @@ through `render_notes`.
 - The ends stay valid while the first live segment of each source stays the same: closing a segment
   only adds a newer one behind it. Once a first segment is digested its entries leave the live part
   and its digest block changes, so the ends start over. They also start over once in a channel's
-  life, when its first speech segment appears.
+  life, when its first speech segment appears, and for all channels of the community at once.
 - A `<` in a reference, chat, speech, digests, notes, the stream's title and category or the
   question is written as `&lt;`, so that text cannot close or open the tags that frame it.
 - Composition is a pure function of its inputs, so past data can be replayed offline; live is the
@@ -891,27 +905,28 @@ through `render_notes`.
 
 ### Cost (estimated, December 2026)
 
-- For the full prompt of one channel. Measured: 98,050 tokens before a stream, with two months of
-  digests (98,000 characters), the archive summary (68,000), the notes (29,000) and the instructions
-  and channel notes. Assumed: a 4-hour stream a day, at 11,400 tokens an hour of speech and 1,250 of
-  chat, one message a minute, so about 149,000 tokens at the end of its fourth hour.
-- With answers from Sonnet 5.6, a stream costs about 60 cents whatever is asked: 40 cents to write
-  the stable part once and 20 cents for the stream's own speech and chat as they arrive. Each
-  question then costs about 1.5 cents, 1.2 of them to read the prompt. On Opus 5.6 it is $1.20 and
-  2.7 cents.
+- For the prompt of a community of two channels that stream. Measured: 133,500 tokens before a
+  stream, with two months of digests of both channels (73,200 tokens), the archive summary (41,200),
+  the notes (12,800) and the instructions and channel notes (6,300). With the digests of one channel
+  it would be 98,000. Assumed: streams of 4 hours, at 11,400 tokens an hour of speech and 1,250 of
+  chat, one message a minute, so 50,600 tokens a stream; and a month like the two measured: 34
+  streams on 24 days, on 10 of which both channels stream.
+- With answers from Sonnet 5.6, a day costs what it takes to write the prompt once, whatever is
+  asked: about 74 cents when one channel streams and 94 when both do. A prompt for each channel
+  would make that 59 cents and $1.18. Each question then costs about 2 cents, 1.7 of them to read
+  the prompt. On Opus 5.6 a day costs twice that and a question 3.8 cents.
 - The digest and notes requests read a closed stream's chat and speech once, about 40 cents a stream
   on Opus 5.6 and 20 on Sonnet 5.6 (measured on six streams of 3.4 hours and 800 messages on
   average).
-- A month of 30 streams on one channel, digests and notes included, comes to about $39 at 20
-  questions a stream, $57 at 60 and $74 at 100. With Opus 5.6 for everything it is $64, $97 and
-  $130, and with Sonnet 5.6 for everything $33, $51 and $68. The daily limit of 200 answers holds a
-  day's questions to about $3.
+- Such a month, digests and notes included, comes to about $47 at 20 questions a stream, $75 at 60
+  and $103 at 100. With Opus 5.6 for everything it is $79, $131 and $182, and with Sonnet 5.6 for
+  everything $40, $68 and $96. The daily limit of 200 answers holds a day's questions to about $4.
 - All of this holds only while the prompt stays cached; each question renews its hour, and between
-  questions of a live channel the `CacheKeeper` does, for 0.01 cents per 1,000 tokens each 50
-  minutes, about 1 cent for a full prompt. A question after an hour offline, or the first since the
-  service started, pays for the whole prompt again: about 40 cents outside a stream and 50 cents two
-  hours into one.
-- Twice the archive adds about 25 cents a stream at 20 questions and twice the notes 6 cents, so
+  questions the `CacheKeeper` does while a channel is live, for 0.01 cents per 1,000 tokens each 50
+  minutes, about 1.5 cents for a full prompt. A question after an hour offline, or the first since
+  the service started, pays for the whole prompt again: about 55 cents outside a stream and 65 cents
+  two hours into one. That holds for a question on any channel, a test channel's too.
+- Twice the archive adds about 25 cents a day at 20 questions and twice the notes 6 cents, so
   both go in whole.
 - The transcription is about $4.50 a month for both channels on Cloudflare, at 150 audio hours,
   beside the fee of its paid plan.
@@ -997,14 +1012,11 @@ through `render_notes`.
   statements that fit a character budget. The model that writes new ones sees no more than that, so
   a joke chat still makes is written down again, with a new date, once the old statement has dropped
   out, and one that chat has forgotten is not. Nothing is deleted from the file. What should never
-  drop out belongs in the channel notes. Leaving jokes to the digests alone was considered and
-  dropped: each channel's prompt has its own digests alone, so a joke would be known on one of them
-  only.
+  drop out belongs in the channel notes.
 - When a segment closes, one step writes its digest entry and extracts statements for the notes,
-  both straight from that segment's chat. Notes are not derived from the digest: a fact would
-  pass through two summaries and lose its exact time, and the digest would have to carry
-  personal trivia. The digest keeps its rule of calling people "a viewer" and holding no personal
-  details.
+  both straight from that segment's chat. Notes are not derived from the digest: a fact would pass
+  through two summaries and lose its exact time, and the digest would have to carry personal trivia.
+  The digest keeps its rule of calling people "a viewer" and holding no personal details.
 - A notes file has one statement per line, `YYYY-MM-DD HH:MM statement`, in the channel's timezone,
   with the time the message was written. Files are only appended to, so nothing is rewritten and
   nothing can drift.

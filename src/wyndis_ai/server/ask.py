@@ -23,17 +23,22 @@ class _AskRequest(msgspec.Struct):
 
 def ask_route(answer_services: list[AnswerService]) -> Route:
     """`POST /ask` replies 202 at once and answers in a background task once the response is sent."""
-    services_by_twitch_login = {service.channel.twitch_login: service for service in answer_services}
+    by_twitch_login = {
+        channel.twitch_login: (channel, service)
+        for service in answer_services
+        for channel in service.community.channels
+    }
 
     async def ask(request: Request) -> Response:
         try:
             asked = msgspec.json.decode(await request.body(), type=_AskRequest)
         except msgspec.DecodeError as error:
             return PlainTextResponse(str(error), 400)
-        answer_service = services_by_twitch_login.get(asked.twitch_channel.casefold())
-        if answer_service is None:
+        twitch_login = asked.twitch_channel.casefold()
+        if twitch_login not in by_twitch_login:
             return PlainTextResponse(f"Unknown Twitch channel: {asked.twitch_channel}", 404)
-        answer = BackgroundTask(answer_service.answer, asked.asker, asked.question, asked.response_url)
+        channel, service = by_twitch_login[twitch_login]
+        answer = BackgroundTask(service.answer, channel, asked.asker, asked.question, asked.response_url)
         return Response(status_code=202, background=answer)
 
     return Route("/ask", ask, methods=["POST"])

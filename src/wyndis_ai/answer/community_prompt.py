@@ -3,7 +3,7 @@ from datetime import datetime
 from pathlib import Path
 
 from wyndis_ai.answer.config import AnswerConfig
-from wyndis_ai.answer.prompt import BlockEnd, Prompt, PromptComposer, Question
+from wyndis_ai.answer.prompt import BlockEnd, ChannelContext, Prompt, PromptComposer, Question
 from wyndis_ai.client.stream_watch import StreamState
 from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
@@ -18,46 +18,60 @@ def _entries_of[Entry: Timestamped](segments: list[Segment[Entry]], until: datet
     return [entry for segment in segments for entry in segment.entries(until)]
 
 
+@dataclass(frozen=True)
+class ChannelSegments:
+    channel: Channel
+    chat: Segments[ChatEntry]
+    speech: Segments[SpeechEntry]
+
+
 @dataclass
-class ChannelPromptComposer:
+class CommunityPromptComposer:
+    """Composes the prompts of a community, whose cached part is the same whichever channel a question comes from."""
+
     config: AnswerConfig
     community: Community
-    channel: Channel
-    chat_segments: Segments[ChatEntry]
-    speech_segments: Segments[SpeechEntry]
+    channel_segments: list[ChannelSegments]
     notes: Notes
     sources: Sources
     _first_live_files: list[Path] = field(default_factory=list[Path], init=False, repr=False)
     _block_ends: list[BlockEnd] = field(default_factory=list[BlockEnd], init=False, repr=False)
 
-    def compose(self, question: Question, stream_state: StreamState) -> Prompt:
-        live_chat = self.chat_segments.live_segments(question.asked_at)
-        live_speech = self.speech_segments.live_segments(question.asked_at)
-        chat_entries = _entries_of(live_chat, question.asked_at)
-        speech_entries = _entries_of(live_speech, question.asked_at)
-        self._forget_block_ends_unless_first_live_files_are(
-            [*(segment.file for segment in live_chat[:1]), *(segment.file for segment in live_speech[:1])]
-        )
+    def compose(self, question: Question, stream_states: dict[str, StreamState]) -> Prompt:
+        """`stream_states` has the state of every channel of the community by its Twitch login."""
+        channels: list[ChannelContext] = []
+        first_live_files: list[Path] = []
+        for segments in self.channel_segments:
+            live_chat = segments.chat.live_segments(question.asked_at)
+            live_speech = segments.speech.live_segments(question.asked_at)
+            first_live_files += [segment.file for segment in (*live_chat[:1], *live_speech[:1])]
+            channels.append(
+                ChannelContext(
+                    channel=segments.channel,
+                    speech_digests=segments.speech.digest_entries(),
+                    chat_digests=segments.chat.digest_entries(),
+                    chat_entries=_entries_of(live_chat, question.asked_at),
+                    speech_entries=_entries_of(live_speech, question.asked_at),
+                )
+            )
+        self._forget_block_ends_unless_first_live_files_are(first_live_files)
         viewers = {viewer.name: viewer for viewer in self.notes.viewers()}
         asker_in_notes = next((name for name, viewer in viewers.items() if viewer.id == question.asker.id), None)
         prompt = self._read_fixed_parts().compose(
             reference_texts=self.sources.read(self.community.reference_files),
-            speech_digests=self.speech_segments.digest_entries(),
-            chat_digests=self.chat_segments.digest_entries(),
+            channels=channels,
             community_notes=render_notes(self.notes, viewers),
-            chat_entries=chat_entries,
-            speech_entries=speech_entries,
             block_ends=self._block_ends,
             question=question,
-            stream_state=stream_state,
+            stream_states=stream_states,
             asker_in_notes=asker_in_notes,
         )
-        self._end_block_at(BlockEnd(len(chat_entries), len(speech_entries)))
+        self._end_block_at({context.channel.name: context.entry_counts for context in channels})
         return prompt
 
     def _read_fixed_parts(self) -> PromptComposer:
         return PromptComposer(
-            system_blocks=self.sources.system_blocks(self.config.instructions_file, self.community, self.channel),
+            system_blocks=self.sources.system_blocks_of_community(self.config.instructions_file, self.community),
             timezone=self.community.zone_info,
             max_digest_characters=self.config.max_digest_characters,
         )
@@ -68,5 +82,5 @@ class ChannelPromptComposer:
             self._block_ends = []
 
     def _end_block_at(self, end: BlockEnd) -> None:
-        if end != (self._block_ends[-1] if self._block_ends else BlockEnd(0, 0)):
+        if end not in self._block_ends[-1:]:
             self._block_ends.append(end)

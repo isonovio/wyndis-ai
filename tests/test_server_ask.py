@@ -8,7 +8,7 @@ import msgspec
 
 from chat_samples import VIEWER9
 from wyndis_ai.answer.service import AnswerService
-from wyndis_ai.core.community import Channel
+from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.server.ask import ask_route
 from wyndis_ai.server.http import create_app
 
@@ -27,11 +27,14 @@ def _question(**changes: Any) -> dict[str, Any]:
 
 class AskTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        channels = [Channel("alice", "https://www.twitch.tv/alice_tv"), Channel("bob", "https://www.twitch.tv/Bob_TV")]
-        self.answers = {channel.name: AsyncMock() for channel in channels}
+        self.alice, self.bob, carol = (
+            Channel(name, f"https://www.twitch.tv/{name}_TV") for name in ("alice", "bob", "carol")
+        )
+        friends, others = Community("friends", [self.alice, self.bob], ["f.md"]), Community("others", [carol], ["o.md"])
+        self.answers = {community.name: AsyncMock() for community in (friends, others)}
         services = [
-            cast(AnswerService, SimpleNamespace(channel=channel, answer=self.answers[channel.name]))
-            for channel in channels
+            cast(AnswerService, SimpleNamespace(community=community, answer=self.answers[community.name]))
+            for community in (friends, others)
         ]
         self.app = create_app([ask_route(services)])
 
@@ -44,20 +47,22 @@ class AskTests(unittest.IsolatedAsyncioTestCase):
         async with httpx2.AsyncClient(transport=transport, base_url="http://wyndis-ai") as http:
             return await http.request(method, "/ask", **content)
 
-    async def test_accepts_a_question_and_answers_it_for_the_channel_with_that_twitch_login(self) -> None:
+    async def test_accepts_a_question_and_has_the_community_of_the_channel_with_that_twitch_login_answer_it(
+        self,
+    ) -> None:
         response = await self.request("POST", json=_question())
         self.assertEqual((response.status_code, response.content), (202, b""))
-        self.answers["bob"].assert_awaited_once_with(VIEWER9, "what map?", _RESPONSE_URL)
-        self.answers["alice"].assert_not_awaited()
+        self.answers["friends"].assert_awaited_once_with(self.bob, VIEWER9, "what map?", _RESPONSE_URL)
+        self.answers["others"].assert_not_awaited()
 
     async def test_the_twitch_login_matches_whatever_the_case(self) -> None:
         response = await self.request("POST", json=_question(twitch_channel="ALICE_tv"))
         self.assertEqual(response.status_code, 202)
-        self.answers["alice"].assert_awaited_once_with(VIEWER9, "what map?", _RESPONSE_URL)
+        self.answers["friends"].assert_awaited_once_with(self.alice, VIEWER9, "what map?", _RESPONSE_URL)
 
     async def test_an_unknown_twitch_channel_is_not_found(self) -> None:
-        response = await self.request("POST", json=_question(twitch_channel="carol_tv"))
-        self.assertEqual((response.status_code, response.text), (404, "Unknown Twitch channel: carol_tv"))
+        response = await self.request("POST", json=_question(twitch_channel="dave_tv"))
+        self.assertEqual((response.status_code, response.text), (404, "Unknown Twitch channel: dave_tv"))
         self.assert_nothing_is_answered()
 
     async def test_a_body_that_is_not_a_question_is_a_bad_request(self) -> None:

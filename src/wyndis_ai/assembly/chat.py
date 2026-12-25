@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from wyndis_ai.assembly.sources import system_blocks_reader
 from wyndis_ai.assembly.state import chat_segments
 from wyndis_ai.assembly.stream import closing_rule
@@ -29,10 +31,11 @@ def chat_consolidator(
     capture: ChatCapture,
     notes: Notes,
     stream_watch: StreamWatch,
+    community_is_offline: Callable[[], bool],
 ) -> Consolidator[ChatEntry]:
     return Consolidator(
         segments=capture.segments,
-        closing_rule=closing_rule(config.chat, stream_watch),
+        closing_rule=closing_rule(config.chat, stream_watch, community_is_offline),
         capture=capture,
         memory=_chat_memory(config, community, channel, notes),
         seconds_between_checks=config.chat.minutes_between_checks * 60,

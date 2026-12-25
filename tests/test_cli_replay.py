@@ -17,7 +17,8 @@ from wyndis_ai.state.folder import State
 
 _ARCHIVE = "https://archive.example/summary.txt"
 
-_THIS_CHANNEL = "This is the channel twitch.tv/alice_tv. Its local time is Europe/Amsterdam."
+_ITS_CHANNELS = "Channels: twitch.tv/alice_tv. Local time: Europe/Amsterdam."
+_CHAT_AND_SPEECH = '<chat_and_speech channel="twitch.tv/alice_tv" date="2026-12-19">'
 
 
 class ReplayTests(unittest.TestCase):
@@ -42,9 +43,10 @@ class ReplayTests(unittest.TestCase):
         expected = (
             "=== system 1/3\nINSTRUCTIONS\n"
             "=== system 2/3\nKNOWLEDGE\n"
-            f"=== system 3/3\n{_THIS_CHANNEL}\n"
-            '=== context 1/1\n<chat_and_speech date="2026-12-19">\n20:01:00 Viewer1: early\n</chat_and_speech>\n'
-            "=== question\nCurrent time: 2026-12-19 20:10:00 CET\nStream: unknown\n"
+            f"=== system 3/3\n{_ITS_CHANNELS}\n"
+            f"=== context 1/1\n{_CHAT_AND_SPEECH}\n20:01:00 Viewer1: early\n</chat_and_speech>\n"
+            "=== question\nCurrent time: 2026-12-19 20:10:00 CET\nAsked in: twitch.tv/alice_tv\n"
+            "Stream of twitch.tv/alice_tv: unknown\n"
             "Community notes about the asker: none\n"
             "<question>\nViewer9: what map is this?\n</question>\n"
         )
@@ -57,8 +59,8 @@ class ReplayTests(unittest.TestCase):
         segments.start_segment(minute_after_start(0)).file.write_bytes(b"".join(entry.to_line() for entry in said))
         output = self.replay("--at", "2026-12-19T20:10").output
         lines = ["20:00 [speech] Hello chat.", "20:01:00 Viewer1: early", "20:02 [speech] Nice."]
-        chat_and_speech = "\n".join(['<chat_and_speech date="2026-12-19">', *lines, "</chat_and_speech>"])
-        speech_digests = "=== context 1/2\n<speech_digests>\nSTREAM\n</speech_digests>\n"
+        chat_and_speech = "\n".join([_CHAT_AND_SPEECH, *lines, "</chat_and_speech>"])
+        speech_digests = '=== context 1/2\n<speech_digests channel="twitch.tv/alice_tv">\nSTREAM\n</speech_digests>\n'
         self.assertIn(f"{speech_digests}=== context 2/2\n{chat_and_speech}\n", output)
 
     def test_prints_the_notes_as_a_context_block_before_the_chat(self) -> None:
@@ -122,7 +124,7 @@ class ReplayTests(unittest.TestCase):
         assert send_message.await_args
         (claude,), sent = send_message.await_args
         self.assertEqual(claude.config, ClaudeConfig("claude-sonnet-5-6", "low"))
-        self.assertEqual(sent["system_blocks"], ["INSTRUCTIONS", "KNOWLEDGE", _THIS_CHANNEL])
+        self.assertEqual(sent["system_blocks"], ["INSTRUCTIONS", "KNOWLEDGE", _ITS_CHANNELS])
         self.assertEqual(len(sent["cached_user_blocks"]), 1)
         self.assertIn("<question>", sent["uncached_user_block"])
 

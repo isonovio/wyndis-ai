@@ -8,7 +8,7 @@ import msgspec
 
 from chat_samples import VIEWER9
 from wyndis_ai.answer.service import AnswerService
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Channel
 from wyndis_ai.server.ask import ask_route
 from wyndis_ai.server.http import create_app
 
@@ -27,10 +27,7 @@ def _question(**changes: Any) -> dict[str, Any]:
 
 class AskTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        channels = [
-            Channel("alice", "https://www.twitch.tv/alice_tv", ["alice.md"]),
-            Channel("bob", "https://www.twitch.tv/Bob_TV", ["bob.md"]),
-        ]
+        channels = [Channel("alice", "https://www.twitch.tv/alice_tv"), Channel("bob", "https://www.twitch.tv/Bob_TV")]
         self.answers = {channel.name: AsyncMock() for channel in channels}
         services = [
             cast(AnswerService, SimpleNamespace(channel=channel, answer=self.answers[channel.name]))

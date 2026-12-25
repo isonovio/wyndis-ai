@@ -28,7 +28,7 @@ from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
 from wyndis_ai.client.twitch import Stream
 from wyndis_ai.config import Config
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.journal.segments import Segment, Segments
@@ -45,7 +45,7 @@ from wyndis_ai.supervisor import load_or_restore_config, run_service
 _RESPONSE_URL = "https://api.nightbot.tv/1/channel/send/TOKEN"
 _ARCHIVE = "https://archive.example/summary.txt"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-_PROMPT_FILES = ["alice.md", "bob.md", "chat-digest.md", "instructions.md", "notes.md", "speech-digest.md"]
+_PROMPT_FILES = ["chat-digest.md", "friends.md", "instructions.md", "notes.md", "speech-digest.md"]
 _KEEP_CONSOLIDATING = Consolidator[ChatMessage].keep_consolidating
 
 
@@ -65,11 +65,12 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.state.root.mkdir()
         for name in _PROMPT_FILES:
             self.state.file_of(name).write_text(name, "utf-8")
+        self.channels = [
+            Channel("alice", "https://www.twitch.tv/alice_tv"),
+            Channel("bob", "https://www.twitch.tv/bob_tv"),
+        ]
         self.config = Config(
-            channels=[
-                Channel("alice", "https://www.twitch.tv/alice_tv", ["alice.md"]),
-                Channel("bob", "https://www.twitch.tv/bob_tv", ["bob.md"]),
-            ],
+            communities=[Community("friends", self.channels, ["friends.md"])],
             chat=JournalConfig("chat-digest.md"),
             speech=JournalConfig("speech-digest.md"),
             notes=NotesConfig("notes.md"),
@@ -136,6 +137,8 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         return service
 
     async def test_runs_both_captures_and_consolidation_for_every_channel_and_answers_over_http(self) -> None:
+        others = Community("others", [Channel("carol", "https://www.twitch.tv/carol_tv")], ["friends.md"])
+        self.config = replace(self.config, communities=[others, *self.config.communities])
         service = await self.start()
         question = {
             "twitch_channel": "bob_tv",
@@ -147,7 +150,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             response = await http.post(f"http://[::1]:{self.config.server.port}/ask", json=question)
         self.assertEqual(response.status_code, 202)
         self.assertEqual(self.asked, [("bob", VIEWER9, "hi?", _RESPONSE_URL)])
-        self.assertEqual(sorted(self.started), ["chat"] * 2 + ["consolidation"] * 4 + ["speech"] * 2)
+        self.assertEqual(sorted(self.started), ["chat"] * 3 + ["consolidation"] * 6 + ["speech"] * 3)
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
 
@@ -170,14 +173,14 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(service, return_exceptions=True)
 
     def quiet_chat_of(self, channel: Channel) -> Segments[ChatEntry]:
-        segments = Segments(self.state.folder(f"chat/{channel.name}"), parse_chat_line)
+        segments = Segments(self.state.folder(f"chat/friends/{channel.name}"), parse_chat_line)
         an_hour_ago = (datetime.now(UTC) - timedelta(hours=1) - _EPOCH) // timedelta(microseconds=1)
         message = ChatMessage(an_hour_ago, VIEWER1, "13-9 gg", "message-1")
         segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(chat_line(message))
         return segments
 
     async def test_a_channel_s_quiet_chat_is_closed_only_while_that_channel_is_offline(self) -> None:
-        alice, bob = (self.quiet_chat_of(channel) for channel in self.config.channels)
+        alice, bob = (self.quiet_chat_of(channel) for channel in self.channels)
         self.config = replace(self.config, chat=replace(self.config.chat, minutes_between_checks=0.0001))
         remembered: list[Segment[ChatEntry]] = []
 
@@ -198,12 +201,10 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
 
-    async def test_a_fact_told_in_two_channels_that_share_notes_is_shown_to_the_second_one(self) -> None:
-        channels = [replace(channel, notes="friends") for channel in self.config.channels]
-        chat = replace(self.config.chat, minutes_between_checks=0.0001)
-        self.config = replace(self.config, channels=channels, chat=chat)
+    async def test_a_fact_told_in_two_channels_of_a_community_is_shown_to_the_second_one(self) -> None:
+        self.config = replace(self.config, chat=replace(self.config.chat, minutes_between_checks=0.0001))
         now = datetime.now(UTC)
-        first_told, _ = (self.quiet_chat_of(channel).before(now)[0].entries(now)[0].at for channel in channels)
+        first_told, _ = (self.quiet_chat_of(channel).before(now)[0].entries(now)[0].at for channel in self.channels)
         said_at = f"{first_told:%Y-%m-%d %H:%M}"
         fact = {"viewer": "Viewer1", "time": said_at, "statement": "comes from Peru"}
         requests: list[str] = []
@@ -234,13 +235,13 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(service, return_exceptions=True)
 
     def quiet_speech_of(self, channel: Channel) -> Segments[SpeechEntry]:
-        segments = Segments(self.state.folder(f"speech/{channel.name}"), SpeechEntry.parse)
+        segments = Segments(self.state.folder(f"speech/friends/{channel.name}"), SpeechEntry.parse)
         entry = SpeechEntry(datetime.now(UTC) - timedelta(hours=1), "That was the last game, good night.")
         segments.start_segment(datetime.now(UTC) - timedelta(hours=2)).file.write_bytes(entry.to_line())
         return segments
 
     async def test_a_channel_s_quiet_speech_is_closed_and_digested_only_while_that_channel_is_offline(self) -> None:
-        alice, bob = (self.quiet_speech_of(channel) for channel in self.config.channels)
+        alice, bob = (self.quiet_speech_of(channel) for channel in self.channels)
         self.config = replace(self.config, speech=replace(self.config.speech, minutes_between_checks=0.0001))
         send_message = AsyncMock(return_value=ClaudeResponse("Said good night.", "stand-in", "end_turn", 0, 0, 0, 0))
 
@@ -261,7 +262,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         send_message.assert_awaited_once()
         this_channel = "This is the channel twitch.tv/alice_tv. Its local time is UTC."
         system_blocks = send_message.await_args_list[0].kwargs["system_blocks"]
-        self.assertEqual(system_blocks, ["speech-digest.md", "alice.md", this_channel])
+        self.assertEqual(system_blocks, ["speech-digest.md", "friends.md", this_channel])
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
 
@@ -273,8 +274,9 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await is_listening(self.config.server.port))
 
     async def test_with_web_pages_among_the_sources_it_mirrors_each_one_once_at_the_start(self) -> None:
-        channels = [replace(channel, reference_files=[_ARCHIVE]) for channel in self.config.channels]
-        self.config = replace(self.config, channels=channels)
+        others = Community("others", [Channel("carol", "https://www.twitch.tv/carol_tv")], ["friends.md"])
+        communities = [replace(one, reference_files=[_ARCHIVE]) for one in (*self.config.communities, others)]
+        self.config = replace(self.config, communities=communities)
         fetch_text = AsyncMock(return_value="2026-12-19 Alpha 2-1 Beta\n")
         self.replace("wyndis_ai.client.web.Web.fetch_text", fetch_text)
         service = await self.start()
@@ -292,7 +294,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.config = replace(self.config, retention=RetentionConfig(days=30))
         today = datetime.now(UTC)
         long_ago, lately = today - timedelta(days=60), today - timedelta(days=31)
-        folders = [f"{source}/{name}" for source in ("chat", "speech") for name in ("alice", "bob")]
+        folders = [f"{source}/friends/{name}" for source in ("chat", "speech") for name in ("alice", "bob")]
         for folder in folders:
             segments = Segments(self.state.folder(folder), SpeechEntry.parse)
             old = segments.start_segment(long_ago)
@@ -409,14 +411,14 @@ class LoadOrRestoreConfigTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_disk_with_a_config_loads_it_without_the_backup(self) -> None:
         self.storage = ObjectStorage(cast(MemoryStore, None))
         config = await load_or_restore_config(self.config_file)
-        self.assertEqual((config.channels[0].name, config.state), ("alice", self.state))
+        self.assertEqual((config.communities[0].name, config.state), ("friends", self.state))
 
     async def test_an_empty_disk_gets_the_whole_state_back_first(self) -> None:
         backed_up = await self.back_up()
         shutil.rmtree(self.state.root)
         with self.assertLogs("wyndis_ai.supervisor", "WARNING"):
             config = await load_or_restore_config(self.config_file)
-        self.assertEqual(config.channels[0].name, "alice")
+        self.assertEqual(config.communities[0].name, "friends")
         self.assertEqual(self.state.paths(), backed_up)
 
     async def test_a_disk_on_which_a_restore_broke_off_after_the_config_gets_the_rest(self) -> None:

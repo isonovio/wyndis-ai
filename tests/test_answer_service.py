@@ -19,7 +19,7 @@ from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
 from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.client.twitch import Stream, Twitch
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage, parse_chat_line
@@ -44,12 +44,13 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
         state = State(Path(temp.name))
         (state.root / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (state.root / "alice.md").write_text("Sister streams at twitch.tv/bob.", "utf-8")
-        channel = Channel("alice", "https://www.twitch.tv/alice_tv", ["alice.md"], reference_files=[_ARCHIVE])
+        channel = Channel("alice", "https://www.twitch.tv/alice_tv")
         segments = Segments(state.folder("chat"), parse_chat_line)
         self.chat = segments.start_segment(datetime.now(UTC) - timedelta(hours=1)).file
         self.web_mirror = WebMirror(state.folder("web-mirror"))
         prompt_composer = ChannelPromptComposer(
             config=AnswerConfig("instructions.md"),
+            community=Community("friends", [channel], ["alice.md"], reference_files=[_ARCHIVE]),
             channel=channel,
             chat_segments=segments,
             speech_segments=Segments(state.folder("speech"), SpeechEntry.parse),
@@ -178,7 +179,7 @@ class AnswerServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_daily_limit_is_shared_with_the_services_of_other_channels(self) -> None:
         for _ in range(3):
             await self.ask()
-        bob = Channel("bob", "https://www.twitch.tv/bob_tv", ["bob.md"])
+        bob = Channel("bob", "https://www.twitch.tv/bob_tv")
         service_of_bob = replace(self.service, channel=bob, answer_log=AnswerLog(self.log.folder))
         with self.assertLogs("wyndis_ai.answer.service", "WARNING"):
             await service_of_bob.answer(VIEWER9, "what map is this?", _RESPONSE_URL)

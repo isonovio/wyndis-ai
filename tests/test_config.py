@@ -29,19 +29,26 @@ instructions_file = "prompts/notes.md"
 [answer]
 instructions_file = "prompts/instructions.md"
 """
-_ALICE = """
-[[channels]]
+_FRIENDS = """
+[[communities]]
+name = "friends"
+knowledge_files = ["prompts/shared.md", "prompts/friends.md"]
+
+[[communities.channels]]
 name = "alice"
 url = "https://www.twitch.tv/Alice_TV"
-knowledge_files = ["prompts/shared.md", "prompts/alice.md"]
-"""
-_BOB = """
-[[channels]]
+
+[[communities.channels]]
 name = "bob"
 url = "https://www.twitch.tv/bob_tv"
-knowledge_files = ["prompts/bob.md"]
 """
-_ONE_CHANNEL = _LAYERS + _ALICE
+_OTHERS = """
+[[communities]]
+name = "others"
+knowledge_files = ["prompts/others.md"]
+channels = [{ name = "carol", url = "https://www.twitch.tv/carol_tv" }]
+"""
+_ONE_COMMUNITY = _LAYERS + _FRIENDS
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -50,7 +57,7 @@ class LoadConfigTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name).resolve()
         (self.folder / "prompts").mkdir()
-        for name in ("chat-digest", "speech-digest", "notes", "instructions", "shared", "alice", "bob"):
+        for name in ("chat-digest", "speech-digest", "notes", "instructions", "shared", "friends", "others"):
             (self.folder / f"prompts/{name}.md").write_text(name, "utf-8")
 
     def load(self, text: str) -> Config:
@@ -59,30 +66,30 @@ class LoadConfigTests(unittest.TestCase):
         return load_config(file)
 
     def test_the_state_is_the_folder_of_the_config_file(self) -> None:
-        self.assertEqual(self.load(_ONE_CHANNEL).state, State(self.folder))
+        self.assertEqual(self.load(_ONE_COMMUNITY).state, State(self.folder))
 
     def test_rejects_a_configuration_that_names_a_file_the_state_lacks(self) -> None:
-        (self.folder / "prompts/alice.md").unlink()
-        with self.assertRaisesRegex(FileNotFoundError, "config.toml names files that .*: prompts/alice.md$"):
-            self.load(_ONE_CHANNEL)
+        (self.folder / "prompts/friends.md").unlink()
+        with self.assertRaisesRegex(FileNotFoundError, "config.toml names files that .*: prompts/friends.md$"):
+            self.load(_ONE_COMMUNITY)
         rules = 'reference_files = ["https://archive.example/rules.txt", "prompts/rules.md"]\n'
-        with self.assertRaisesRegex(FileNotFoundError, ": prompts/alice.md, prompts/rules.md$"):
-            self.load(_ONE_CHANNEL + rules)
+        with self.assertRaisesRegex(FileNotFoundError, ": prompts/friends.md, prompts/rules.md$"):
+            self.load(_ONE_COMMUNITY + _OTHERS + rules)
 
     def test_rejects_a_configuration_that_names_a_file_outside_the_state(self) -> None:
         for path in ("../notes.md", str(self.folder / "prompts/notes.md")):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "not a path of a file in the state"):
-                self.load(_ONE_CHANNEL.replace("prompts/notes.md", path))
+                self.load(_ONE_COMMUNITY.replace("prompts/notes.md", path))
 
     def test_defaults(self) -> None:
-        config = self.load(_ONE_CHANNEL)
+        config = self.load(_ONE_COMMUNITY)
         self.assertEqual(config.chat, JournalConfig("prompts/chat-digest.md", 60, 5, _OPUS))
         self.assertEqual(config.speech, JournalConfig("prompts/speech-digest.md", 60, 5, _OPUS))
         self.assertEqual(config.notes, NotesConfig("prompts/notes.md", 10_000, _OPUS))
         self.assertEqual(config.answer, AnswerConfig("prompts/instructions.md", 100_000, 200, _SONNET))
         self.assertEqual(config.server, ServerConfig(8080))
-        self.assertEqual(config.channels[0].timezone, "UTC")
-        self.assertEqual(config.channels[0].reference_files, [])
+        self.assertEqual(config.communities[0].timezone, "UTC")
+        self.assertEqual(config.communities[0].reference_files, [])
         self.assertEqual(config.web_mirror, WebMirrorConfig(60))
         self.assertIsNone(config.backup)
         self.assertIsNone(config.retention)
@@ -119,7 +126,7 @@ port = 9000
 [web_mirror]
 minutes_between_refreshes = 1440
 """
-        config = self.load(tables + _ALICE)
+        config = self.load(tables + _FRIENDS)
         haiku = ClaudeConfig("claude-haiku-5-5", "medium")
         self.assertEqual(config.chat, JournalConfig("prompts/chat-digest.md", 30, 2.5))
         self.assertEqual(config.speech, JournalConfig("prompts/speech-digest.md", 15, 10))
@@ -129,24 +136,26 @@ minutes_between_refreshes = 1440
         self.assertEqual(config.web_mirror, WebMirrorConfig(1440))
 
     def test_an_alerts_table_turns_the_alerts_on(self) -> None:
-        self.assertEqual(self.load(_ONE_CHANNEL + "[alerts]\n").alerts, AlertsConfig(60))
-        config = self.load(_ONE_CHANNEL + "[alerts]\nminutes_between_repeats = 0.5\n")
+        self.assertEqual(self.load(_ONE_COMMUNITY + "[alerts]\n").alerts, AlertsConfig(60))
+        config = self.load(_ONE_COMMUNITY + "[alerts]\nminutes_between_repeats = 0.5\n")
         self.assertEqual(config.alerts, AlertsConfig(0.5))
 
     def test_a_backup_table_turns_the_backup_on(self) -> None:
-        self.assertEqual(self.load(_ONE_CHANNEL + "[backup]\n").backup, BackupConfig(5))
-        config = self.load(_ONE_CHANNEL + "[backup]\nminutes_between_uploads = 0.5\n")
+        self.assertEqual(self.load(_ONE_COMMUNITY + "[backup]\n").backup, BackupConfig(5))
+        config = self.load(_ONE_COMMUNITY + "[backup]\nminutes_between_uploads = 0.5\n")
         self.assertEqual(config.backup, BackupConfig(0.5))
 
     def test_a_retention_table_turns_the_retention_on(self) -> None:
-        self.assertEqual(self.load(_ONE_CHANNEL + "[retention]\n").retention, RetentionConfig(30))
-        self.assertEqual(self.load(_ONE_CHANNEL + "[retention]\ndays = 7\n").retention, RetentionConfig(7))
+        self.assertEqual(self.load(_ONE_COMMUNITY + "[retention]\n").retention, RetentionConfig(30))
+        self.assertEqual(self.load(_ONE_COMMUNITY + "[retention]\ndays = 7\n").retention, RetentionConfig(7))
 
-    def test_channel_finds_by_name(self) -> None:
-        config = self.load(_ONE_CHANNEL)
-        self.assertIs(config.channel("alice"), config.channels[0])
-        with self.assertRaisesRegex(ValueError, "Unknown channel: bob"):
-            config.channel("bob")
+    def test_finds_a_channel_and_its_community_by_the_name_of_the_channel(self) -> None:
+        config = self.load(_ONE_COMMUNITY + _OTHERS)
+        friends, others = config.communities
+        self.assertEqual(config.channel("bob"), (friends, friends.channels[1]))
+        self.assertEqual(config.channel("carol"), (others, others.channels[0]))
+        with self.assertRaisesRegex(ValueError, "Unknown channel: friends"):
+            config.channel("friends")
 
     def test_rejects_a_configuration_without_a_required_table(self) -> None:
         chat, speech, notes = (
@@ -154,9 +163,9 @@ minutes_between_refreshes = 1440
             '[speech]\ndigest_instructions_file = "prompts/speech-digest.md"\n',
             '[notes]\ninstructions_file = "prompts/notes.md"\n',
         )
-        for table in (chat, speech, notes, "[answer]\n", _ALICE):
+        for table in (chat, speech, notes, "[answer]\n", _FRIENDS):
             with self.subTest(table=table), self.assertRaises(ValueError):
-                self.load(_ONE_CHANNEL.replace(table, ""))
+                self.load(_ONE_COMMUNITY.replace(table, ""))
 
     def test_rejects_settings_out_of_range(self) -> None:
         for table, setting in (
@@ -169,31 +178,25 @@ minutes_between_refreshes = 1440
             ("[answer]", "max_answers_per_day = -1"),
         ):
             with self.subTest(setting=setting), self.assertRaises(ValueError):
-                self.load(_ONE_CHANNEL.replace(table, f"{table}\n{setting}"))
+                self.load(_ONE_COMMUNITY.replace(table, f"{table}\n{setting}"))
         backup, web_mirror = "[backup]\nminutes_between_uploads = 0\n", "[web_mirror]\nminutes_between_refreshes = 0\n"
         server = ("[server]\nport = 0\n", "[server]\nport = 70000\n")
         alerts, retention = "[alerts]\nminutes_between_repeats = 0\n", "[retention]\ndays = 0\n"
         for table in (*server, backup, web_mirror, alerts, retention):
             with self.subTest(table=table), self.assertRaises(ValueError):
-                self.load(table + _ONE_CHANNEL)
+                self.load(table + _ONE_COMMUNITY)
 
     def test_a_claude_table_must_name_a_model_and_a_known_effort(self) -> None:
         for owner in ("chat", "speech", "notes", "answer"):
             for settings in ('effort = "low"', 'model = "claude-opus-5-6"\neffort = "extreme"'):
                 with self.subTest(owner=owner, settings=settings), self.assertRaises(ValueError):
-                    self.load(f"{_ONE_CHANNEL}[{owner}.claude]\n{settings}\n")
+                    self.load(f"{_ONE_COMMUNITY}[{owner}.claude]\n{settings}\n")
 
-    def test_channels_may_share_notes_when_their_timezones_are_the_same(self) -> None:
-        alice, bob = f'{_ALICE}notes = "twins"\n', f'{_BOB}notes = "twins"\n'
-        config = self.load(_LAYERS + alice + bob)
-        self.assertEqual([channel.notes_name for channel in config.channels], ["twins", "twins"])
-        with self.assertRaisesRegex(ValueError, "Channels that share notes must have the same timezone: twins"):
-            self.load(f'{_LAYERS}{alice}{bob}timezone = "Europe/Amsterdam"\n')
-
-    def test_rejects_channel_names_that_differ_only_by_case(self) -> None:
-        with self.assertRaisesRegex(ValueError, "Channel names must be unique"):
-            self.load(_ONE_CHANNEL + _BOB.replace('"bob"', '"Alice"'))
-
-    def test_rejects_channel_urls_that_differ_only_by_case(self) -> None:
-        with self.assertRaisesRegex(ValueError, "Channel URLs must be unique"):
-            self.load(_ONE_CHANNEL + _BOB.replace("bob_tv", "alice_tv"))
+    def test_rejects_names_and_urls_that_differ_only_by_case(self) -> None:
+        for name, same, message in (
+            ('"others"', '"Friends"', "Community names must be unique"),
+            ('"carol"', '"Alice"', "Channel names must be unique"),
+            ("carol_tv", "alice_tv", "Channel URLs must be unique"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                self.load(_ONE_COMMUNITY + _OTHERS.replace(name, same))

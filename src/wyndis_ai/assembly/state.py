@@ -3,7 +3,7 @@ from datetime import timedelta
 from wyndis_ai.answer.log import AnswerLog
 from wyndis_ai.client.object_storage import ObjectStorage
 from wyndis_ai.config import Config
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.journal.segments import Segments
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatEntry, parse_chat_line
@@ -16,18 +16,18 @@ from wyndis_ai.state.folder import State
 from wyndis_ai.state.retention.service import RetentionService
 
 
-def chat_segments(config: Config, channel: Channel) -> Segments[ChatEntry]:
-    return Segments(config.state.folder(f"chat/{channel.name}"), parse_chat_line)
+def chat_segments(config: Config, community: Community, channel: Channel) -> Segments[ChatEntry]:
+    return Segments(config.state.folder(f"chat/{community.name}/{channel.name}"), parse_chat_line)
 
 
-def speech_segments(config: Config, channel: Channel) -> Segments[SpeechEntry]:
-    return Segments(config.state.folder(f"speech/{channel.name}"), SpeechEntry.parse)
+def speech_segments(config: Config, community: Community, channel: Channel) -> Segments[SpeechEntry]:
+    return Segments(config.state.folder(f"speech/{community.name}/{channel.name}"), SpeechEntry.parse)
 
 
-def notes(config: Config, channel: Channel) -> Notes:
+def notes(config: Config, community: Community) -> Notes:
     return Notes(
-        folder=config.state.folder(f"notes/{channel.notes_name}"),
-        timezone=channel.zone_info,
+        folder=config.state.folder(f"notes/{community.name}"),
+        timezone=community.zone_info,
         max_community_characters=config.notes.max_community_characters,
     )
 
@@ -55,6 +55,6 @@ def retention_service(config: Config) -> RetentionService | None:
     """With a `[retention]` table, what deletes old chat and speech of every channel and old answers."""
     if config.retention is None:
         return None
-    chat = [chat_segments(config, channel) for channel in config.channels]
-    speech = [speech_segments(config, channel) for channel in config.channels]
+    chat = [chat_segments(config, community, channel) for community, channel in config.channels()]
+    speech = [speech_segments(config, community, channel) for community, channel in config.channels()]
     return RetentionService(config.state, [*chat, *speech, answer_log(config)], timedelta(days=config.retention.days))

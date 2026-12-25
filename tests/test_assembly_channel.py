@@ -42,11 +42,17 @@ class ChannelServiceTests(unittest.TestCase):
 
     def service_of(self, config_text: str) -> ChannelService:
         config = load_config(write_config(self.state_root, config_text))
-        channel = config.channels[0]
+        community, channel = config.channel("alice")
         transcriber, nightbot = cast(Transcriber, SimpleNamespace()), cast(Nightbot, SimpleNamespace())
         with patch.dict("os.environ", {"HOME": str(self.state_root)}, clear=True):
             return channel_service(
-                config, channel, notes(config, channel), transcriber, nightbot, cast(Twitch, SimpleNamespace())
+                config,
+                community,
+                channel,
+                notes(config, community),
+                transcriber,
+                nightbot,
+                cast(Twitch, SimpleNamespace()),
             )
 
     def test_each_service_asks_claude_with_the_settings_of_its_own_table(self) -> None:

@@ -6,12 +6,12 @@ from pathlib import Path
 from chat_samples import minute_after_start
 from folders import folder_at
 from wyndis_ai.notes.prompt import render_notes
-from wyndis_ai.notes.statements import Community, Statement, Subject, Viewer
+from wyndis_ai.notes.statements import Statement, Subject, Viewer, WholeCommunity
 from wyndis_ai.notes.store import Notes
 
 _JOHN = Viewer("48213377", "john123")
 _ALICE = Viewer("51000002", "alice")
-_COMMUNITY = Community()
+_COMMUNITY = WholeCommunity()
 
 
 class RenderNotesTests(unittest.TestCase):

@@ -12,7 +12,7 @@ from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot
 from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.config import Config
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.server.ask import ask_route
 from wyndis_ai.server.http import create_app, keep_serving
 
@@ -26,19 +26,21 @@ async def nightbot() -> AsyncGenerator[Nightbot]:
         yield Nightbot(http)
 
 
-def channel_prompt_composer(config: Config, channel: Channel) -> ChannelPromptComposer:
+def channel_prompt_composer(config: Config, community: Community, channel: Channel) -> ChannelPromptComposer:
     return ChannelPromptComposer(
         config=config.answer,
+        community=community,
         channel=channel,
-        chat_segments=chat_segments(config, channel),
-        speech_segments=speech_segments(config, channel),
-        notes=notes(config, channel),
+        chat_segments=chat_segments(config, community, channel),
+        speech_segments=speech_segments(config, community, channel),
+        notes=notes(config, community),
         sources=sources(config),
     )
 
 
 def answer_service(
     config: Config,
+    community: Community,
     channel: Channel,
     stream_watch: StreamWatch,
     claude: Claude,
@@ -48,7 +50,7 @@ def answer_service(
     return AnswerService(
         channel=channel,
         stream_watch=stream_watch,
-        prompt_composer=channel_prompt_composer(config, channel),
+        prompt_composer=channel_prompt_composer(config, community, channel),
         claude=claude,
         cache_keeper=cache_keeper,
         nightbot=nightbot,

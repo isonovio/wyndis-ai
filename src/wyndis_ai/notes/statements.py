@@ -7,7 +7,7 @@ _VIEWER_NAME = re.compile(r"[a-z0-9_]{1,25}")
 
 
 @dataclass(frozen=True)
-class Community:
+class WholeCommunity:
     """Everyone in the chat of the channels that keep the notes, taken together."""
 
 
@@ -21,7 +21,7 @@ class Viewer:
             raise ValueError(f"not a viewer: {self.name} with id {self.id}")
 
 
-type Subject = Community | Viewer
+type Subject = WholeCommunity | Viewer
 
 
 @dataclass(frozen=True)

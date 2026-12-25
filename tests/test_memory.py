@@ -18,7 +18,7 @@ from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.journal.consolidation import NotRememberedYet
 from wyndis_ai.journal.digest import DigestComposer
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.notes.statements import Community, Viewer
+from wyndis_ai.notes.statements import Viewer, WholeCommunity
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatEntry, ChatMessage, parse_chat_line
 
@@ -75,7 +75,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         entry = await self.memory.remember(segment)
         self.assertEqual(entry, "2026-12-19 19:01 to 20:06\nChat called it 13-9.\n")
         self.assertEqual(self.notes.read(Viewer("48213377", "john123")), "2026-12-19 19:01 comes from Germany")
-        self.assertEqual(self.notes.read(Community()), "2026-12-19 20:06 x")
+        self.assertEqual(self.notes.read(WholeCommunity()), "2026-12-19 20:06 x")
 
     async def test_asks_for_the_digest_as_text_and_then_for_the_statements_under_their_schema(self) -> None:
         await self.memory.remember(self.closed_segment(0, _message(1, _JOHN, "hi")))

@@ -5,7 +5,7 @@ from pathlib import Path
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import BlockEnd, Prompt, PromptComposer, Question
 from wyndis_ai.client.stream_watch import StreamState
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.journal.segments import Segment, Segments, Timestamped
 from wyndis_ai.notes.prompt import render_notes
 from wyndis_ai.notes.store import Notes
@@ -21,6 +21,7 @@ def _entries_of[Entry: Timestamped](segments: list[Segment[Entry]], until: datet
 @dataclass
 class ChannelPromptComposer:
     config: AnswerConfig
+    community: Community
     channel: Channel
     chat_segments: Segments[ChatEntry]
     speech_segments: Segments[SpeechEntry]
@@ -40,7 +41,7 @@ class ChannelPromptComposer:
         viewers = {viewer.name: viewer for viewer in self.notes.viewers()}
         asker_in_notes = next((name for name, viewer in viewers.items() if viewer.id == question.asker.id), None)
         prompt = self._read_fixed_parts().compose(
-            reference_texts=self.sources.read(self.channel.reference_files),
+            reference_texts=self.sources.read(self.community.reference_files),
             speech_digests=self.speech_segments.digest_entries(),
             chat_digests=self.chat_segments.digest_entries(),
             community_notes=render_notes(self.notes, viewers),
@@ -56,8 +57,8 @@ class ChannelPromptComposer:
 
     def _read_fixed_parts(self) -> PromptComposer:
         return PromptComposer(
-            system_blocks=self.sources.system_blocks(self.config.instructions_file, self.channel),
-            timezone=self.channel.zone_info,
+            system_blocks=self.sources.system_blocks(self.config.instructions_file, self.community, self.channel),
+            timezone=self.community.zone_info,
             max_digest_characters=self.config.max_digest_characters,
         )
 

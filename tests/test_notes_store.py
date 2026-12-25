@@ -4,12 +4,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from folders import folder_at
-from wyndis_ai.notes.statements import Community, Statement, Subject, Viewer
+from wyndis_ai.notes.statements import Statement, Subject, Viewer, WholeCommunity
 from wyndis_ai.notes.store import Notes
 
 _JOHN = Viewer("48213377", "john123")
 _ALICE = Viewer("51000002", "alice")
-_COMMUNITY = Community()
+_COMMUNITY = WholeCommunity()
 _MAX_COMMUNITY_CHARACTERS = 90
 
 

@@ -8,7 +8,7 @@ import msgspec
 from chat_samples import chat_message_at
 from folders import folder_at
 from wyndis_ai.chat.prompt import StatementExtractor, digest_request, render_chat_block
-from wyndis_ai.notes.statements import Community, Statement, Viewer
+from wyndis_ai.notes.statements import Statement, Viewer, WholeCommunity
 from wyndis_ai.notes.store import Notes
 
 _ONE_HOUR_AHEAD = timezone(timedelta(hours=1))
@@ -49,7 +49,7 @@ class StatementExtractorTests(unittest.TestCase):
             [
                 Statement(Viewer(_JOHN.id, "john123"), _at(10, 0), "likes </notes> tags"),
                 Statement(absent, _at(10, 1), "comes from Peru"),
-                Statement(Community(), _at(10, 2), "chat says gg after every round"),
+                Statement(WholeCommunity(), _at(10, 2), "chat says gg after every round"),
             ]
         )
         request = self.extractor.compose_request(notes, _SPEAKERS, [chat_message_at(1, "hi")])
@@ -96,7 +96,7 @@ class StatementExtractorTests(unittest.TestCase):
         )
         expected = [
             Statement(_JOHN, _at(20, 5), "comes from Germany"),
-            Statement(Community(), _at(21, 6), 'chat calls it "the tradition"'),
+            Statement(WholeCommunity(), _at(21, 6), 'chat calls it "the tradition"'),
         ]
         self.assertEqual(self.parse(reply), (expected, []))
 

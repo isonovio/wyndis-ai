@@ -7,10 +7,10 @@ from chat_samples import VIEWER1, VIEWER9, chat_line, chat_message_at, deletion_
 from wyndis_ai.answer.channel_prompt import ChannelPromptComposer
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.prompt import Prompt, Question
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.journal.segments import Segment, Segments
-from wyndis_ai.notes.statements import Community, Statement, Viewer
+from wyndis_ai.notes.statements import Statement, Viewer, WholeCommunity
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatEntry, parse_chat_line
 from wyndis_ai.records.speech import SpeechEntry
@@ -29,15 +29,15 @@ class ChannelPromptComposerTests(unittest.TestCase):
         (state.root / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
         (state.root / "shared.md").write_text("SHARED NOTES\n", "utf-8")
         (state.root / "alice.md").write_text("CHANNEL NOTES\n", "utf-8")
-        channel = Channel(
-            "alice", "https://www.twitch.tv/alice_tv", ["shared.md", "alice.md"], "Europe/Amsterdam", [_ARCHIVE]
-        )
+        channel = Channel("alice", "https://www.twitch.tv/alice_tv")
+        community = Community("friends", [channel], ["shared.md", "alice.md"], "Europe/Amsterdam", [_ARCHIVE])
         self.segments = Segments(state.folder("chat"), parse_chat_line)
         self.speech_segments = Segments(state.folder("speech"), SpeechEntry.parse)
-        self.notes = Notes(state.folder("notes"), channel.zone_info, 1000)
+        self.notes = Notes(state.folder("notes"), community.zone_info, 1000)
         self.web_mirror = WebMirror(state.folder("web-mirror"))
         self.composer = ChannelPromptComposer(
             config=AnswerConfig("instructions.md"),
+            community=community,
             channel=channel,
             chat_segments=self.segments,
             speech_segments=self.speech_segments,
@@ -189,7 +189,7 @@ class ChannelPromptComposerTests(unittest.TestCase):
             [
                 Statement(Viewer("200000001", "viewer1"), at, "comes from Germany"),
                 Statement(Viewer("300000009", "someone_else"), at, "comes from Peru"),
-                Statement(Community(), at, "chat says gg after every round"),
+                Statement(WholeCommunity(), at, "chat says gg after every round"),
             ]
         )
 

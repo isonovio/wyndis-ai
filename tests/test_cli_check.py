@@ -22,10 +22,12 @@ class CheckTests(unittest.TestCase):
         self.assertEqual((result.exit_code, result.output), (0, ""))
 
     def test_fails_with_a_message_when_a_named_file_is_missing(self) -> None:
-        (self.config.parent / "alice.md").unlink()
+        (self.config.parent / "friends.md").unlink()
         result = self.check()
         self.assertEqual(result.exit_code, 1)
-        self.assertEqual(result.output, f"wyndis-ai: {self.config} names files that are not in its folder: alice.md\n")
+        self.assertEqual(
+            result.output, f"wyndis-ai: {self.config} names files that are not in its folder: friends.md\n"
+        )
 
     def test_fails_with_a_message_when_a_setting_is_not_valid_or_the_file_is_not_toml(self) -> None:
         for config in (CONFIG.replace("Europe/Amsterdam", "Mars/Olympus"), CONFIG + "[server]\nport = 0\n", "[chat"):

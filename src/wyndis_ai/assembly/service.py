@@ -5,11 +5,11 @@ from functools import partial
 
 from wyndis_ai.assembly.alerts import alert_service
 from wyndis_ai.assembly.answer import keep_serving_answers, nightbot
-from wyndis_ai.assembly.channel import channel_service
+from wyndis_ai.assembly.community import community_service
 from wyndis_ai.assembly.job import Job
 from wyndis_ai.assembly.sources import keep_mirroring_web_pages, web_pages
 from wyndis_ai.assembly.speech import transcriber
-from wyndis_ai.assembly.state import backup_service, notes, retention_service
+from wyndis_ai.assembly.state import backup_service, retention_service
 from wyndis_ai.assembly.stream import twitch
 from wyndis_ai.config import Config
 from wyndis_ai.state.backup.service import BackupService
@@ -34,16 +34,14 @@ async def assemble(config: Config) -> AsyncGenerator[Service]:
         nightbot() as nightbot_client,
         twitch() as twitch_client,
     ):
-        notes_by_name = {channel.notes_name: notes(config, channel) for channel in config.channels}
-        channels = [
-            channel_service(
-                config, channel, notes_by_name[channel.notes_name], speech_transcriber, nightbot_client, twitch_client
-            )
-            for channel in config.channels
+        communities = [
+            community_service(config, community, speech_transcriber, nightbot_client, twitch_client)
+            for community in config.communities
         ]
-        jobs = [job for channel in channels for job in channel.jobs()]
-        jobs.append(partial(keep_serving_answers, config, [channel.answer_service for channel in channels]))
-        if web_pages(config.channels):
+        jobs = [job for community in communities for job in community.jobs()]
+        answer_services = [channel.answer_service for community in communities for channel in community.channels]
+        jobs.append(partial(keep_serving_answers, config, answer_services))
+        if web_pages(config.communities):
             jobs.append(partial(keep_mirroring_web_pages, config))
         if retention := retention_service(config):
             jobs.append(retention.keep_deleting)

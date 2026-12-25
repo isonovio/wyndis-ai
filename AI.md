@@ -1,7 +1,7 @@
 # Wyndis AI
 
 Backend for a Twitch chat bot. A viewer calls a Nightbot `!ai` command and gets one chat line back,
-written by a model that sees layered context: instructions, per-channel knowledge, reference
+written by a model that sees layered context: instructions, a community's knowledge, reference
 material such as the text of a web page, digests of past chat and speech, notes about the community
 and its viewers, and chat and speech since the last digest. Keep this file a description of the
 current state with no private information; rewrite affected sections when the code changes.
@@ -21,9 +21,9 @@ start what the disk lacks, refusing to start when it cannot. The whole service h
 against a local S3 server, and the backup on its own, without the rest of the service, against a
 real Tigris bucket. The bot's memory is built: a digest file per channel and dated notes,
 both written when a segment closes. The tasks of `ai-data` bring them into git and merge edits of
-all of it back into the running service's state. A channel's knowledge and reference files may be
-web addresses: the service keeps a local copy of each page in the state, and the prompts read it as
-they read any file, which has run against the archive site with a real model call.
+all of it back into the running service's state. A community's knowledge and reference files may
+be web addresses: the service keeps a local copy of each page in the state, and the prompts read it
+as they read any file, which has run against the archive site with a real model call.
 Speech has begun: a transcription client for Cloudflare's hosted Whisper sits behind an
 interface that names no provider, with settings chosen on a sample of eight minutes, and a
 capture turns a channel's audio into timestamped entries. The service runs the capture for
@@ -66,14 +66,15 @@ code.
 
 `src/wyndis_ai` package (uv_build backend). It is layered, and a module imports only from its own
 layer or lower ones. Lowest first: `utils`, text helpers for prompts and replies; `core`, the
-channel and the Twitch user; `client`, the outside world; `state`, the state folder with its paths,
-lock and file helpers, its backup, its retention and merges into it; `journal`, `notes`, `records`
-and `sources`, the file structures the bot remembers in, the lines written into its segments and the
-files its prompts are given, web pages included; the services `chat`, `speech` and `answer`; then
-`server`, whose `ask` route sits above its generic `http` module, then `config`, `assembly`,
-`supervisor` and `cli`, each above the one before. Packages in one layer never import each other.
-`lint-imports` checks this in `mise run test`, with the contract in `pyproject.toml`. Each layer
-owns the config class for its own table; `journal` owns the one that `[chat]` and `[speech]` share.
+community and the Twitch user; `client`, the outside world; `state`, the state folder with its
+paths, lock and file helpers, its backup, its retention and merges into it; `journal`, `notes`,
+`records` and `sources`, the file structures the bot remembers in, the lines written into its
+segments and the files its prompts are given, web pages included; the services `chat`, `speech` and
+`answer`; then `server`, whose `ask` route sits above its generic `http` module, then `config`,
+`assembly`, `supervisor` and `cli`, each above the one before. Packages in one layer never import
+each other. `lint-imports` checks this in `mise run test`, with the contract in `pyproject.toml`.
+Each layer owns the config class for its own table; `journal` owns the one that `[chat]` and
+`[speech]` share.
 
 ### `utils`: text helpers for prompts and replies
 
@@ -88,17 +89,17 @@ owns the config class for its own table; `journal` owns the one that `[chat]` an
   allowed texts contains stays. Dates, times, scores, runs of scores and digits inside a name are
   left alone.
 
-### `core`: the channel and the Twitch user
+### `core`: the community and the Twitch user
 
-- `channel`: `Channel` is one `[[channels]]` entry: `name` (`[A-Za-z0-9_]+`), `url`
-  (`https://www.twitch.tv/<login>`), `knowledge_files` (at least one source, for every prompt),
-  `reference_files` (sources for the answer prompt only), `timezone` (IANA name) and `notes`,
-  optional: channels that set the same name share their notes. `notes_name` is that name, or the
-  channel's own without one. A source is a path in the state, or the `https://` address of a web
-  page without spaces, quotes or angle brackets; a source with any other `://` is refused, and
-  `is_web_address(source)` is whether it starts with `https://`. `zone_info` is the `ZoneInfo`,
-  `twitch_login` the lower-case login from the URL and `sources` both lists in order. Reading a
-  source is not done here but by `sources.reader`.
+- `community`: `Community` is one `[[communities]]` entry, channels with largely the same viewers
+  and what they have in common: `name` (`[A-Za-z0-9_]+`), `channels` (at least one),
+  `knowledge_files` (at least one source, for every prompt), `reference_files` (sources for the
+  answer prompt only) and `timezone` (IANA name). `zone_info` is the `ZoneInfo` and `sources` both
+  lists in order. `Channel` is one `[[communities.channels]]` entry: `name`, `url`
+  (`https://www.twitch.tv/<login>`) and `twitch_login`, the lower-case login from the URL. A source
+  is a path in the state, or the `https://` address of a web page without spaces, quotes or angle
+  brackets; a source with any other `://` is refused, and `is_web_address(source)` is whether it
+  starts with `https://`. Reading a source is not done here but by `sources.reader`.
 - `twitch_user`: `TwitchUser` is an account: `id`, which stays the same when it is renamed, `name`,
   the login, and `display_name`, the name shown in chat. It is the author of a chat message and the
   asker of a question, and `wyndis-api` sends the same three fields. A `Viewer` in the notes is not
@@ -277,16 +278,16 @@ They know nothing of segments, channels or prompts.
 
 ### `sources`: the files a prompt is given
 
-The answer, digest and notes prompts read a channel's knowledge and reference files through it; the
-assembly makes the mirror's refreshes a job of their own.
+The answer, digest and notes prompts read a community's knowledge and reference files through it;
+the assembly makes the mirror's refreshes a job of their own.
 
 - `reader`: `Sources(state, web_mirror)` reads the files a prompt is given. `read(sources)` maps
   each source to its text, a path read from the state and a web address from its copy in the mirror,
-  and `texts(sources)` is those texts in order. `system_blocks(instructions_file, channel)` is what
-  every prompt starts with: the instructions, the channel's knowledge and one line with the
-  channel's address and timezone. That line is written here because a knowledge file can be shared
-  by several channels, and so cannot say which one it is. A page not mirrored yet, or any empty
-  text, is left out; a missing file raises.
+  and `texts(sources)` is those texts in order. `system_blocks(instructions_file, community,
+  channel)` is what every prompt starts with: the instructions, the community's knowledge and one
+  line with the channel's address and timezone. That line is written here because the knowledge
+  belongs to all channels of the community, and so cannot say which one it is. A page not mirrored
+  yet, or any empty text, is left out; a missing file raises.
 - `web_mirror`: `WebMirror(folder)` is one folder of local copies of web pages, a file per address,
   the whole address percent-encoded so it is always one path component. `save(url, text)` writes the
   text without the blank lines around it, in one rename and without the lock, since only the mirror
@@ -306,13 +307,13 @@ assembly makes the mirror's refreshes a job of their own.
 `chat.memory` writes to it when a segment closes, and the answer and statement prompts read it
 through `render_notes`.
 
-- `statements`: a subject is the `Community()`, everyone in the chat of the channels that keep the
-  notes, or a `Viewer(id, name)`, where `id` is the Twitch account ID and `name` the login. A viewer
-  raises `ValueError` unless both could be part of a plain file name: an ID is digits and a login is
-  `[a-z0-9_]`, at most 25 characters.
-  `Statement(subject, at, text)` renders as `YYYY-MM-DD HH:MM text` in a given timezone.
-- `store`: `Notes(folder, timezone, max_community_characters)` is one folder of notes, of one
-  channel or shared by several. The community's file is `community.md`. A viewer's file is
+- `statements`: a subject is the `WholeCommunity()`, everyone in the chat of the community's
+  channels, or a `Viewer(id, name)`, where `id` is the Twitch account ID and `name` the login. A
+  viewer raises `ValueError` unless both could be part of a plain file name: an ID is digits and a
+  login is `[a-z0-9_]`, at most 25 characters. `Statement(subject, at, text)` renders as `YYYY-MM-DD
+  HH:MM text` in a given timezone.
+- `store`: `Notes(folder, timezone, max_community_characters)` is the folder of one community's
+  notes. The file about the community as a whole is `community.md`. A viewer's file is
   `viewers/<login>-<id>.md`, found by its ID and named with the login the account had when the file
   was made, so it is never renamed. `append(statements)` adds each statement as a line at the end of
   its subject's file, rewriting the file whole in one rename and holding the state's lock from the
@@ -474,16 +475,16 @@ through `render_notes`.
   speech_entries, timezone)` is chat and speech together: a `<chat_and_speech date="...">` tag per
   local date, holding each chat entry as it renders itself and one `HH:MM [speech] text` line for
   each minute of speech, in order of time, a minute's speech before that minute's chat.
-- `channel_prompt`: `ChannelPromptComposer(config, channel, chat_segments, speech_segments, notes,
-  sources).compose(question, stream_state)` reads the instructions, the channel's knowledge and its
-  references through `sources`, the digest entries of speech and of chat, the notes and the live
-  segments of both as of `question.asked_at`, and composes the prompt. The community notes are
-  `render_notes` of every viewer with notes, under their logins in the order of their files, and the
-  asker's own are found among them by `question.asker.id`. It is the one place files meet
-  composition, and it keeps the block ends between questions: each call ends a block at the numbers
-  of chat entries and speech entries it saw, and the ends are forgotten when the first live segment
-  of either source changes. `replay` uses a fresh composer, which has no ends, and says `unknown`
-  for the stream.
+- `channel_prompt`: `ChannelPromptComposer(config, community, channel, chat_segments,
+  speech_segments, notes, sources).compose(question, stream_state)` reads the instructions, the
+  community's knowledge and its references through `sources`, the digest entries of speech and of
+  chat, the notes and the live segments of both as of `question.asked_at`, and composes the prompt.
+  The community notes are `render_notes` of every viewer with notes, under their logins in the order
+  of their files, and the asker's own are found among them by `question.asker.id`. It is the one
+  place files meet composition, and it keeps the block ends between questions: each call ends a
+  block at the numbers of chat entries and speech entries it saw, and the ends are forgotten when
+  the first live segment of either source changes. `replay` uses a fresh composer, which has no
+  ends, and says `unknown` for the stream.
 - `reply`: `sanitise_for_chat(model_text, trusted_texts)` is pure and returns the one line that
   may be posted, or an empty text when nothing is left. Links, email addresses and long
   numbers survive only when one of the trusted texts contains them.
@@ -531,34 +532,35 @@ through `render_notes`.
   the response has been sent. The body is the route's own record, apart from the answer's
   `Question`: it is the wire shape of this one endpoint.
 - `config`: `Config` is the whole file, checked by msgspec: one table for each part that has
-  settings, and `[[channels]]`, whose names and URLs must be unique ignoring case. Channels that
-  share notes must have the same timezone, since a note's time is written in it. A setting's default
-  is in the class of its table and nowhere else. Its `state` is not a setting:
+  settings, and `[[communities]]`. The names of communities, and the names and URLs of all their
+  channels, must be unique ignoring case. A setting's default is in the class of its table and
+  nowhere else. Its `state` is not a setting:
   `load_config(config_file)` sets it to `state_of(config_file)`, the folder the file is in, so a
   file named by a setting is a path in the state. `named_files()` lists those files, and
   `load_config` raises `FileNotFoundError` when one is missing and `ValueError` for a path outside
-  the state. `Config.channel(name)` finds a channel or raises `ValueError`. The config does not say
-  how the state is laid out or how the service is built from it.
+  the state. `Config.channels()` is every channel with the community it belongs to, and
+  `Config.channel(name)` finds one such pair or raises `ValueError`. The config does not say how the
+  state is laid out or how the service is built from it.
 - `assembly`: builds the service from the config, for `run` and for the one-shot commands, one
-  module for each package it builds things of, then one for a whole channel and one for the whole
-  service. Each keeps its own timeouts and intervals.
+  module for each package it builds things of, then one for a whole channel, one for a whole
+  community and one for the whole service. Each keeps its own timeouts and intervals.
   - `state`: the layout of `config.state`, in one place so two folders never meet. Every owner of
-    files gets its folder in it: `chat_segments` in `chat/<channel>`, `speech_segments` in
-    `speech/<channel>`, `notes` in `notes/<notes name>`, the one folder channels can share,
-    `answer_log` in `answers` and `web_mirror` in `web-mirror`. `backup_service(state, config)` is
-    the `BackupService` of a `[backup]` table on storage from the environment, its manifest in
-    `backup-manifest.json` beside the state. It takes the state itself, since a restore may have to
-    come before the configuration can be read. `retention_service(config)` is, with a `[retention]`
-    table, the `RetentionService` over every channel's chat and speech segments and the answer log;
-    without one it is `None`. A new kind of file joins by its `finished_files` and its place in that
-    list.
+    files gets its folder in it: `chat_segments` in `chat/<community>/<channel>`, `speech_segments`
+    in `speech/<community>/<channel>`, `notes` in `notes/<community>`, `answer_log` in `answers` and
+    `web_mirror` in `web-mirror`. `backup_service(state, config)` is the `BackupService` of a
+    `[backup]` table on storage from the environment, its manifest in `backup-manifest.json` beside
+    the state. It takes the state itself, since a restore may have to come before the configuration
+    can be read. `retention_service(config)` is, with a `[retention]` table, the `RetentionService`
+    over every channel's chat and speech segments and the answer log; without one it is `None`. A
+    new kind of file joins by its `finished_files` and its place in that list.
   - `sources`: `sources(config)` on the state and the web mirror, `system_blocks_reader(config,
-    channel, instructions_file)`, which reads `Sources.system_blocks` as they are at each call, so
-    an edited prompt or a refreshed page reaches the next request, `web_pages(channels)`, every web
-    address among the channels' sources, each once, `web_mirror_service(config, channels)`, an async
-    context manager with the `WebMirrorService` of those channels' pages on an HTTP client that
-    stays open until the block ends, for `replay` too, and `keep_mirroring_web_pages(config)`, the
-    job that keeps every channel's pages refreshed.
+    community, channel, instructions_file)`, which reads `Sources.system_blocks` as they are at each
+    call, so an edited prompt or a refreshed page reaches the next request,
+    `web_pages(communities)`, every web address among the communities' sources, each once,
+    `web_mirror_service(config, communities)`, an async context manager with the `WebMirrorService`
+    of those communities' pages on an HTTP client that stays open until the block ends, for `replay`
+    too, and `keep_mirroring_web_pages(config)`, the job that keeps every community's pages
+    refreshed.
   - `speech`: `transcriber()`, an async context manager that builds the transcriber from the
     environment on an HTTP client that waits up to 60 s and stays open until the block ends, the one
     place where the provider is chosen; `speech_capture` with 30-second chunks and an audio stream
@@ -570,31 +572,36 @@ through `render_notes`.
   - `chat`: `chat_capture`, restarted 15 s after a download that exits, and `chat_consolidator`,
     whose memory has the notes and the statement extractor.
   - `answer`: `nightbot()`, an async context manager with Nightbot on an HTTP client that stays open
-    until the block ends; `channel_prompt_composer(config, channel)` on the channel's chat and
-    speech folders, notes and sources, for the answer service and for `replay`;
-    `answer_service(config, channel, stream_watch, claude, cache_keeper, nightbot)`; and
-    `keep_serving_answers(config, answer_services)`, the job that serves `ask_route`.
+    until the block ends; `channel_prompt_composer(config, community, channel)` on the channel's
+    chat and speech folders, the community's notes and the sources, for the answer service and for
+    `replay`; `answer_service(config, community, channel, stream_watch, claude, cache_keeper,
+    nightbot)`; and `keep_serving_answers(config, answer_services)`, the job that serves
+    `ask_route`.
   - `channel`: `ChannelService` is everything that runs for one channel: its stream watch, its two
     captures, the consolidator of each, its cache keeper and its `AnswerService`. `jobs()` are the
     watch's `keep_watching`, the captures' `keep_downloading` and `keep_capturing`, both
-    `keep_consolidating` and the cache keeper's `keep_refreshing`. `channel_service(config, channel,
-    notes, speech_transcriber, nightbot, twitch)` builds it, with the cache keeper wanting the last
-    prompt cached while the stream watch says the channel is live. Each service gets a `Claude` of
-    its own, on the settings of its table; the cache keeper shares the one that answers, since a
-    cache belongs to one model.
+    `keep_consolidating` and the cache keeper's `keep_refreshing`. `channel_service(config,
+    community, channel, notes, speech_transcriber, nightbot, twitch)` builds it, with the cache
+    keeper wanting the last prompt cached while the stream watch says the channel is live. Each
+    service gets a `Claude` of its own, on the settings of its table; the cache keeper shares the
+    one that answers, since a cache belongs to one model.
+  - `community`: `CommunityService` is everything that runs for one community, which is the
+    `ChannelService` of each of its channels, and `jobs()` are theirs. `community_service(config,
+    community, speech_transcriber, nightbot, twitch)` builds it and hands its channels the same
+    `Notes`, for its lock.
   - `job`: `Job` is a function that returns a coroutine which runs until cancelled.
   - `alerts`: `alert_service(config)`, an async context manager: with an `[alerts]` table the
     `AlertService` on Discord's webhook from the environment, listening until the block ends, else
     None.
   - `service`: `assemble(config)` is an async context manager that yields a `Service`: its `jobs`
-    and its `backup`. It builds the `ChannelService` of each channel; the jobs are theirs, then the
-    one that takes questions, given their answer services, and, when there are web pages, the
-    mirroring job, with a `[retention]` table the one that deletes old files and, with an `[alerts]`
-    table, the one that posts the alerts. Channels that share notes are handed the same `Notes`, for
-    its lock. All channels share one `transcriber()`, one `nightbot()` and one `twitch()`, which
-    `assemble` keeps open while the service runs; without the variables of one of them it raises
-    before any job runs. The alerts are opened first and closed last, so they report a refusal to
-    start, a crash and what the last upload logs.
+    and its `backup`. It builds the `CommunityService` of each community; the jobs are theirs, then
+    the one that takes questions, given the answer services of their channels, and, when there are
+    web pages, the mirroring job, with a `[retention]` table the one that deletes old files and,
+    with an `[alerts]` table, the one that posts the alerts. All communities share one
+    `transcriber()`, one `nightbot()` and one `twitch()`, which `assemble` keeps open while the
+    service runs; without the variables of one of them it raises before any job runs. The alerts are
+    opened first and closed last, so they report a refusal to start, a crash and what the last
+    upload logs.
 - `supervisor`: `load_or_restore_config(config_file)` loads the configuration and, when it or a file
   it names is not on the disk, first has the backup restore the state it belongs to. A restore that
   broke off may have brought the configuration without the prompts, which is why a missing prompt
@@ -618,7 +625,7 @@ through `render_notes`.
     anything is sent.
   - `replay`: prints the prompt of `assembly.answer`'s `channel_prompt_composer`, and with `--send`
     passes the prompt's system blocks, its context blocks as the cached user blocks and its question
-    block to `Claude`. It reads the state as the service left it, and first fetches the channel's
+    block to `Claude`. It reads the state as the service left it, and first fetches the community's
     web pages that have no copy in the mirror; an existing copy is what the bot last saw, so it
     stays. A page that cannot be fetched is a warning, and the prompt goes without it.
   - `run`: configures logging, from INFO for `wyndis_ai` and from WARNING for every library, and
@@ -689,10 +696,10 @@ through `render_notes`.
 - One Python process on one Fly machine in `ams` with one volume (app `wyndis-ai`). The service has
   no public address.
 - Files on the volume are the only state kept across restarts: in `/app/data/state`, the
-  configuration, the prompts, chat segments and the digest under `chat/<channel>`, speech segments
-  under `speech/<channel>`, the notes under `notes/<notes name>`, and the answer log under
-  `answers`. No database. With `[backup]` they are mirrored to a bucket. Chat block ends live in
-  memory, so a restart costs one cache miss.
+  configuration, the prompts, chat segments and the digest under `chat/<community>/<channel>`,
+  speech segments under `speech/<community>/<channel>`, the notes under `notes/<community>`, and the
+  answer log under `answers`. No database. With `[backup]` they are mirrored to a bucket. Chat block
+  ends live in memory, so a restart costs one cache miss.
 
 ### Request path
 
@@ -964,19 +971,19 @@ through `render_notes`.
 
 ### Memory
 
-- Three layers per channel. Live chat is the open segment, read word for word. The digest is one
-  file, `chat/<channel>/digest.md`: a short entry about each closed segment, appended by the
-  service. The notes are dated statements, one file about the community and one about each viewer,
-  and channels can share them.
-- Channels whose viewers are largely the same share one folder of notes through the `notes` setting,
-  as the twins do. Chat, speech and their digests stay per channel, since they say what happened on
-  that stream. A viewer has the same Twitch ID everywhere, so both channels write to the same file.
-- Two channels that share notes never update them at the same moment: each would be shown the notes
+- Three layers. Live chat is a channel's open segment, read word for word. The digest is one file
+  per channel, `chat/<community>/<channel>/digest.md`: a short entry about each closed segment,
+  appended by the service. The notes are dated statements, one file about the community and one
+  about each viewer, and belong to the community.
+- Channels whose viewers are largely the same form a community, as those of the twins do. Each
+  channel records and digests its own chat and speech, since they say what happened on that stream.
+  A viewer has the same Twitch ID everywhere, so all its channels write to the same file.
+- Two channels of a community never update them at the same moment: each would be shown the notes
   without what the other is about to add, and write the same fact twice. The one that comes second
   waits for the lock of the notes and then reads what the first has added. Nothing else of a
   consolidation waits, so each channel keeps its own loop. The answers read without the lock, since
   a file is replaced in one rename.
-- In shared notes "the channel" says nothing, so the notes prompt has a statement name whose
+- In a community's notes "the channel" says nothing, so the notes prompt has a statement name whose
   channel, streamer or chat it is about. Nothing else in a statement records where it came from:
   most facts are about a person and hold everywhere.
 - The digest and the notes are both written from chat and hold different things. The digest is
@@ -991,7 +998,7 @@ through `render_notes`.
   a joke chat still makes is written down again, with a new date, once the old statement has dropped
   out, and one that chat has forgotten is not. Nothing is deleted from the file. What should never
   drop out belongs in the channel notes. Leaving jokes to the digests alone was considered and
-  dropped: channels that share notes do not share digests, so a joke would be known on one of them
+  dropped: each channel's prompt has its own digests alone, so a joke would be known on one of them
   only.
 - When a segment closes, one step writes its digest entry and extracts statements for the notes,
   both straight from that segment's chat. Notes are not derived from the digest: a fact would
@@ -1084,9 +1091,9 @@ through `render_notes`.
 - A match line reads `date Officials: event > stage > match [tags]: team (players) score team;
   map results`, with the players of a line-up when the archive knows them and maps as the
   site's short codes, such as `mrg 7:13`. A news line is `date News: headline`.
-- A channel lists the summary's address in `reference_files`. A source is a path or a web address in
-  either list, and the services read both the same way: from a file. A job mirrors each web address
-  among the sources to a file in the state, at start and then every
+- A community lists the summary's address in `reference_files`. A source is a path or a web address
+  in either list, and the services read both the same way: from a file. A job mirrors each web
+  address among the sources to a file in the state, at start and then every
   `minutes_between_refreshes`, and keeps the last good copy when a fetch fails. Which list a source
   is in decides its use, not where it comes from.
 - `knowledge_files` are part of the instructions and go to the answer, digest and notes prompts,
@@ -1174,8 +1181,9 @@ through `render_notes`.
   both closing rules and the cache keeper read. `streamlink --json` tells it too, without an app of
   ours, but each check is a process of about 70 MB on a machine of 512 MB, where a channel's
   chat-downloader and Streamlink already take about 120 MB together (measured on a Mac).
-- Speech has its own digest file, `speech/<channel>/digest.md` in the state, and adds nothing to the
-  notes: a transcript does not say who spoke, and the notes are filed by who said what.
+- Speech has its own digest file, `speech/<community>/<channel>/digest.md` in the state, and adds
+  nothing to the notes: a transcript does not say who spoke, and the notes are filed by who said
+  what.
 - The speech digest instructions were shaped on two transcripts of the channels. The model wrote
   about 300 words for a stream of two or three hours whatever word count the instructions named, so
   they limit the lines instead. It also named a map for matches in which no map was said, a

@@ -27,9 +27,9 @@ class ReplayTests(unittest.TestCase):
         self.state = State(Path(temp.name))
         self.config = write_config(self.state.root)
         (self.state.root / "instructions.md").write_text("INSTRUCTIONS", "utf-8")
-        (self.state.root / "alice.md").write_text("KNOWLEDGE", "utf-8")
+        (self.state.root / "friends.md").write_text("KNOWLEDGE", "utf-8")
         lines = chat_line(chat_message_at(1, "early")) + chat_line(chat_message_at(30, "late"))
-        segments = Segments(self.state.folder("chat/alice"), parse_chat_line)
+        segments = Segments(self.state.folder("chat/friends/alice"), parse_chat_line)
         segments.start_segment(minute_after_start(0)).file.write_bytes(lines)
 
     def replay(self, *arguments: str, channel: str = "alice") -> Result:
@@ -51,7 +51,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result.output, expected)
 
     def test_prints_the_channel_s_speech_digests_and_its_speech_among_the_chat(self) -> None:
-        segments = Segments(self.state.folder("speech/alice"), SpeechEntry.parse)
+        segments = Segments(self.state.folder("speech/friends/alice"), SpeechEntry.parse)
         segments.record_digest_of(segments.start_segment(minute_after_start(-600)), "STREAM")
         said = [SpeechEntry(minute_after_start(minute), text) for minute, text in ((0, "Hello chat."), (2, "Nice."))]
         segments.start_segment(minute_after_start(0)).file.write_bytes(b"".join(entry.to_line() for entry in said))
@@ -62,7 +62,7 @@ class ReplayTests(unittest.TestCase):
         self.assertIn(f"{speech_digests}=== context 2/2\n{chat_and_speech}\n", output)
 
     def test_prints_the_notes_as_a_context_block_before_the_chat(self) -> None:
-        notes = self.state.file_of("notes/alice/community.md")
+        notes = self.state.file_of("notes/friends/community.md")
         notes.parent.mkdir(parents=True)
         notes.write_text("2026-12-19 20:00 chat says gg after every round\n", "utf-8")
         output = self.replay("--at", "2026-12-19T20:10").output

@@ -13,7 +13,7 @@ from wyndis_ai.client.stream_watch import StreamWatch
 from wyndis_ai.client.transcription import Transcriber
 from wyndis_ai.client.twitch import Twitch
 from wyndis_ai.config import Config
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.journal.consolidation import Consolidator
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatEntry
@@ -45,21 +45,27 @@ class ChannelService:
 
 
 def channel_service(
-    config: Config, channel: Channel, notes: Notes, speech_transcriber: Transcriber, nightbot: Nightbot, twitch: Twitch
+    config: Config,
+    community: Community,
+    channel: Channel,
+    notes: Notes,
+    speech_transcriber: Transcriber,
+    nightbot: Nightbot,
+    twitch: Twitch,
 ) -> ChannelService:
     """The last prompt is kept cached while the channel is live, so that a question after a long gap does not pay for
     all of it again."""
     stream_watch = StreamWatch(channel.twitch_login, twitch)
-    chat = chat_capture(config, channel)
-    speech = speech_capture(config, channel, speech_transcriber)
+    chat = chat_capture(config, community, channel)
+    speech = speech_capture(config, community, channel, speech_transcriber)
     claude = Claude.from_environment(config.answer.claude)
     cache_keeper = CacheKeeper(channel.name, claude, is_wanted=lambda: stream_watch.is_live)
     return ChannelService(
         stream_watch=stream_watch,
         chat_capture=chat,
         speech_capture=speech,
-        chat_consolidator=chat_consolidator(config, channel, chat, notes, stream_watch),
-        speech_consolidator=speech_consolidator(config, channel, speech, stream_watch),
+        chat_consolidator=chat_consolidator(config, community, channel, chat, notes, stream_watch),
+        speech_consolidator=speech_consolidator(config, community, channel, speech, stream_watch),
         cache_keeper=cache_keeper,
-        answer_service=answer_service(config, channel, stream_watch, claude, cache_keeper, nightbot),
+        answer_service=answer_service(config, community, channel, stream_watch, claude, cache_keeper, nightbot),
     )

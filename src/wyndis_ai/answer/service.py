@@ -10,7 +10,7 @@ from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.nightbot import Nightbot, NightbotError
 from wyndis_ai.client.stream_watch import StreamWatch
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Channel
 from wyndis_ai.core.twitch_user import TwitchUser
 
 _LOG = logging.getLogger(__name__)

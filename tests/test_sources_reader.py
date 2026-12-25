@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.sources.reader import Sources
 from wyndis_ai.sources.web_mirror import WebMirror
 from wyndis_ai.state.folder import State
@@ -44,10 +44,11 @@ class SourcesTests(unittest.TestCase):
 
     def test_the_system_blocks_are_the_instructions_the_knowledge_and_which_channel_it_is(self) -> None:
         self.write("prompts/instructions.md", "INSTRUCTIONS\n")
-        channel = Channel("alice", "https://www.twitch.tv/Alice_TV", ["prompts/alice.md"], "Europe/Amsterdam")
+        channel = Channel("alice", "https://www.twitch.tv/Alice_TV")
+        community = Community("friends", [channel], ["prompts/alice.md"], "Europe/Amsterdam")
         this_channel = "This is the channel twitch.tv/alice_tv. Its local time is Europe/Amsterdam."
         expected = ["INSTRUCTIONS", "CHANNEL NOTES", this_channel]
-        self.assertEqual(self.sources.system_blocks("prompts/instructions.md", channel), expected)
+        self.assertEqual(self.sources.system_blocks("prompts/instructions.md", community, channel), expected)
 
     def test_a_missing_file_is_an_error(self) -> None:
         with self.assertRaises(FileNotFoundError):

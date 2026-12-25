@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
@@ -6,7 +7,7 @@ import msgspec
 
 from wyndis_ai.alerts.config import AlertsConfig
 from wyndis_ai.answer.config import AnswerConfig
-from wyndis_ai.core.channel import Channel, is_web_address
+from wyndis_ai.core.community import Channel, Community, is_web_address
 from wyndis_ai.journal.config import JournalConfig
 from wyndis_ai.notes.config import NotesConfig
 from wyndis_ai.server.http import ServerConfig
@@ -16,12 +17,19 @@ from wyndis_ai.state.folder import State
 from wyndis_ai.state.retention.config import RetentionConfig
 
 
+def _require_unique(what: str, texts: Iterable[str]) -> None:
+    """Two texts that differ only by case count as the same."""
+    folded = [text.casefold() for text in texts]
+    if len(set(folded)) != len(folded):
+        raise ValueError(f"{what} must be unique")
+
+
 @dataclass(frozen=True)
 class Config:
     """The settings in a configuration file, and the state it is kept in. A file named by a setting is a path in that
     state."""
 
-    channels: Annotated[list[Channel], msgspec.Meta(min_length=1)]
+    communities: Annotated[list[Community], msgspec.Meta(min_length=1)]
     chat: JournalConfig
     speech: JournalConfig
     notes: NotesConfig
@@ -34,22 +42,20 @@ class Config:
     alerts: AlertsConfig | None = None
 
     def __post_init__(self) -> None:
-        names = [channel.name.casefold() for channel in self.channels]
-        if len(set(names)) != len(names):
-            raise ValueError("Channel names must be unique")
-        twitch_logins = [channel.twitch_login for channel in self.channels]
-        if len(set(twitch_logins)) != len(twitch_logins):
-            raise ValueError("Channel URLs must be unique")
-        timezones: dict[str, str] = {}
-        for channel in self.channels:
-            if timezones.setdefault(channel.notes_name, channel.timezone) != channel.timezone:
-                raise ValueError(f"Channels that share notes must have the same timezone: {channel.notes_name}")
+        channels = [channel for _, channel in self.channels()]
+        _require_unique("Community names", (community.name for community in self.communities))
+        _require_unique("Channel names", (channel.name for channel in channels))
+        _require_unique("Channel URLs", (channel.url for channel in channels))
 
-    def channel(self, name: str) -> Channel:
-        matches = [channel for channel in self.channels if channel.name == name]
-        if not matches:
-            raise ValueError(f"Unknown channel: {name}")
-        return matches[0]
+    def channels(self) -> list[tuple[Community, Channel]]:
+        """Every channel, after the community it belongs to."""
+        return [(community, channel) for community in self.communities for channel in community.channels]
+
+    def channel(self, name: str) -> tuple[Community, Channel]:
+        for community, channel in self.channels():
+            if channel.name == name:
+                return community, channel
+        raise ValueError(f"Unknown channel: {name}")
 
     def named_files(self) -> list[str]:
         instructions = [
@@ -58,7 +64,9 @@ class Config:
             self.notes.instructions_file,
             self.answer.instructions_file,
         ]
-        sources = [source for channel in self.channels for source in channel.sources if not is_web_address(source)]
+        sources = [
+            source for community in self.communities for source in community.sources if not is_web_address(source)
+        ]
         return list(dict.fromkeys([*instructions, *sources]))
 
 

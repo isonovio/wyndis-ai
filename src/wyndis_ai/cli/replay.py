@@ -11,7 +11,7 @@ from wyndis_ai.cli.failures import a_failure_ends_the_command
 from wyndis_ai.cli.options import ConfigFile
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.config import Config, load_config
-from wyndis_ai.core.channel import Channel
+from wyndis_ai.core.community import Community
 from wyndis_ai.core.twitch_user import TwitchUser
 
 
@@ -27,11 +27,11 @@ def replay(
     """Print the prompt this question would produce at a moment."""
     with a_failure_ends_the_command(OSError, ValueError, ClaudeError):
         config = load_config(config_file)
-        channel = config.channel(channel_name)
+        community, channel = config.channel(channel_name)
         user = TwitchUser(asker_id, asker.lower(), asker)
-        asked = Question(user, question, _parse_moment(at, channel.zone_info))
-        asyncio.run(_fetch_missing_web_pages(config, channel))
-        prompt = channel_prompt_composer(config, channel).compose(asked, stream_state="unknown")
+        asked = Question(user, question, _parse_moment(at, community.zone_info))
+        asyncio.run(_fetch_missing_web_pages(config, community))
+        prompt = channel_prompt_composer(config, community, channel).compose(asked, stream_state="unknown")
         typer.echo(_format_prompt(prompt))
         if send:
             typer.echo(_format_claude_response(_send_to_claude(config, prompt)))
@@ -44,8 +44,8 @@ def _parse_moment(text: str | None, timezone_without_offset: tzinfo) -> datetime
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone_without_offset)
 
 
-async def _fetch_missing_web_pages(config: Config, channel: Channel) -> None:
-    async with web_mirror_service(config, [channel]) as service:
+async def _fetch_missing_web_pages(config: Config, community: Community) -> None:
+    async with web_mirror_service(config, [community]) as service:
         await service.fetch_missing()
 
 

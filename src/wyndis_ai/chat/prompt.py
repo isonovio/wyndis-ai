@@ -7,7 +7,7 @@ from typing import Annotated
 import msgspec
 
 from wyndis_ai.notes.prompt import render_notes
-from wyndis_ai.notes.statements import Community, Statement, Viewer
+from wyndis_ai.notes.statements import Statement, Viewer, WholeCommunity
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage
 from wyndis_ai.utils.escaping import escape_tags
@@ -116,7 +116,7 @@ class StatementExtractor:
     def _checked(
         self, written: _WrittenStatement, speakers: dict[str, Viewer], start: datetime, end: datetime
     ) -> Statement:
-        subject = Community() if written.viewer is None else _speaker_named(written.viewer, speakers)
+        subject = WholeCommunity() if written.viewer is None else _speaker_named(written.viewer, speakers)
         at = self._local_time(written.time)
         if not start.replace(second=0, microsecond=0) <= at <= end:
             raise ValueError("a statement is timed outside this stretch")

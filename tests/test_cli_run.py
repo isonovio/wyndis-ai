@@ -41,7 +41,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(levels, [logging.WARNING, logging.WARNING, logging.INFO])
 
     def test_without_the_transcription_provider_s_environment_variables_it_fails_with_a_message(self) -> None:
-        result = self.run_with({})
+        result = self.run_with(_TWITCH)
         self.assertEqual(result.exit_code, 1)
         missing = "CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN"
         self.assertEqual(result.output, f"wyndis-ai: missing environment variables: {missing}\n")

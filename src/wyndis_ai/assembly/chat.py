@@ -1,11 +1,11 @@
 from datetime import timedelta
 
+from wyndis_ai.assembly.clients import Clients
 from wyndis_ai.assembly.sources import system_blocks_reader
 from wyndis_ai.assembly.state import chat_segments
 from wyndis_ai.chat.capture import ChatCapture
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.chat.prompt import StatementExtractor
-from wyndis_ai.client.claude import Claude
 from wyndis_ai.config import Config
 from wyndis_ai.core.community import Channel, Community
 from wyndis_ai.journal.closing import AfterStreamClosingRule
@@ -31,23 +31,24 @@ def chat_consolidator(
     capture: ChatCapture,
     notes: Notes,
     streams: CommunityStreams,
+    clients: Clients,
 ) -> Consolidator[ChatEntry]:
     return Consolidator(
         segments=capture.segments,
         closing_rule=AfterStreamClosingRule(timedelta(minutes=config.chat.quiet_minutes), channel, streams),
         capture=capture,
-        memory=_chat_memory(config, community, channel, notes),
+        memory=_chat_memory(config, community, channel, notes, clients),
         seconds_between_checks=config.chat.minutes_between_checks * 60,
     )
 
 
-def _chat_memory(config: Config, community: Community, channel: Channel, notes: Notes) -> ChatMemory:
+def _chat_memory(config: Config, community: Community, channel: Channel, notes: Notes, clients: Clients) -> ChatMemory:
     read_digest_prompt = system_blocks_reader(config, community, channel, config.chat.digest_instructions_file)
     read_notes_prompt = system_blocks_reader(config, community, channel, config.notes.instructions_file)
     return ChatMemory(
         notes=notes,
-        claude_for_digests=Claude.from_environment(config.chat.claude),
+        claude_for_digests=clients.claude(config.chat.claude),
         digest_composer=DigestComposer(read_digest_prompt, community.zone_info),
-        claude_for_notes=Claude.from_environment(config.notes.claude),
+        claude_for_notes=clients.claude(config.notes.claude),
         statement_extractor=StatementExtractor(read_notes_prompt, community.zone_info),
     )

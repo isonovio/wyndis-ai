@@ -1,8 +1,3 @@
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
-
-import httpx2
-
 from wyndis_ai.answer.community_prompt import ChannelSegments, CommunityPromptComposer
 from wyndis_ai.answer.service import AnswerService
 from wyndis_ai.assembly.sources import sources
@@ -15,15 +10,6 @@ from wyndis_ai.core.community import Community
 from wyndis_ai.server.ask import ask_route
 from wyndis_ai.server.http import create_app, keep_serving
 from wyndis_ai.streams.community import CommunityStreams
-
-_SECONDS_TO_WAIT_FOR_NIGHTBOT = 10
-
-
-@asynccontextmanager
-async def nightbot() -> AsyncGenerator[Nightbot]:
-    """Nightbot on an HTTP client that is open until the block ends."""
-    async with httpx2.AsyncClient(timeout=_SECONDS_TO_WAIT_FOR_NIGHTBOT) as http:
-        yield Nightbot(http)
 
 
 def community_prompt_composer(config: Config, community: Community) -> CommunityPromptComposer:

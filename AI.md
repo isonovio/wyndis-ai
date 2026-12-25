@@ -37,8 +37,7 @@ one layer never import each other. The contract is in `pyproject.toml`. Lowest f
 - `client`: the outside world, one module for each program or service, and each service with one
   error type of its own. They know nothing of segments or prompts. Only `claude` imports the
   Anthropic SDK and only `object_storage` imports obstore. `transcription` is what the rest sees of
-  speech-to-text and names no provider; `cloudflare_whisper` is the one in use, chosen in
-  `assembly.speech` alone.
+  speech-to-text and names no provider; `cloudflare_whisper` is the one in use.
 - `state`: the state folder, its lock, its backup, its retention, and merges into it.
 - `streams`: what Twitch last said about each channel's stream. The closing rules, the cache and the
   answers all ask the one `CommunityStreams` of their community.
@@ -49,6 +48,9 @@ one layer never import each other. The contract is in `pyproject.toml`. Lowest f
   and `alerts` posts warnings to Discord.
 - `server`: the HTTP endpoint. `config`: the whole configuration file. `assembly`: builds everything
   from it. `supervisor`: runs the jobs. `cli`: one module for each command.
+- `assembly.clients` alone opens the services on the network and chooses the speech-to-text provider.
+  It builds each on first use, so a command needs the credentials only of what it uses, and a missing
+  one is met after the alerts have started.
 
 The class for a table of the configuration is in the package that uses it, defaults included.
 
@@ -317,7 +319,7 @@ Measured or estimated in December 2026, for two channels that stream:
 ### Tests
 
 One file for each module, and no test reaches the network: HTTP clients get a mock transport,
-storage is in memory, and `test_supervisor` replaces the outside classes where they are defined.
+storage is in memory, and `test_supervisor` hands the service a stand-in for `Clients`.
 `test_process` runs real child processes. `tests/fixtures/chat.jsonl` holds real lines of
 chat-downloader with the names, IDs and texts replaced.
 

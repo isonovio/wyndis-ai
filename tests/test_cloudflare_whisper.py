@@ -69,6 +69,10 @@ class CloudflareWhisperTests(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(msgspec.json.decode(request.content), expected)
 
+    async def test_waits_longer_for_a_transcript_than_the_http_client_does_for_other_replies(self) -> None:
+        await self.transcribe(_transcribed(text=""))
+        self.assertEqual(self.requests[0].extensions["timeout"]["read"], 60)
+
     async def test_returns_an_utterance_per_segment_with_its_start_and_trimmed_text(self) -> None:
         segments = [_segment(0, " I can see your blue sky"), _segment(27.5, "  "), _segment(30.06, " Out of time ")]
         utterances = await self.transcribe(_transcribed(text="ignored", segments=segments))

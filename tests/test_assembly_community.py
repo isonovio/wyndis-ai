@@ -3,15 +3,12 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import patch
 
 from config_samples import CONFIG, write_config
+from wyndis_ai.assembly.clients import Clients
 from wyndis_ai.assembly.community import CommunityService, community_service
 from wyndis_ai.chat.memory import ChatMemory
 from wyndis_ai.client.claude import ClaudeConfig
-from wyndis_ai.client.nightbot import Nightbot
-from wyndis_ai.client.transcription import Transcriber
-from wyndis_ai.client.twitch import Twitch
 from wyndis_ai.config import load_config
 from wyndis_ai.speech.memory import SpeechMemory
 
@@ -33,6 +30,10 @@ effort = "max"
 """
 
 
+def _claude(config: ClaudeConfig) -> SimpleNamespace:
+    return SimpleNamespace(config=config)
+
+
 class CommunityServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -42,9 +43,10 @@ class CommunityServiceTests(unittest.TestCase):
     def service_of(self, config_text: str) -> CommunityService:
         config = load_config(write_config(self.state_root, config_text))
         (community,) = config.communities
-        transcriber, nightbot = cast(Transcriber, SimpleNamespace()), cast(Nightbot, SimpleNamespace())
-        with patch.dict("os.environ", {"HOME": str(self.state_root)}, clear=True):
-            return community_service(config, community, transcriber, nightbot, cast(Twitch, SimpleNamespace()))
+        clients = SimpleNamespace(
+            claude=_claude, nightbot=SimpleNamespace(), transcriber=SimpleNamespace(), twitch=SimpleNamespace()
+        )
+        return community_service(config, community, cast(Clients, clients))
 
     def test_each_service_asks_claude_with_the_settings_of_its_own_table(self) -> None:
         service = self.service_of(CONFIG + _CLAUDE_TABLES)

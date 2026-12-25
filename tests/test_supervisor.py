@@ -23,6 +23,7 @@ from listening import is_listening, unused_port, wait_until_listening
 from wyndis_ai.alerts.config import AlertsConfig
 from wyndis_ai.answer.config import AnswerConfig
 from wyndis_ai.answer.service import AnswerService
+from wyndis_ai.assembly.clients import Clients
 from wyndis_ai.client.claude import ClaudeConfig, ClaudeResponse
 from wyndis_ai.client.claude_cache import CacheKeeper
 from wyndis_ai.client.object_storage import ObjectStorage, ObjectStorageError
@@ -51,14 +52,6 @@ _OTHERS = Community("others", [_CAROL], ["friends.md"])
 _KEEP_CONSOLIDATING = Consolidator[ChatMessage].keep_consolidating
 
 
-def _claude_without_credentials(config: ClaudeConfig) -> SimpleNamespace:
-    return SimpleNamespace(config=config)
-
-
-def _transcriber_without_credentials(http: httpx2.AsyncClient) -> SimpleNamespace:
-    return SimpleNamespace(http=http)
-
-
 class RunServiceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -84,11 +77,13 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         self.started: list[str] = []
         self.asked: list[tuple[object, ...]] = []
         self.streams: dict[str, Stream] = {}
-        self.replace("wyndis_ai.client.claude.Claude.from_environment", _claude_without_credentials)
-        self.replace(
-            "wyndis_ai.client.cloudflare_whisper.CloudflareWhisper.from_environment", _transcriber_without_credentials
+        self.clients = SimpleNamespace(
+            claude=self.claude,
+            nightbot=SimpleNamespace(),
+            transcriber=SimpleNamespace(),
+            twitch=SimpleNamespace(live_stream=self.live_stream),
         )
-        self.replace("wyndis_ai.client.twitch.Twitch.from_environment", self.twitch_without_credentials)
+        self.ask_claude = AsyncMock()
         self.replace("wyndis_ai.chat.capture.ChatCapture.keep_downloading", self.run_forever_as("chat"))
         self.replace("wyndis_ai.speech.capture.SpeechCapture.keep_capturing", self.run_forever_as("speech"))
         self.replace(
@@ -100,11 +95,11 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.replace("wyndis_ai.answer.service.AnswerService.answer", note_the_question)
 
-    def twitch_without_credentials(self, _: httpx2.AsyncClient) -> SimpleNamespace:
-        async def live_stream(login: str) -> Stream | None:
-            return self.streams.get(login)
+    def claude(self, config: ClaudeConfig) -> SimpleNamespace:
+        return SimpleNamespace(config=config, send_message=self.ask_claude)
 
-        return SimpleNamespace(live_stream=live_stream)
+    async def live_stream(self, login: str) -> Stream | None:
+        return self.streams.get(login)
 
     def replace(self, target: str, replacement: object) -> None:
         patcher = patch(target, replacement)
@@ -120,7 +115,11 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
 
     def back_up_every(self, minutes: float) -> None:
         self.config = replace(self.config, backup=BackupConfig(minutes))
-        self.replace("wyndis_ai.client.object_storage.ObjectStorage.from_environment", lambda: self.storage)
+        self.clients.object_storage = self.storage
+
+    def make_the_backup_unreachable(self) -> None:
+        list_keys = AsyncMock(side_effect=ObjectStorageError("connection refused"))
+        self.clients.object_storage = SimpleNamespace(list_keys=list_keys)
 
     def write(self, path: str) -> None:
         file = self.state.file_of(path)
@@ -136,8 +135,11 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
     def add_others(self) -> None:
         self.config = replace(self.config, communities=[*self.config.communities, _OTHERS])
 
+    async def run_service(self) -> None:
+        await run_service(self.config, cast(Clients, self.clients))
+
     async def start(self) -> asyncio.Task[None]:
-        service = asyncio.create_task(run_service(self.config))
+        service = asyncio.create_task(self.run_service())
         await wait_until_listening(self.config.server.port)
         return service
 
@@ -226,10 +228,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
             text = msgspec.json.encode({"statements": statements}).decode()
             return ClaudeResponse(text, "stand-in", "end_turn", 0, 0, 0, 0)
 
-        def claude_that_replies(config: ClaudeConfig) -> SimpleNamespace:
-            return SimpleNamespace(config=config, send_message=reply)
-
-        self.replace("wyndis_ai.client.claude.Claude.from_environment", claude_that_replies)
+        self.ask_claude.side_effect = reply
         self.replace("wyndis_ai.journal.consolidation.Consolidator.keep_consolidating", _KEEP_CONSOLIDATING)
         service = await self.start()
         async with asyncio.timeout(10):
@@ -253,12 +252,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         alice, bob = (self.quiet_speech_of("friends", channel) for channel in self.channels)
         carol = self.quiet_speech_of("others", _CAROL)
         self.config = replace(self.config, speech=replace(self.config.speech, minutes_between_checks=0.0001))
-        send_message = AsyncMock(return_value=ClaudeResponse("Said good night.", "stand-in", "end_turn", 0, 0, 0, 0))
-
-        def claude_that_replies(config: ClaudeConfig) -> SimpleNamespace:
-            return SimpleNamespace(config=config, send_message=send_message)
-
-        self.replace("wyndis_ai.client.claude.Claude.from_environment", claude_that_replies)
+        self.ask_claude.return_value = ClaudeResponse("Said good night.", "stand-in", "end_turn", 0, 0, 0, 0)
         self.consolidate_while_only_bob_is_live()
         service = await self.start()
         async with asyncio.timeout(10):
@@ -268,9 +262,9 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         now = datetime.now(UTC)
         self.assertEqual([len(segments.before(now)) for segments in (alice, bob, carol)], [1, 1, 2])
         self.assertEqual(carol.digest_entries()[0].splitlines()[1:], ["Said good night."])
-        send_message.assert_awaited_once()
+        self.ask_claude.assert_awaited_once()
         this_channel = "This is the channel twitch.tv/carol_tv. Its local time is UTC."
-        system_blocks = send_message.await_args_list[0].kwargs["system_blocks"]
+        system_blocks = self.ask_claude.await_args_list[0].kwargs["system_blocks"]
         self.assertEqual(system_blocks, ["speech-digest.md", "friends.md", this_channel])
         service.cancel()
         await asyncio.gather(service, return_exceptions=True)
@@ -287,7 +281,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
         communities = [replace(one, reference_files=[_ARCHIVE]) for one in self.config.communities]
         self.config = replace(self.config, communities=communities)
         fetch_text = AsyncMock(return_value="2026-12-19 Alpha 2-1 Beta\n")
-        self.replace("wyndis_ai.client.web.Web.fetch_text", fetch_text)
+        self.clients.web = SimpleNamespace(fetch_text=fetch_text)
         service = await self.start()
         async with asyncio.timeout(10):
             while WebMirror(self.state.folder("web-mirror")).read(_ARCHIVE) != "2026-12-19 Alpha 2-1 Beta":
@@ -346,10 +340,9 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_with_a_backup_that_cannot_be_listed_a_disk_never_synced_starts_nothing(self) -> None:
         self.back_up_every(minutes=60)
-        unreachable = AsyncMock(side_effect=ObjectStorageError("connection refused"))
-        self.replace("wyndis_ai.client.object_storage.ObjectStorage.list_keys", unreachable)
+        self.make_the_backup_unreachable()
         with self.assertRaisesRegex(ObjectStorageError, "never synced with the backup.*connection refused"):
-            await run_service(self.config)
+            await self.run_service()
         self.assertEqual(self.started, [])
         self.assertFalse(await is_listening(self.config.server.port))
         self.assertEqual([file.name for file in self.state.root.parent.iterdir()], ["state"])
@@ -358,11 +351,7 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
     def alert_on_discord(self) -> AsyncMock:
         post = AsyncMock()
         self.config = replace(self.config, alerts=AlertsConfig())
-
-        def webhook_without_an_address(_: httpx2.AsyncClient) -> SimpleNamespace:
-            return SimpleNamespace(post=post)
-
-        self.replace("wyndis_ai.client.discord.DiscordWebhook.from_environment", webhook_without_an_address)
+        self.clients.discord = SimpleNamespace(post=post)
         return post
 
     async def test_with_alerts_it_posts_that_it_started_and_at_the_end_what_was_logged_since(self) -> None:
@@ -381,11 +370,10 @@ class RunServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_with_alerts_a_refusal_to_start_is_posted(self) -> None:
         self.back_up_every(minutes=60)
-        unreachable = AsyncMock(side_effect=ObjectStorageError("connection refused"))
-        self.replace("wyndis_ai.client.object_storage.ObjectStorage.list_keys", unreachable)
+        self.make_the_backup_unreachable()
         post = self.alert_on_discord()
         with self.assertRaises(ObjectStorageError):
-            await run_service(self.config)
+            await self.run_service()
         (alert,) = [call.args[0] for call in post.await_args_list]
         self.assertRegex(alert, r"^stopped by ObjectStorageError\(.*connection refused")
 
@@ -407,9 +395,11 @@ class LoadOrRestoreConfigTests(unittest.IsolatedAsyncioTestCase):
         self.state = State(Path(temp.name).resolve() / "state")
         self.config_file = write_config(self.state.root)
         self.storage = ObjectStorage(MemoryStore())
-        patcher = patch("wyndis_ai.client.object_storage.ObjectStorage.from_environment", lambda: self.storage)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+
+    async def load_or_restore(self) -> Config:
+        return await load_or_restore_config(
+            self.config_file, cast(Clients, SimpleNamespace(object_storage=self.storage))
+        )
 
     async def back_up(self) -> list[str]:
         paths = self.state.paths()
@@ -418,15 +408,14 @@ class LoadOrRestoreConfigTests(unittest.IsolatedAsyncioTestCase):
         return paths
 
     async def test_a_disk_with_a_config_loads_it_without_the_backup(self) -> None:
-        self.storage = ObjectStorage(cast(MemoryStore, None))
-        config = await load_or_restore_config(self.config_file)
+        config = await load_or_restore_config(self.config_file, cast(Clients, SimpleNamespace()))
         self.assertEqual((config.communities[0].name, config.state), ("friends", self.state))
 
     async def test_an_empty_disk_gets_the_whole_state_back_first(self) -> None:
         backed_up = await self.back_up()
         shutil.rmtree(self.state.root)
         with self.assertLogs("wyndis_ai.supervisor", "WARNING"):
-            config = await load_or_restore_config(self.config_file)
+            config = await self.load_or_restore()
         self.assertEqual(config.communities[0].name, "friends")
         self.assertEqual(self.state.paths(), backed_up)
 
@@ -435,11 +424,11 @@ class LoadOrRestoreConfigTests(unittest.IsolatedAsyncioTestCase):
         for path in ("instructions.md", "notes.md"):
             self.state.file_of(path).unlink()
         with self.assertLogs("wyndis_ai.supervisor", "WARNING") as logs:
-            await load_or_restore_config(self.config_file)
+            await self.load_or_restore()
         self.assertIn("notes.md, instructions.md", logs.output[0])
         self.assertEqual(self.state.paths(), backed_up)
 
     async def test_without_a_config_in_the_backup_either_it_is_an_error(self) -> None:
         self.config_file.unlink()
         with self.assertLogs("wyndis_ai.supervisor", "WARNING"), self.assertRaises(FileNotFoundError):
-            await load_or_restore_config(self.config_file)
+            await self.load_or_restore()

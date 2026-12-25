@@ -40,12 +40,11 @@ def answer_log(config: Config) -> AnswerLog:
     return AnswerLog(config.state.folder("answers"))
 
 
-def backup_service(state: State, config: BackupConfig) -> BackupService:
-    """The state's backup on storage from the environment, its manifest beside the state in
-    `backup-manifest.json`."""
+def backup_service(state: State, config: BackupConfig, storage: ObjectStorage) -> BackupService:
+    """The state's backup, its manifest beside the state in `backup-manifest.json`."""
     return BackupService(
         state=state,
-        storage=ObjectStorage.from_environment(),
+        storage=storage,
         manifest=Manifest.load(state.root.with_name("backup-manifest.json")),
         seconds_between_uploads=config.minutes_between_uploads * 60,
     )

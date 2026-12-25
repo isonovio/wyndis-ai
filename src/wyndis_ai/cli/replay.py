@@ -6,10 +6,11 @@ import typer
 
 from wyndis_ai.answer.prompt import Prompt, Question
 from wyndis_ai.assembly.answer import community_prompt_composer
+from wyndis_ai.assembly.clients import open_clients
 from wyndis_ai.assembly.sources import web_mirror_service
 from wyndis_ai.cli.failures import a_failure_ends_the_command
 from wyndis_ai.cli.options import ConfigFile
-from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
+from wyndis_ai.client.claude import ClaudeError, ClaudeResponse
 from wyndis_ai.config import Config, load_config
 from wyndis_ai.core.community import Community
 from wyndis_ai.core.twitch_user import TwitchUser
@@ -36,7 +37,7 @@ def replay(
         prompt = community_prompt_composer(config, community).compose(asked, stream_states)
         typer.echo(_format_prompt(prompt))
         if send:
-            typer.echo(_format_claude_response(_send_to_claude(config, prompt)))
+            typer.echo(_format_claude_response(asyncio.run(_send_to_claude(config, prompt))))
 
 
 def _parse_moment(text: str | None, timezone_without_offset: tzinfo) -> datetime:
@@ -47,8 +48,8 @@ def _parse_moment(text: str | None, timezone_without_offset: tzinfo) -> datetime
 
 
 async def _fetch_missing_web_pages(config: Config, community: Community) -> None:
-    async with web_mirror_service(config, [community]) as service:
-        await service.fetch_missing()
+    async with open_clients() as clients:
+        await web_mirror_service(config, [community], clients.web).fetch_missing()
 
 
 def _format_blocks(title: str, blocks: list[str]) -> list[str]:
@@ -70,12 +71,10 @@ def _format_claude_response(response: ClaudeResponse) -> str:
     return f"=== answer\n{response.text}\n=== usage\n{usage}"
 
 
-def _send_to_claude(config: Config, prompt: Prompt) -> ClaudeResponse:
-    claude = Claude.from_environment(config.answer.claude)
-    return asyncio.run(
-        claude.send_message(
+async def _send_to_claude(config: Config, prompt: Prompt) -> ClaudeResponse:
+    async with open_clients() as clients:
+        return await clients.claude(config.answer.claude).send_message(
             system_blocks=prompt.system_blocks,
             cached_user_blocks=prompt.context_blocks,
             uncached_user_block=prompt.question_block,
         )
-    )

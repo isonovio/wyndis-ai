@@ -2,6 +2,7 @@ import asyncio
 import logging
 from pathlib import Path
 
+from wyndis_ai.assembly.clients import open_clients
 from wyndis_ai.cli.failures import a_failure_ends_the_command
 from wyndis_ai.cli.options import ConfigFile
 from wyndis_ai.client.claude import ClaudeError
@@ -23,4 +24,5 @@ def run(config_file: ConfigFile) -> None:
 
 
 async def _run(config_file: Path) -> None:
-    await run_service(await load_or_restore_config(config_file))
+    async with open_clients() as clients:
+        await run_service(await load_or_restore_config(config_file, clients), clients)

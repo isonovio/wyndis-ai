@@ -1,27 +1,19 @@
 import os
 import unittest
-from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
 from unittest.mock import AsyncMock, patch
 
-import httpx2
 from typer.testing import CliRunner, Result
 
+from wyndis_ai.assembly.clients import Clients
 from wyndis_ai.cli.app import app
-from wyndis_ai.client.transcription import Transcriber, TranscriptionError, Utterance
-
-
-def _transcriber_with(transcribe: AsyncMock) -> Callable[[httpx2.AsyncClient], Transcriber]:
-    return lambda http: cast(Transcriber, SimpleNamespace(transcribe=transcribe))
+from wyndis_ai.client.transcription import TranscriptionError, Utterance
 
 
 class TranscribeTests(unittest.TestCase):
     def transcribe(self, transcribe: AsyncMock) -> Result:
-        with patch(
-            "wyndis_ai.client.cloudflare_whisper.CloudflareWhisper.from_environment", _transcriber_with(transcribe)
-        ):
+        with patch.object(Clients, "transcriber", SimpleNamespace(transcribe=transcribe)):
             return CliRunner().invoke(app, ["transcribe", "chunk.flac"])
 
     def test_prints_each_utterance_after_its_start_in_seconds(self) -> None:

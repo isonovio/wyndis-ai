@@ -10,6 +10,7 @@ from wyndis_ai.client.environment import read_environment_variables
 from wyndis_ai.client.transcription import TranscriptionError, Utterance
 
 _URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/openai/whisper-large-v3-turbo"
+_SECONDS_TO_WAIT_FOR_A_TRANSCRIPT = 60
 _SAMPLE_OF_MIXED_ENGLISH_AND_DUTCH = (
     "Hey guys, hoe is het? Nou, dat was echt een mooie ronde. One more match, then I'm done. "
     "Wie heeft er nog geld? Nice try, maakt niet uit."
@@ -74,6 +75,11 @@ class CloudflareWhisper:
     async def _post(self, request: dict[str, object]) -> httpx2.Response:
         url = _URL.format(account_id=self.account_id)
         try:
-            return await self.http.post(url, json=request, headers={"Authorization": f"Bearer {self.api_token}"})
+            return await self.http.post(
+                url,
+                json=request,
+                headers={"Authorization": f"Bearer {self.api_token}"},
+                timeout=_SECONDS_TO_WAIT_FOR_A_TRANSCRIPT,
+            )
         except httpx2.HTTPError as error:
             raise TranscriptionError(repr(error)) from error

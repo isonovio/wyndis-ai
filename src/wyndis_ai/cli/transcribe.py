@@ -4,7 +4,7 @@ from typing import Annotated
 
 import typer
 
-from wyndis_ai.assembly.speech import transcriber
+from wyndis_ai.assembly.clients import open_clients
 from wyndis_ai.cli.failures import a_failure_ends_the_command
 from wyndis_ai.client.transcription import TranscriptionError, Utterance
 
@@ -20,5 +20,5 @@ def transcribe(audio_file: Annotated[Path, typer.Argument(help="Audio file to tr
 
 
 async def _transcribe(audio_file: Path) -> list[Utterance]:
-    async with transcriber() as speech_transcriber:
-        return await speech_transcriber.transcribe(audio_file)
+    async with open_clients() as clients:
+        return await clients.transcriber.transcribe(audio_file)

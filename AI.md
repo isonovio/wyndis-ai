@@ -184,16 +184,16 @@ They know nothing of segments, channels or prompts.
   an `OSError`. A provider is one module whose class has this method, so replacing the
   provider means writing such a class and building it in `assembly.speech.transcriber`, the one
   place where the provider is chosen.
-- `cloudflare_whisper`: `CloudflareWhisper(http, account_id, api_token)` is the `Transcriber`
-  for `whisper-large-v3-turbo` on Cloudflare Workers AI; `from_environment(http)` reads
-  `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. It posts the file in base64 with its
-  decoding settings: English, no conditioning on previous text, which is whisper.cpp's
-  `-mc 0`, and the voice-activity filter, so that silence, noise and music give no
-  utterances. An utterance is a segment of the reply with its text trimmed, blank ones left
-  out; a reply with text and no segments gives one utterance at the start. A reply that
-  reports failure, an error status, an unreadable reply and a failed connection are each
-  raised on one line, with the status first where there is one. The token is left out of
-  the client's text form.
+- `cloudflare_whisper`: `CloudflareWhisper(http, account_id, api_token)` is the `Transcriber` for
+  `whisper-large-v3-turbo` on Cloudflare Workers AI; `from_environment(http)` reads
+  `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. It posts the file in base64 with its decoding
+  settings: English, with a made-up sample of speech that mixes English and Dutch as the initial
+  prompt, no conditioning on previous text, which is whisper.cpp's `-mc 0`, and the voice-activity
+  filter, so that silence, noise and music give no utterances. An utterance is a segment of the
+  reply with its text trimmed, blank ones left out; a reply with text and no segments gives one
+  utterance at the start. A reply that reports failure, an error status, an unreadable reply and a
+  failed connection are each raised on one line, with the status first where there is one. The token
+  is left out of the client's text form.
 
 ### `state`: the state folder, its backup, its retention and merges into it
 
@@ -1148,6 +1148,12 @@ through `render_notes`.
   is a word or two lost at the edge of some chunks. `compression_ratio_threshold`, the
   nearest thing to `-et 2.8`, stays at its default: no segment came near it, and lowering
   it only added retries.
+- English and Dutch: the streamers switch between the two, and Whisper writes a chunk in one
+  language. Set to English alone it turns Dutch into fluent English that is sometimes wrong, which
+  nobody downstream can notice. The sample in the initial prompt makes it keep most of the Dutch,
+  for no extra cost and a slight loss on the English. It is made up, so it fits any channel, and it
+  is no list of names or terms. Letting Whisper detect the language does not help: it chooses
+  English for a chunk of 30 s that has both.
 - A speech segment closes the way a chat segment does: once its last entry is at least the quiet
   period old and the channel is offline, checked every `minutes_between_checks`. So a stream is one
   segment and one digest entry, and its speech stays verbatim until it has ended, about 11,000
@@ -1538,21 +1544,21 @@ through `render_notes`.
   so 2.8 is stricter than the default 2.4, and it has no numeric equivalent as a compression
   ratio. `-mc 0` gives the decoder no text from the previous window and no initial prompt,
   which is `condition_on_previous_text=False` in OpenAI's reference implementation.
-- Cloudflare Workers AI (docs, December 2026): `POST
-  <base>/accounts/<account id>/ai/run/@cf/openai/whisper-large-v3-turbo`, where the base is
+- Cloudflare Workers AI (docs, December 2026): `POST <base>/accounts/<account
+  id>/ai/run/@cf/openai/whisper-large-v3-turbo`, where the base is
   `https://api.cloudflare.com/client/v4`, with `Authorization: Bearer <token>`; the token needs
-  `Workers AI - Read` and `Workers AI - Edit`. The body is JSON: `audio` in base64, and
-  optionally `task`, `language`, `vad_filter` (default false), `initial_prompt`, `prefix`,
-  `beam_size` (5), `condition_on_previous_text` (true), `no_speech_threshold` (0.6),
-  `compression_ratio_threshold` (2.4), `log_prob_threshold` (-1) and
-  `hallucination_silence_threshold`; there is no `temperature`. The reply wraps a `result` in
-  `success`, `errors` and `messages`. The result holds `text`, its only required field,
-  `segments` (each with `start`, `end`, `text`, `temperature`, `avg_logprob`,
-  `compression_ratio`, `no_speech_prob` and `words`), `transcription_info`, `word_count` and
-  `vtt`. Accepted formats and the largest audio are not documented. It costs $0.0005 per
-  audio minute, 46.63 neurons; 10,000 neurons a day are free, about 3.6 audio hours, and more
-  needs the Workers Paid plan. Nothing is retained or trained on, and the region cannot be
-  chosen.
+  `Workers AI - Read` and `Workers AI - Edit`. The body is JSON: `audio` in base64, and optionally
+  `task`, `language`, `vad_filter` (default false), `initial_prompt`, `prefix`, `beam_size` (5),
+  `condition_on_previous_text` (true), `no_speech_threshold` (0.6), `compression_ratio_threshold`
+  (2.4), `log_prob_threshold` (-1) and `hallucination_silence_threshold`; there is no `temperature`.
+  The reply wraps a `result` in `success`, `errors` and `messages`. The result holds `text`, its
+  only required field, `segments` (each with `start`, `end`, `text`, `temperature`, `avg_logprob`,
+  `compression_ratio`, `no_speech_prob` and `words`), `transcription_info`, `word_count` and `vtt`.
+  Accepted formats and the largest audio are not documented. It costs $0.0005 per audio minute,
+  46.63 neurons; 10,000 neurons a day are free, about 3.6 audio hours, and more needs the Workers
+  Paid plan, $5 a month. Without it every request gets a 429 until 00:00 UTC, so the speech is lost;
+  the account has the plan since a stream ran into this. An upgrade took effect within minutes and
+  needed no restart. Nothing is retained or trained on, and the region cannot be chosen.
 - The real Cloudflare endpoint, asked with a made-up token: an account ID of 32 hex digits
   gets a 401 whose body is `{"result":null,"success":false,"errors":[{"code":10000,
   "message":"Authentication error"}],"messages":[]}`, which the client raises as
@@ -1595,6 +1601,21 @@ through `render_notes`.
   - With the filter the twelve chunks came to 866 words against 878 without it. It dropped
     an exclamation at the start of one chunk, two words at the start of another and the
     last second or two of three, and in one chunk it wrote 36 words against 24.
+- Mixed English and Dutch (December 2026, 30 minutes of one of the channels in chunks of 30 s, about
+  12 cents; judged by comparing the texts, nobody listened). About eight of the 62 chunks held
+  Dutch.
+  - English alone wrote almost none of it in Dutch: "Waar heb je het over?" became "Where are you
+    from?".
+  - Without a language Whisper chose English for all 62 chunks. In pieces of 6 s it chose Dutch for
+    9 of 302, but the cuts broke sentences, and it took a few pieces for German, French or Japanese.
+  - Set to Dutch it kept the Dutch and turned part of the English into Dutch.
+  - English with the sample kept the Dutch of most of the eight chunks, with a passage here and
+    there still translated. A sample that shared two phrases with the recording did no better than
+    the one in use, which shares none. No three words in a row of that one turned up in the text,
+    and silence, pink noise and a pulsing tone gave nothing.
+  - On the other 54 chunks it wrote 4,106 words against 4,183, up to 40 fewer or 39 more in a chunk,
+    and now and then "ja" for "yeah". Over ten minutes of English 73% of the words of whisper.cpp
+    `large-v3` were in its text, against 76% without the sample.
 - Other hosted Whisper (provider pages, December 2026), per audio hour: Groq
   `large-v3-turbo` $0.04 and `large-v3` $0.111, at least 10 s billed per request; DeepInfra
   $0.012 and $0.027; OVHcloud, in the EU, $0.051 and $0.163. None of the three takes a

@@ -55,10 +55,15 @@ class CloudflareWhisperTests(unittest.IsolatedAsyncioTestCase):
         (request,) = self.requests
         self.assertEqual((request.method, str(request.url)), ("POST", _URL))
         self.assertEqual(request.headers["authorization"], "Bearer test-token")
+        sample = (
+            "Hey guys, hoe is het? Nou, dat was echt een mooie ronde. One more match, then I'm done. "
+            "Wie heeft er nog geld? Nice try, maakt niet uit."
+        )
         expected = {
             "audio": base64.b64encode(_AUDIO).decode(),
             "task": "transcribe",
             "language": "en",
+            "initial_prompt": sample,
             "condition_on_previous_text": False,
             "vad_filter": True,
         }

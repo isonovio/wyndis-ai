@@ -10,9 +10,14 @@ from wyndis_ai.client.environment import read_environment_variables
 from wyndis_ai.client.transcription import TranscriptionError, Utterance
 
 _URL = "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/@cf/openai/whisper-large-v3-turbo"
+_SAMPLE_OF_MIXED_ENGLISH_AND_DUTCH = (
+    "Hey guys, hoe is het? Nou, dat was echt een mooie ronde. One more match, then I'm done. "
+    "Wie heeft er nog geld? Nice try, maakt niet uit."
+)
 _DECODING_SETTINGS: dict[str, object] = {
     "task": "transcribe",
     "language": "en",
+    "initial_prompt": _SAMPLE_OF_MIXED_ENGLISH_AND_DUTCH,
     "condition_on_previous_text": False,
     "vad_filter": True,
 }

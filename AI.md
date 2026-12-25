@@ -155,9 +155,10 @@ They know nothing of segments, channels or prompts.
   token are left out of the client's text form.
 - `stream_watch`: `StreamWatch(login, twitch)` holds what Twitch last said about one channel.
   `keep_watching()` asks at once and then every minute. `state` is a `StreamState`: the `Stream` of
-  a live channel, `offline`, or `unknown` before the first answer, when both `is_live` and
-  `is_offline` are false. A failed check is a warning and leaves the last answer in place. The first
-  answer and each change between live and offline are logged.
+  a live channel, `offline`, or `unknown` before the first answer. `offline_since` is when the watch
+  first saw the channel offline, anew after each stream, and None while it is live or unknown. A
+  failed check is a warning and leaves the last answer in place. The first answer and each change
+  between live and offline are logged.
 - `web`: `Web(http).fetch_text(url)` returns the text of a page. It asks only for `https://`
   addresses, follows no redirect, and takes any `text/` type but `text/html`, so a site's
   error or fallback page is not mistaken for the text. The page must be UTF-8, not blank
@@ -369,9 +370,10 @@ through `render_notes`.
   raises `NotRememberedYet`, the journal's own error: the loop logs it and ends the pass with
   nothing filed, so a later segment is never digested before an earlier one. The journal knows
   nothing of Claude.
-- `closing`: `QuietOfflineClosingRule(quiet_period, channel_is_offline)` is the closing rule of both
-  sources: a segment may be closed when its last entry is at least the quiet period old and the
-  channel is known to be offline. `channel_is_offline` is a function the assembly hands in.
+- `closing`: `AfterStreamClosingRule(quiet_period, channel_offline_since)` is the closing rule of
+  both sources: a segment may be closed when the channel is offline, its first entry is from before
+  the channel went offline, and its last entry is at least the quiet period old.
+  `channel_offline_since` is a function the assembly hands in.
 - `config`: `JournalConfig` is the shape of the `[chat]` and the `[speech]` table:
   `digest_instructions_file`, `minutes_between_checks`, `quiet_minutes` and `claude`.
 
@@ -563,8 +565,8 @@ through `render_notes`.
     reopened 15 s after it ended; and `speech_consolidator`.
   - `stream`: `twitch()`, an async context manager with the Twitch client from the environment on an
     HTTP client that stays open until the block ends, and `closing_rule(journal, stream_watch)`, the
-    quiet period of a source's table with `channel_is_offline` reading the channel's stream watch,
-    which both sources use.
+    quiet period of a source's table with `channel_offline_since` reading the channel's stream
+    watch, which both sources use.
   - `chat`: `chat_capture`, restarted 15 s after a download that exits, and `chat_consolidator`,
     whose memory has the notes and the statement extractor.
   - `answer`: `nightbot()`, an async context manager with Nightbot on an HTTP client that stays open
@@ -722,10 +724,18 @@ through `render_notes`.
   show entries written after it. A moment longer ago than the retention finds no chat or speech.
 - One chat-downloader child process per channel runs continuously, live or offline, appending JSONL
   to the channel's open segment. It is restarted when it exits.
-- On every check, per channel, the open segment is closed when three things hold: it has chat
-  messages, the last one is older than the quiet period, and Twitch said the channel is offline when
-  it was last asked, at most a minute before. A channel is not offline until Twitch has said so, and
-  while Twitch cannot be asked its last answer stands, so an outage closes nothing during a stream.
+- On every check, per channel, the open segment is closed when three things hold: Twitch said the
+  channel is offline when it was last asked, at most a minute before; the segment's first message is
+  from before the channel went offline; and its last one is older than the quiet period. A channel
+  is not offline until Twitch has said so, and while Twitch cannot be asked its last answer stands,
+  so an outage closes nothing during a stream.
+- So chat is digested once per stream. What is typed after that waits, verbatim in the prompt, until
+  the next stream has ended, and days without a stream cost nothing unless someone asks. Closing
+  whenever an offline channel was quiet was rejected: one message an hour then cost two requests, by
+  estimate about 10 cents, even when nothing was worth keeping.
+- Since when a channel is offline is not stored. After a restart it counts from the first answer, so
+  a stream that ended before the restart is still digested, at the price of one early digest when
+  the open segment held only offline chat.
 - chat-downloader holds its output file open, so closing means restarting it; the second or two
   of chat lost falls only in quiet, offline time.
 - Every closed segment gets digested once, from that segment's chat only, and its entry is never
@@ -1155,12 +1165,11 @@ through `render_notes`.
   for no extra cost and a slight loss on the English. It is made up, so it fits any channel, and it
   is no list of names or terms. Letting Whisper detect the language does not help: it chooses
   English for a chunk of 30 s that has both.
-- A speech segment closes the way a chat segment does: once its last entry is at least the quiet
-  period old and the channel is offline, checked every `minutes_between_checks`. So a stream is one
-  segment and one digest entry, and its speech stays verbatim until it has ended, about 11,000
-  tokens per stream hour. Closing every hour as well was rejected: each close changes the digest
-  block and so rewrites the digests and the live part after it, about 37 cents an hour, while
-  closing at the end only ever appends.
+- A speech segment closes the way a chat segment does, by the same rule, checked every
+  `minutes_between_checks`. So a stream is one segment and one digest entry, and its speech stays
+  verbatim until it has ended, about 11,000 tokens per stream hour. Closing every hour as well was
+  rejected: each close changes the digest block and so rewrites the digests and the live part after
+  it, about 37 cents an hour, while closing at the end only ever appends.
 - Whether a channel is live comes from Twitch's API, asked once a minute by a watch of its own that
   both closing rules and the cache keeper read. `streamlink --json` tells it too, without an app of
   ours, but each check is a process of about 70 MB on a machine of 512 MB, where a channel's

@@ -6,9 +6,14 @@ from wyndis_ai.journal.segments import Timestamped
 
 
 @dataclass(frozen=True)
-class QuietOfflineClosingRule:
+class AfterStreamClosingRule:
+    """Allows closing once after each stream: what began before the channel went offline, once it is quiet."""
+
     quiet_period: timedelta
-    channel_is_offline: Callable[[], bool]
+    channel_offline_since: Callable[[], datetime | None]
 
     async def allows_closing(self, entries: Sequence[Timestamped], now: datetime, /) -> bool:
-        return now - entries[-1].at >= self.quiet_period and self.channel_is_offline()
+        offline_since = self.channel_offline_since()
+        if offline_since is None:
+            return False
+        return entries[0].at < offline_since and now - entries[-1].at >= self.quiet_period

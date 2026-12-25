@@ -25,7 +25,7 @@ class StreamWatchTests(unittest.IsolatedAsyncioTestCase):
             await self.watch.check()
 
     def assert_is(self, live: bool, offline: bool) -> None:
-        self.assertEqual((self.watch.is_live, self.watch.is_offline), (live, offline))
+        self.assertEqual((self.watch.is_live, self.watch.offline_since is not None), (live, offline))
 
     async def test_before_the_first_answer_the_state_is_unknown_and_neither_live_nor_offline(self) -> None:
         self.assert_is(live=False, offline=False)
@@ -52,6 +52,17 @@ class StreamWatchTests(unittest.IsolatedAsyncioTestCase):
             warning = "alice_tv: could not check whether the channel is live: 503: try later"
             self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{warning}"])
             self.assert_is(live=answer is not None, offline=answer is None)
+
+    async def test_is_offline_since_the_first_answer_that_said_so_and_anew_after_each_stream(self) -> None:
+        before = datetime.now(UTC)
+        await self.check(None)
+        first = self.watch.offline_since
+        await self.check(None)
+        self.assertEqual(self.watch.offline_since, first)
+        await self.check(_MATCH, None)
+        assert first and self.watch.offline_since
+        self.assertLess(before, first)
+        self.assertLess(first, self.watch.offline_since)
 
     async def test_logs_only_the_first_answer_and_each_change_between_live_and_offline(self) -> None:
         with self.assertLogs(_LOGGER, "INFO") as logs:

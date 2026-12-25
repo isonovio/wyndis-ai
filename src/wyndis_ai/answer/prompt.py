@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, tzinfo
-from itertools import groupby, pairwise
+from datetime import datetime, tzinfo
+from itertools import pairwise
 
 from wyndis_ai.client.twitch import Stream
 from wyndis_ai.core.community import Channel
@@ -10,6 +10,7 @@ from wyndis_ai.records.chat import ChatEntry
 from wyndis_ai.records.speech import SpeechEntry, join_by_minute
 from wyndis_ai.streams.watch import StreamState
 from wyndis_ai.utils.budget import newest_within
+from wyndis_ai.utils.dated_tags import TimedLine, render_in_dated_tags
 from wyndis_ai.utils.escaping import escape_tags
 
 
@@ -17,20 +18,8 @@ def _split_at[Item](items: list[Item], ends: list[int]) -> list[list[Item]]:
     return [items[start:end] for start, end in pairwise([0, *ends, len(items)])]
 
 
-@dataclass(frozen=True)
-class _Line:
-    at: datetime
-    text: str
-
-
-def _speech_line(minute: SpeechEntry, timezone: tzinfo) -> _Line:
-    return _Line(minute.at, f"{minute.at.astimezone(timezone):%H:%M} [speech] {minute.text}")
-
-
-def _render_one_date(channel: Channel, local_date: date, lines: list[_Line]) -> str:
-    texts = (escape_tags(line.text) for line in lines)
-    opening = f'<chat_and_speech channel="{channel.address}" date="{local_date}">'
-    return "\n".join([opening, *texts, "</chat_and_speech>"])
+def _speech_line(minute: SpeechEntry, timezone: tzinfo) -> TimedLine:
+    return TimedLine(minute.at, f"{minute.at.astimezone(timezone):%H:%M} [speech] {minute.text}")
 
 
 def render_timeline(
@@ -38,10 +27,9 @@ def render_timeline(
 ) -> str:
     """A channel's chat lines and one speech line a minute in order of time, a minute's speech before its chat."""
     speech_lines = [_speech_line(minute, timezone) for minute in join_by_minute(speech_entries)]
-    chat_lines = [_Line(entry.at, entry.render(timezone)) for entry in chat_entries]
+    chat_lines = [TimedLine(entry.at, entry.render(timezone)) for entry in chat_entries]
     in_order_of_time = sorted([*speech_lines, *chat_lines], key=lambda line: line.at)
-    by_local_date = groupby(in_order_of_time, key=lambda line: line.at.astimezone(timezone).date())
-    return "\n".join(_render_one_date(channel, local_date, list(on_date)) for local_date, on_date in by_local_date)
+    return render_in_dated_tags("chat_and_speech", in_order_of_time, timezone, channel=channel.address)
 
 
 @dataclass(frozen=True)

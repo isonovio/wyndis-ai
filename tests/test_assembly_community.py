@@ -54,9 +54,9 @@ class CommunityServiceTests(unittest.TestCase):
         chat_memory, speech_memory = channel.chat_consolidator.memory, channel.speech_consolidator.memory
         assert isinstance(chat_memory, ChatMemory)
         assert isinstance(speech_memory, SpeechMemory)
-        self.assertEqual(chat_memory.claude_for_digests.config, ClaudeConfig("for-chat", "low"))
+        self.assertEqual(chat_memory.digest_writer.claude.config, ClaudeConfig("for-chat", "low"))
         self.assertEqual(chat_memory.claude_for_notes.config, ClaudeConfig("for-notes", "high"))
-        self.assertEqual(speech_memory.claude.config, ClaudeConfig("for-speech", "medium"))
+        self.assertEqual(speech_memory.digest_writer.claude.config, ClaudeConfig("for-speech", "medium"))
         self.assertEqual(service.answer_service.claude.config, ClaudeConfig("for-answers", "max"))
 
     def test_the_cache_is_kept_for_the_model_that_answers(self) -> None:

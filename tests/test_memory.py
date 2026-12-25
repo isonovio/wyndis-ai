@@ -16,7 +16,7 @@ from wyndis_ai.chat.prompt import StatementExtractor
 from wyndis_ai.client.claude import Claude, ClaudeError, ClaudeResponse
 from wyndis_ai.core.twitch_user import TwitchUser
 from wyndis_ai.journal.consolidation import NotRememberedYet
-from wyndis_ai.journal.digest import DigestComposer
+from wyndis_ai.journal.digest import DigestWriter
 from wyndis_ai.journal.segments import Segment, Segments
 from wyndis_ai.notes.statements import Viewer, WholeCommunity
 from wyndis_ai.notes.store import Notes
@@ -54,8 +54,7 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.claude = cast(Claude, SimpleNamespace(send_message=self.send_message))
         self.memory = ChatMemory(
             notes=self.notes,
-            claude_for_digests=self.claude,
-            digest_composer=DigestComposer(lambda: ["DIGEST INSTRUCTIONS", "CHANNEL NOTES"], UTC),
+            digest_writer=DigestWriter(self.claude, lambda: ["DIGEST INSTRUCTIONS", "CHANNEL NOTES"], UTC),
             claude_for_notes=self.claude,
             statement_extractor=StatementExtractor(lambda: ["NOTES INSTRUCTIONS", "CHANNEL NOTES"], UTC),
         )
@@ -151,14 +150,6 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.send_message.side_effect = [_reply("SUMMARY"), germany]
         self.assertEqual(await self.memory.remember(segment), "2026-12-19 19:01 to 19:01\nSUMMARY\n")
         self.assertTrue(self.notes.root.exists())
-
-    async def test_a_digest_that_did_not_end_normally_is_used_as_it_is_with_a_warning(self) -> None:
-        self.send_message.side_effect = [_reply("PARTIAL", stop_reason="max_tokens"), _statements()]
-        segment = self.closed_segment(0, _message(1, _JOHN, "hi"))
-        with self.assertLogs(_LOGGER, "WARNING") as logs:
-            entry = await self.memory.remember(segment)
-        self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{segment.file}: a reply ended with max_tokens"])
-        self.assertEqual(entry, "2026-12-19 19:01 to 19:01\nPARTIAL\n")
 
     async def test_statements_that_were_cut_off_are_dropped_and_the_entry_is_still_returned(self) -> None:
         cut_off = _reply('{"statements": [{"viewer": "John1', stop_reason="max_tokens")

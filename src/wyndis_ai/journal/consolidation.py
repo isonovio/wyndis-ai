@@ -14,7 +14,10 @@ class NotRememberedYet(Exception):
     """Raised by a memory that cannot remember a segment now; the segment is tried again at a later check."""
 
 
-class Capture(Protocol):
+class Capture[Entry: Timestamped](Protocol):
+    @property
+    def segments(self) -> Segments[Entry]: ...
+
     async def switch_to_new_segment(self) -> None: ...
 
 
@@ -27,9 +30,8 @@ class Memory[Entry: Timestamped](Protocol):
 
 @dataclass(frozen=True)
 class Consolidator[Entry: Timestamped]:
-    segments: Segments[Entry]
     closing_rule: AfterStreamClosingRule
-    capture: Capture
+    capture: Capture[Entry]
     memory: Memory[Entry]
     seconds_between_checks: float
 
@@ -45,16 +47,16 @@ class Consolidator[Entry: Timestamped]:
 
     def _newest_segment_can_be_closed(self) -> bool:
         now = datetime.now(UTC)
-        newest = self.segments.before(now)[-1:]
+        newest = self.capture.segments.before(now)[-1:]
         entries = [entry for segment in newest for entry in segment.entries(now)]
         return bool(entries) and self.closing_rule.allows_closing(entries, now)
 
     async def _remember_closed_segments_in_order(self) -> None:
-        for segment in self.segments.closed_segments_awaiting_digest(datetime.now(UTC)):
+        for segment in self.capture.segments.closed_segments_awaiting_digest(datetime.now(UTC)):
             try:
                 digest_entry = await self.memory.remember(segment)
             except NotRememberedYet as error:
                 _LOG.warning("%s: not digested yet and will be retried: %s", segment.file, error)
                 return
-            self.segments.record_digest_of(segment, digest_entry)
+            self.capture.segments.record_digest_of(segment, digest_entry)
             _LOG.info("%s: digested", segment.file)

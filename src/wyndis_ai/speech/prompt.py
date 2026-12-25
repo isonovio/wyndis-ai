@@ -1,22 +1,19 @@
 from collections.abc import Iterable
-from datetime import date, tzinfo
-from itertools import groupby
+from datetime import tzinfo
 
 from wyndis_ai.records.speech import SpeechEntry, join_by_minute
-from wyndis_ai.utils.escaping import escape_tags
+from wyndis_ai.utils.dated_tags import TimedLine, render_in_dated_tags
 
 _DIGEST_REQUEST = "Write the digest of the speech above."
 
 
-def _render_one_date(local_date: date, minutes: list[SpeechEntry], timezone: tzinfo) -> str:
-    lines = (f"{minute.at.astimezone(timezone):%H:%M} {minute.text}" for minute in minutes)
-    return "\n".join([f'<speech date="{local_date}">', *map(escape_tags, lines), "</speech>"])
-
-
 def render_speech_block(entries: Iterable[SpeechEntry], timezone: tzinfo) -> str:
     """One `HH:MM text` line for each minute in which something was said."""
-    by_local_date = groupby(join_by_minute(entries), key=lambda minute: minute.at.astimezone(timezone).date())
-    return "\n".join(_render_one_date(local_date, list(on_date), timezone) for local_date, on_date in by_local_date)
+    lines = [
+        TimedLine(minute.at, f"{minute.at.astimezone(timezone):%H:%M} {minute.text}")
+        for minute in join_by_minute(entries)
+    ]
+    return render_in_dated_tags("speech", lines, timezone)
 
 
 def digest_request(entries: Iterable[SpeechEntry], timezone: tzinfo) -> str:

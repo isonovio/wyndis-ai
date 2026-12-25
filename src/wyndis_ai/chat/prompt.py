@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, tzinfo
-from itertools import groupby
+from datetime import datetime, tzinfo
 from typing import Annotated
 
 import msgspec
@@ -10,6 +9,7 @@ from wyndis_ai.notes.prompt import render_notes
 from wyndis_ai.notes.statements import Statement, Viewer, WholeCommunity
 from wyndis_ai.notes.store import Notes
 from wyndis_ai.records.chat import ChatMessage
+from wyndis_ai.utils.dated_tags import TimedLine, render_in_dated_tags
 from wyndis_ai.utils.escaping import escape_tags
 from wyndis_ai.utils.redaction import remove_emails_and_long_numbers
 
@@ -36,14 +36,9 @@ def _json_schema_with_an_object_at_its_root(reply_type: type) -> dict[str, objec
     return {**root, "$defs": definitions}
 
 
-def _render_one_date(local_date: date, chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
-    lines = (escape_tags(message.render(timezone)) for message in chat_messages)
-    return "\n".join([f'<chat_messages date="{local_date}">', *lines, "</chat_messages>"])
-
-
 def render_chat_block(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
-    by_local_date = groupby(chat_messages, key=lambda message: message.at.astimezone(timezone).date())
-    return "\n".join(_render_one_date(local_date, list(on_date), timezone) for local_date, on_date in by_local_date)
+    lines = [TimedLine(message.at, message.render(timezone)) for message in chat_messages]
+    return render_in_dated_tags("chat_messages", lines, timezone)
 
 
 def digest_request(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:

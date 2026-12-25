@@ -46,10 +46,10 @@ class ConsolidatorTests(unittest.IsolatedAsyncioTestCase):
         self.segments.start_segment(datetime.now(UTC))
 
     def consolidator(self, seconds_between_checks: float = 3600) -> Consolidator[ChatEntry]:
+        capture = SimpleNamespace(segments=self.segments, switch_to_new_segment=self.switch_to_new_segment)
         return Consolidator(
-            segments=self.segments,
             closing_rule=cast(AfterStreamClosingRule, SimpleNamespace(allows_closing=self.allows_closing)),
-            capture=cast(Capture, SimpleNamespace(switch_to_new_segment=self.switch_to_new_segment)),
+            capture=cast(Capture[ChatEntry], capture),
             memory=cast(Memory[ChatEntry], SimpleNamespace(remember=self.remember)),
             seconds_between_checks=seconds_between_checks,
         )

@@ -56,7 +56,7 @@ def digest_request(chat_messages: list[ChatMessage], timezone: tzinfo) -> str:
 def _speaker_named(name: str, speakers: dict[str, Viewer]) -> Viewer:
     speakers_by_folded_name = {chat_name.casefold(): viewer for chat_name, viewer in speakers.items()}
     if name.casefold() not in speakers_by_folded_name:
-        raise ValueError("a statement is about an unknown viewer")
+        raise ValueError("its viewer matches nobody who wrote in this segment")
     return speakers_by_folded_name[name.casefold()]
 
 
@@ -94,19 +94,19 @@ class StatementExtractor:
     def parse_statements(
         self, model_reply: str, speakers: dict[str, Viewer], start: datetime, end: datetime
     ) -> tuple[list[Statement], list[str]]:
-        """The statements that pass every check, and why each of the others was dropped, never quoting the model."""
+        """The statements that pass every check, and what was dropped and why, never quoting the model."""
         try:
             reply = msgspec.json.decode(model_reply, type=_Reply)
         except msgspec.DecodeError:
-            return [], ["the reply does not follow the reply schema"]
+            return [], ["the whole reply: it does not follow the reply schema"]
         statements: list[Statement] = []
-        reasons_for_dropping: list[str] = []
+        dropped: list[str] = []
         for written in reply.statements:
             try:
                 statements.append(self._checked(written, speakers, start, end))
             except ValueError as reason:
-                reasons_for_dropping.append(str(reason))
-        return statements, reasons_for_dropping
+                dropped.append(f"one statement: {reason}")
+        return statements, dropped
 
     def _checked(
         self, written: _WrittenStatement, speakers: dict[str, Viewer], start: datetime, end: datetime
@@ -114,14 +114,14 @@ class StatementExtractor:
         subject = WholeCommunity() if written.viewer is None else _speaker_named(written.viewer, speakers)
         at = self._local_time(written.time)
         if not start.replace(second=0, microsecond=0) <= at <= end:
-            raise ValueError("a statement is timed outside this stretch")
+            raise ValueError("it is timed outside this segment")
         text = written.statement.strip()
         if not text or len(text) > _LONGEST_STATEMENT or "\n" in text:
-            raise ValueError("a statement is empty, too long or more than one line")
+            raise ValueError("it is empty, too long or more than one line")
         return Statement(subject, at, remove_emails_and_long_numbers(text, self.read_system_blocks()))
 
     def _local_time(self, time: str) -> datetime:
         try:
             return datetime.strptime(time, _TIME_FORMAT).replace(tzinfo=self.timezone)
         except ValueError:
-            raise ValueError("a statement has a time that does not exist") from None
+            raise ValueError("its time does not exist") from None

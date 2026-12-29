@@ -109,17 +109,17 @@ class StatementExtractorTests(unittest.TestCase):
         badly_timed = _reply(_written("John246", "x", time="yesterday"))
         for reply in ("", "NOTHING", cut_off, without_a_viewer, badly_timed):
             with self.subTest(reply=reply):
-                self.assertEqual(self.parse(reply), ([], ["the reply does not follow the reply schema"]))
+                self.assertEqual(self.parse(reply), ([], ["the whole reply: it does not follow the reply schema"]))
 
     def test_a_statement_that_fails_a_check_is_dropped_with_a_reason_and_the_rest_kept(self) -> None:
         reply = _reply(_written("bob", "old"), _written("John246", "plays AWP"))
-        statements, reasons = self.parse(reply)
+        statements, dropped = self.parse(reply)
         self.assertEqual(statements, [Statement(_JOHN, _at(20, 5), "plays AWP")])
-        self.assertEqual(reasons, ["a statement is about an unknown viewer"])
+        self.assertEqual(dropped, ["one statement: its viewer matches nobody who wrote in this segment"])
 
     def test_a_statement_about_a_viewer_who_did_not_write_is_dropped(self) -> None:
-        reason = "a statement is about an unknown viewer"
-        self.assertEqual(self.parse(_reply(_written("bob", "lives in Oslo"))), ([], [reason]))
+        what_and_why = "one statement: its viewer matches nobody who wrote in this segment"
+        self.assertEqual(self.parse(_reply(_written("bob", "lives in Oslo"))), ([], [what_and_why]))
 
     def test_a_reason_never_quotes_what_the_model_wrote(self) -> None:
         reply = _reply(
@@ -127,24 +127,24 @@ class StatementExtractorTests(unittest.TestCase):
             _written("bob, who lives at 42 Imaginary Lane", "x"),
             _written("John246", "lives at 42 Imaginary Lane", time="2026-12-18 20:05"),
         )
-        statements, reasons = self.parse(reply)
-        self.assertEqual((statements, len(reasons)), ([], 3))
-        self.assertNotIn("Imaginary", "".join(reasons))
-        self.assertNotIn("bob", "".join(reasons))
+        statements, dropped = self.parse(reply)
+        self.assertEqual((statements, len(dropped)), ([], 3))
+        self.assertNotIn("Imaginary", "".join(dropped))
+        self.assertNotIn("bob", "".join(dropped))
 
     def test_a_statement_timed_outside_the_stretch_is_dropped(self) -> None:
         for time in ("2026-12-19 20:00", "2026-12-19 21:07", "2026-12-18 20:30", "2026-13-40 20:30"):
             with self.subTest(time=time):
-                statements, reasons = self.parse(_reply(_written("John246", "plays AWP", time=time)))
-                self.assertEqual((statements, len(reasons)), ([], 1))
-        statements, reasons = self.parse(_reply(_written("John246", "plays AWP", time="2026-12-19 20:01")))
-        self.assertEqual((len(statements), reasons), (1, []))
+                statements, dropped = self.parse(_reply(_written("John246", "plays AWP", time=time)))
+                self.assertEqual((statements, len(dropped)), ([], 1))
+        statements, dropped = self.parse(_reply(_written("John246", "plays AWP", time="2026-12-19 20:01")))
+        self.assertEqual((len(statements), dropped), (1, []))
 
     def test_a_statement_that_is_empty_too_long_or_more_than_one_line_is_dropped(self) -> None:
         for statement in ("  ", "x" * 301, "plays AWP\nand rifles"):
             with self.subTest(statement=statement[:20]):
-                statements, reasons = self.parse(_reply(_written("John246", statement)))
-                self.assertEqual((statements, len(reasons)), ([], 1))
+                statements, dropped = self.parse(_reply(_written("John246", statement)))
+                self.assertEqual((statements, len(dropped)), ([], 1))
 
     def test_email_addresses_and_long_numbers_are_removed_unless_the_notes_contain_them(self) -> None:
         reply = _reply(

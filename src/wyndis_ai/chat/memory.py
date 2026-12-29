@@ -46,7 +46,7 @@ class ChatMemory:
             self.claude_for_notes, segment_file, extractor.read_system_blocks(), request, extractor.reply_schema
         )
         start, end = chat_messages[0].at, chat_messages[-1].at
-        statements, reasons_for_dropping = extractor.parse_statements(reply, speakers, start, end)
-        for reason in reasons_for_dropping:
-            _LOG.warning("%s: not filed: %s", segment_file, reason)
+        statements, dropped = extractor.parse_statements(reply, speakers, start, end)
+        for what_and_why in dropped:
+            _LOG.warning("%s: dropped %s", segment_file, what_and_why)
         return statements

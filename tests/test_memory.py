@@ -114,8 +114,8 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         self.send_message.side_effect = [_reply("NOTHING"), about_john]
         with self.assertLogs(_LOGGER, "WARNING") as logs:
             await self.memory.remember(segment)
-        reason = "a statement is about an unknown viewer"
-        self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{segment.file}: not filed: {reason}"])
+        reason = "its viewer matches nobody who wrote in this segment"
+        self.assertEqual(logs.output, [f"WARNING:{_LOGGER}:{segment.file}: dropped one statement: {reason}"])
         self.assertFalse(self.notes.root.exists())
 
     async def test_a_removed_message_reaches_neither_the_digest_nor_the_notes(self) -> None:
@@ -167,6 +167,6 @@ class ChatMemoryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs(_LOGGER, "WARNING") as logs:
             entry = await self.memory.remember(segment)
         (warning,) = logs.output
-        self.assertIn(f"{segment.file}: not filed: a statement is about an unknown viewer", warning)
+        self.assertIn(f"{segment.file}: dropped one statement: its viewer matches nobody", warning)
         self.assertFalse(self.notes.root.exists())
         self.assertEqual(entry, "2026-12-19 19:01 to 19:02\nSUMMARY\n")
